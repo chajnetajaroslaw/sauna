@@ -246,12 +246,26 @@ export class Sound {
     this.burst(4900, 0.44, 0.27, 0, 0.015)
     this.burst(2400, 0.32, 0.14, 0.04, 0.02)
   }
+  zipper(open: boolean) {
+    this.start()
+    if (!this.ctx) return
+    // Crisp metallic zipper teeth sweep: rising pitch on unzip, descending on zip up.
+    const steps = 11
+    for (let i = 0; i < steps; i++) {
+      const u = i / (steps - 1)
+      const f = open ? 1550 + u * 2650 : 4100 - u * 2450
+      const delay = i * 0.017
+      this.burst(f, 0.022, 0.14 + 0.05 * Math.sin(u * Math.PI), delay, 0.002)
+      this.tone(f * 0.48, 0.018, 0.018, delay, false, 0.002, f * 0.56)
+    }
+  }
   updatePee(
     active: boolean,
     pressure: number,
     surface: string,
     stoneHeat: number,
     dt: number,
+    boost = false,
   ) {
     if (!this.ctx || !this.peeGain || !this.peeSizzle) return
     const now = this.ctx.currentTime
@@ -270,47 +284,59 @@ export class Sound {
       ground: 1900,
     }
     const baseFreq = freqMap[surface] ?? 1750
-    const pitch = baseFreq * (0.82 + 0.32 * pressure)
-    this.peeFilter.frequency.setTargetAtTime(pitch, now, 0.05)
+    const pitch = baseFreq * (0.8 + 0.38 * pressure) * (boost ? 1.18 : 1)
+    this.peeFilter.frequency.setTargetAtTime(pitch, now, 0.04)
+    const boostGain = boost ? 1.25 : 1
     const vol =
       (surface === 'snow'
-        ? 0.11
+        ? 0.21
         : surface === 'water' || surface === 'bucket'
-          ? 0.15
+          ? 0.28
           : surface === 'stones'
-            ? 0.16
-            : 0.12) * pressure
-    this.peeGain.gain.setTargetAtTime(vol, now, 0.045)
+            ? 0.29
+            : 0.22) *
+      (0.35 + 0.85 * pressure) *
+      boostGain
+    this.peeGain.gain.setTargetAtTime(vol, now, 0.04)
     const sizzleVol =
       surface === 'stones' && stoneHeat > 0.05
-        ? Math.min(0.46, 0.14 + stoneHeat * 0.34) * pressure
+        ? Math.min(0.68, 0.24 + stoneHeat * 0.44) * (0.4 + 0.75 * pressure)
         : surface === 'tubStove' && stoneHeat > 0.1
-          ? 0.26 * pressure
+          ? 0.42 * pressure
           : 0
-    this.peeSizzle.gain.setTargetAtTime(sizzleVol, now, 0.06)
+    this.peeSizzle.gain.setTargetAtTime(sizzleVol, now, 0.05)
 
-    // Periodic playful fluid droplet/bubbling micro-textures.
+    // Punchy fluid droplet/splatter/sizzle micro-textures for rich tactile feel.
     this.peeTick -= dt
     if (this.peeTick <= 0) {
-      this.peeTick = 0.045 + Math.random() * 0.055
+      this.peeTick = 0.032 + Math.random() * 0.042
       if (surface === 'water' || surface === 'bucket') {
-        const hz = 520 + Math.random() * 680 + (surface === 'bucket' ? 140 : 0)
-        this.tone(hz, 0.065, 0.016 * pressure, 0, false, 0.008, hz * 1.45)
+        const hz = 480 + Math.random() * 760 + (surface === 'bucket' ? 160 : 0)
+        this.tone(hz, 0.075, 0.028 * pressure, 0, false, 0.006, hz * 1.55)
+        this.burst(1250 + Math.random() * 550, 0.06, 0.075 * pressure, 0, 0.005)
       } else if (surface === 'stones' && stoneHeat > 0.08) {
         this.burst(
-          3600 + Math.random() * 1400,
-          0.14,
-          0.11 * stoneHeat * pressure,
+          3500 + Math.random() * 1700,
+          0.18,
+          0.18 * stoneHeat * pressure,
           0,
-          0.012,
+          0.01,
         )
       } else if (surface === 'snow') {
         this.burst(
-          2800 + Math.random() * 900,
-          0.07,
-          0.035 * pressure,
+          2500 + Math.random() * 1100,
+          0.085,
+          0.078 * pressure,
           0,
-          0.008,
+          0.006,
+        )
+      } else if (surface === 'wood' || surface === 'ground') {
+        this.burst(
+          1350 + Math.random() * 650,
+          0.065,
+          0.072 * pressure,
+          0,
+          0.005,
         )
       }
     }
@@ -318,8 +344,8 @@ export class Sound {
   peeRelief() {
     if (!this.ctx) return
     // Warm satisfied sigh of relief after emptying a full bladder.
-    this.burst(720, 0.62, 0.085, 0.05, 0.09)
-    this.tone(195, 0.45, 0.026, 0.06, false, 0.07, 132)
+    this.burst(720, 0.68, 0.12, 0.04, 0.08)
+    this.tone(195, 0.5, 0.038, 0.05, false, 0.06, 128)
   }
   update(c: Config, s: Sauna, dt: number) {
     if (!this.ctx) return

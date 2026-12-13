@@ -169,3 +169,42 @@ test('Jumping into cold water immediately drops drunkness and sobers up faster w
   for (let i = 0; i < 4 * 60; i++) s.step(1 / 60, c)
   assert.ok(s.alcohol < afterPlunge - 0.15)
 })
+
+test('Unzip workflow supports LMB stream and RMB power-push that reaches farther', () => {
+  const c = { ...defaults }
+  const s = new Sauna()
+  s.start(c)
+  s.outdoors = true
+  s.drinkBeer(1.5, 7.0, true)
+
+  const eye = { x: 0, y: 1.44, z: -5.2 }
+  const fwd = { x: 0, y: -0.25, z: -0.968 }
+
+  const measureRange = (boost) => {
+    const pee = new PeeSystem()
+    const sLocal = new Sauna()
+    sLocal.start(c)
+    sLocal.outdoors = true
+    sLocal.bladder = 1
+    assert.equal(pee.setUnzipped(true, sLocal), 'unzipped')
+    pee.setHeld(true, sLocal)
+    pee.setBoost(boost)
+    let farthest = 0
+    for (let i = 0; i < 120; i++) {
+      const res = pee.step(1 / 60, c, sLocal, eye, fwd, { x: 0, z: 0 }, 1)
+      for (const h of res.snowHits) {
+        const d = Math.hypot(h.x - eye.x, h.z - eye.z)
+        if (d > farthest) farthest = d
+      }
+    }
+    return farthest
+  }
+
+  const normalDist = measureRange(false)
+  const boostDist = measureRange(true)
+  assert.ok(normalDist > 1.8, 'strong normal stream reaches well forward')
+  assert.ok(
+    boostDist > normalDist + 0.6,
+    `RMB boost (${boostDist.toFixed(2)}m) should reach significantly farther than normal (${normalDist.toFixed(2)}m)`,
+  )
+})

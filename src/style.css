@@ -1214,14 +1214,146 @@ iframe {
 #condition {
   position: fixed;
   left: var(--gutter);
-  top: 94px;
-  white-space: pre-line;
-  font-size: 12px;
-  line-height: 1.75;
-  color: #ffdfb4;
-  padding: 9px 16px;
-  border-radius: 16px;
+  top: 86px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 192px;
+  max-width: 260px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #ffe8c8e0;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: #17110cb8;
+  border: 1px solid #ffd8a81c;
+  backdrop-filter: blur(12px);
   pointer-events: none;
+}
+.vRows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.vRow {
+  display: grid;
+  grid-template-columns: 14px 66px 1fr 28px;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.vRow svg {
+  opacity: 0.85;
+}
+.vName {
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: #fff0d8d8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vBar {
+  height: 5px;
+  border-radius: 99px;
+  background: #ffffff14;
+  overflow: hidden;
+}
+.vBar i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.22s ease;
+}
+.vPct {
+  text-align: right;
+  font-size: 10px;
+  font-weight: 650;
+  color: #ffe8c8b8;
+}
+.vWarmth svg {
+  color: #ff9d47;
+}
+.vWarmth .vBar i {
+  background: linear-gradient(90deg, #d9641f, #ffb357);
+}
+.vBladder svg {
+  color: #f4d63e;
+}
+.vBladder .vBar i {
+  background: linear-gradient(90deg, #caa015, #fae25a);
+}
+.vBladder.vUrgent .vBar i {
+  box-shadow: 0 0 8px #fae25a99;
+  animation: smokePulse 0.45s ease-in-out infinite alternate;
+}
+.vDrunk svg {
+  color: #f5aa42;
+}
+.vDrunk .vBar i {
+  background: linear-gradient(90deg, #b85d19, #f7b84b);
+}
+.vAir svg {
+  color: #78d8d0;
+}
+.vAir .vBar i {
+  background: linear-gradient(90deg, #329995, #8ef0e8);
+}
+.vFood svg {
+  color: #c5cf6d;
+}
+.vFood .vBar i {
+  background: linear-gradient(90deg, #7c8d30, #d4df78);
+}
+.vCold svg {
+  color: #84d2ff;
+}
+.vCold .vBar i {
+  background: linear-gradient(90deg, #3888cc, #9fe2ff);
+}
+.vDanger svg,
+.vRow.vDanger .vName {
+  color: #ff8564;
+}
+.vRow.vDanger .vBar i {
+  background: linear-gradient(90deg, #d9381e, #ff784f);
+  animation: smokePulse 0.4s ease-in-out infinite alternate;
+}
+.vTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.vTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: #ffffff12;
+  color: #ffe8c8e6;
+}
+.vPeeTag {
+  background: #e8c92e28;
+  color: #fff28a;
+  border: 1px solid #f2d43844;
+}
+.vSmokeTag {
+  background: #8aa2bf24;
+  color: #d4e3f5;
+  border: 1px solid #9db4cf38;
+}
+.vWarn {
+  background: #ff542e28;
+  color: #ffb299;
+  border: 1px solid #ff6b4444;
+}
+.vMeta {
+  font-size: 10.5px;
+  color: #ffe8c899;
+  letter-spacing: 0.1px;
 }
 #veil {
   position: fixed;
@@ -1498,6 +1630,10 @@ iframe {
 #peeHud.peeing #peeFill {
   filter: brightness(1.16);
   box-shadow: 0 0 12px #f2d33888;
+}
+#peeHud.boost #peeFill {
+  background: linear-gradient(90deg, #f2b718, #fff166 72%, #ffffff);
+  box-shadow: 0 0 18px #fff066cc;
 }
 #peeHud.bursting #peeFill {
   background: linear-gradient(90deg, #e09c12, #ffda36 72%, #fff8be);

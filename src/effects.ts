@@ -64,11 +64,11 @@ void main(){
     c=mix(vec3(.84,.79,.38),vec3(.98,.94,.62),smoothstep(.18,.82,fog));
     a*=edge*smoothstep(.12,.78,fog+.22);
  }else if(k< -9.5){
-    // Glistening translucent golden pee stream & droplets
-    float spec=smoothstep(.18,.68,abs(q.x+.36*q.y));
-    float core=pow(1.-d,1.25);
-    c=mix(vec3(.92,.74,.11),vec3(1.,.98,.72),spec*.65+core*.28);
-    a*=smoothstep(1.,.15,d)*(.74+.26*core);
+    // Bold glistening golden pee stream & lively splash beads
+    float spec=smoothstep(.12,.62,abs(q.x+.34*q.y));
+    float core=pow(1.-d,1.15);
+    c=mix(vec3(.95,.76,.10),vec3(1.,.99,.78),spec*.68+core*.34);
+    a*=smoothstep(1.,.12,d)*(.84+.16*core);
  }else if(k< -8.5){
     // Incandescent cigarette ember spark
     float core=pow(1.-d,2.);
@@ -245,7 +245,7 @@ export class Effects {
   transferStart = V.Zero()
   transferYaw = 0
   tint: RGB = [...pureSteam]
-  count = 2200
+  count = 2600
   pos = new Float32Array(this.count * 12)
   data = new Float32Array(this.count * 16)
   constructor(scene: Scene, grain: Texture) {
@@ -754,25 +754,25 @@ export class Effects {
         const connected =
           prev &&
           cur.id === prev.id + 1 &&
-          cur.age < 0.36 &&
-          Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z) < 0.28
-        const segs = connected ? 3 : 1
+          cur.age < 0.46 &&
+          Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z) < 0.36
+        const segs = connected ? 4 : 1
         for (let sIdx = 0; sIdx < segs; sIdx++) {
           const frac = segs > 1 ? sIdx / segs : 0
           const x = connected ? prev.x + (cur.x - prev.x) * frac : cur.x
           const y = connected ? prev.y + (cur.y - prev.y) * frac : cur.y
           const z = connected ? prev.z + (cur.z - prev.z) * frac : cur.z
-          const breakup = clamp(1 - cur.age * 0.55, 0.55, 1)
+          const breakup = clamp(1 - cur.age * 0.42, 0.62, 1)
           const r = cur.radius * breakup
           const stretch =
-            r * (1.2 + Math.min(1.6, Math.hypot(cur.vx, cur.vy, cur.vz) * 0.24))
-          add(x, y, z, r, stretch, -10, 0.78 * breakup)
+            r * (1.28 + Math.min(1.85, Math.hypot(cur.vx, cur.vy, cur.vz) * 0.28))
+          add(x, y, z, r, stretch, -10, 0.92 * breakup)
         }
       }
       for (const sp of pee.splashes) {
         const u = clamp(sp.age / sp.life)
-        const r = sp.size * (1 - 0.45 * u)
-        add(sp.x, sp.y, sp.z, r, r * 1.25, -10, 0.72 * (1 - u))
+        const r = sp.size * (1 - 0.38 * u)
+        add(sp.x, sp.y, sp.z, r, r * 1.32, -10, 0.85 * (1 - u))
       }
       for (const wisp of pee.wisps) {
         const u = clamp(wisp.age / wisp.life)

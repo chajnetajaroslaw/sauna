@@ -60,6 +60,8 @@ export type SnowHit = {
 
 export type PeeStepResult = {
   active: boolean
+  unzipped: boolean
+  boost: boolean
   pressure: number
   surface: PeeSurface
   stoneHeat: number
@@ -69,10 +71,13 @@ export type PeeStepResult = {
   hitTubStoveNow: boolean
   relieved: boolean
   emptied: boolean
+  autoZipped: boolean
 }
 
 export class PeeSystem {
+  unzipped = false
   held = false
+  boost = false
   pressure = 0
   parcels: PeeParcel[] = []
   splashes: PeeSplash[] = []
@@ -85,6 +90,7 @@ export class PeeSystem {
   private seed = 17
   private wispAcc = 0
   private streamTime = 0
+  private autoZipTimer = 0
 
   private rand() {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0
@@ -92,7 +98,9 @@ export class PeeSystem {
   }
 
   reset() {
+    this.unzipped = false
     this.held = false
+    this.boost = false
     this.pressure = 0
     this.parcels = []
     this.splashes = []
@@ -102,20 +110,47 @@ export class PeeSystem {
     this.sessionDrained = 0
     this.emitAcc = 0
     this.wispAcc = 0
+    this.autoZipTimer = 0
+  }
+
+  setUnzipped(
+    on: boolean,
+    s: Sauna,
+  ): 'unzipped' | 'zipped' | 'empty' | 'blocked' {
+    if (!on) {
+      this.unzipped = false
+      this.held = false
+      this.boost = false
+      this.autoZipTimer = 0
+      return 'zipped'
+    }
+    if (s.paused || s.incapacitated || s.diving) return 'blocked'
+    if (s.bladder <= 0.012) return 'empty'
+    this.unzipped = true
+    this.autoZipTimer = 0
+    this.sessionDrained = 0
+    return 'unzipped'
+  }
+
+  setBoost(on: boolean) {
+    this.boost = this.unzipped && on
   }
 
   setHeld(on: boolean, s: Sauna): 'started' | 'empty' | 'blocked' | 'stopped' {
     if (!on) {
-      const was = this.held
       this.held = false
-      return was ? 'stopped' : 'stopped'
+      return 'stopped'
     }
     if (s.paused || s.incapacitated || s.diving) return 'blocked'
     if (s.bladder <= 0.012) return 'empty'
     if (!this.held) {
       this.held = true
-      this.sessionDrained = 0
+      if (!this.unzipped) {
+        this.unzipped = true
+        this.sessionDrained = 0
+      }
     }
+    this.autoZipTimer = 0
     return 'started'
   }
 
@@ -134,17 +169,23 @@ export class PeeSystem {
     let hitTubStoveNow = false
     let relieved = false
     let emptied = false
+    let autoZipped = false
     let stoneHeat = 0
     let frameSurface: PeeSurface = ''
 
     if (s.paused || dt <= 0 || !c.peeEnabled) {
-      if (!c.peeEnabled && (this.held || this.pressure > 0 || this.parcels.length)) {
+      if (
+        !c.peeEnabled &&
+        (this.unzipped || this.held || this.pressure > 0 || this.parcels.length)
+      ) {
         this.reset()
         s.peeing = false
         s.peePressure = 0
       }
       return {
         active: s.peeing,
+        unzipped: this.unzipped,
+        boost: this.boost,
         pressure: this.pressure,
         surface: this.lastSurface,
         stoneHeat: 0,
@@ -154,37 +195,61 @@ export class PeeSystem {
         hitTubStoveNow,
         relieved,
         emptied,
+        autoZipped,
       }
     }
 
     this.streamTime += dt
-    const canPee =
-      this.held && !s.incapacitated && !s.diving && s.bladder > 0.003
-
-    if (!canPee && this.held && s.bladder <= 0.003) {
+    if (this.unzipped && (s.diving || s.incapacitated)) {
+      this.unzipped = false
       this.held = false
+      this.boost = false
+    }
+    const firing = this.unzipped && (this.held || this.boost)
+    const canPee =
+      firing && !s.incapacitated && !s.diving && s.bladder > 0.003
+
+    if (!canPee && firing && s.bladder <= 0.003) {
+      this.held = false
+      this.boost = false
       emptied = true
+      this.autoZipTimer = 0.65
+    }
+    if (this.unzipped && !canPee && s.bladder <= 0.003) {
+      if (this.autoZipTimer <= 0) this.autoZipTimer = 0.65
+      this.autoZipTimer -= dt
+      if (this.autoZipTimer <= 0) {
+        this.unzipped = false
+        this.boost = false
+        this.held = false
+        autoZipped = true
+      }
     }
 
     const wasPeeing = s.peeing
-    // Pressure curve: strong parabolic arc when full, gentle tapering sputter near empty.
+    const boosting = canPee && this.boost
+    // Pressure curve: strong parabolic arc when full, RMB power-push boosts pressure & range!
     const bladderCurve = Math.pow(clamp(s.bladder), 0.52)
     const sputter =
       s.bladder < 0.12
         ? 0.55 + 0.45 * Math.sin(this.streamTime * 29)
         : 1
     const targetPressure = canPee
-      ? clamp((0.32 + 0.68 * bladderCurve) * sputter, 0.18, 1)
+      ? clamp(
+          (0.36 + 0.64 * bladderCurve) * sputter * (boosting ? 1.38 : 1),
+          0.2,
+          1.45,
+        )
       : 0
-    const rate = targetPressure > this.pressure ? 11 : 9
+    const rate = targetPressure > this.pressure ? 13 : 9.5
     this.pressure +=
       (targetPressure - this.pressure) * (1 - Math.exp(-dt * rate))
     if (this.pressure < 0.015 && !canPee) this.pressure = 0
 
     s.peeing = canPee || this.pressure > 0.06
-    s.peePressure = this.pressure
+    s.peePressure = clamp(this.pressure, 0, 1.45)
 
-    if (wasPeeing && !s.peeing && this.sessionDrained > 0.24) {
+    if (wasPeeing && !s.peeing && this.sessionDrained > 0.22) {
       relieved = true
       s.peeRelief = clamp(0.45 + this.sessionDrained * 0.75)
       this.sessionDrained = 0
@@ -192,12 +257,14 @@ export class PeeSystem {
 
     // Drain bladder & emit new ballistic fluid parcels.
     if (canPee && this.pressure > 0.04) {
-      const drainRate = 0.088 + 0.052 * this.pressure
+      const drainRate = (0.088 + 0.052 * Math.min(1.3, this.pressure)) * (boosting ? 1.32 : 1)
       const drained = s.drainBladder(dt * drainRate)
       this.sessionDrained += drained
       if (s.bladder <= 0.003) {
         this.held = false
+        this.boost = false
         emptied = true
+        this.autoZipTimer = 0.65
       }
 
       const hLen = Math.hypot(forward.x, forward.z) || 1
@@ -207,9 +274,12 @@ export class PeeSystem {
       const rz = hx
 
       const rawPitch = Math.asin(clamp(forward.y, -0.98, 0.98))
-      // Natural slightly-upward launch offset so looking level creates a clean arc,
-      // looking down draws neatly on snow, and looking up aims higher onto oven stones.
-      const launchPitch = clamp(rawPitch + 0.14, -1.18, 0.56)
+      // Natural slightly-upward launch offset; RMB power-push lifts arc slightly higher too!
+      const launchPitch = clamp(
+        rawPitch + 0.14 + (boosting ? 0.09 : 0),
+        -1.15,
+        0.64,
+      )
       const cp = Math.cos(launchPitch)
       const sp = Math.sin(launchPitch)
 
@@ -226,21 +296,21 @@ export class PeeSystem {
       const dz = hz * cp + rz * wobbleLat
       const dLen = Math.hypot(dx, dy, dz) || 1
 
-      const speed = 1.25 + 2.85 * this.pressure
+      const speed = 1.85 + 3.75 * this.pressure
       const dropY = s.kneeling ? 0.31 : s.bathing ? 0.38 : 0.54
       const ox = eye.x + hx * 0.18
       const oy = eye.y - dropY
       const oz = eye.z + hz * 0.18
 
-      // High emission cadence (~85 parcels/sec) so the connected stream is buttery smooth.
-      this.emitAcc += dt * (58 + 38 * this.pressure)
-      const count = Math.min(8, Math.floor(this.emitAcc))
+      // High emission cadence (~115 parcels/sec at full pressure) for a thick, powerful stream.
+      this.emitAcc += dt * (72 + 48 * this.pressure)
+      const count = Math.min(10, Math.floor(this.emitAcc))
       this.emitAcc -= count
       for (let i = 0; i < count; i++) {
         const sub = count > 1 ? (i / count) * dt : 0
-        const jitter = (this.rand() - 0.5) * 0.045
+        const jitter = (this.rand() - 0.5) * 0.055
         const vx = (dx / dLen) * speed + playerVel.x * 0.65 + rx * jitter
-        const vy = (dy / dLen) * speed + (this.rand() - 0.5) * 0.04
+        const vy = (dy / dLen) * speed + (this.rand() - 0.5) * 0.045
         const vz = (dz / dLen) * speed + playerVel.z * 0.65 + rz * jitter
         this.parcels.push({
           x: ox + vx * sub,
@@ -250,14 +320,14 @@ export class PeeSystem {
           vy,
           vz,
           age: sub,
-          life: 1.45,
-          radius: 0.0055 + 0.0045 * this.pressure,
+          life: 1.85,
+          radius: 0.0085 + 0.0075 * this.pressure,
           seed: this.rand() * 20,
           id: this.nextId++,
         })
       }
-      if (this.parcels.length > 220) {
-        this.parcels.splice(0, this.parcels.length - 220)
+      if (this.parcels.length > 260) {
+        this.parcels.splice(0, this.parcels.length - 260)
       }
     }
 
@@ -381,7 +451,7 @@ export class PeeSystem {
           snowHits.push({
             x: nx,
             z: nz,
-            power: clamp(0.45 + 0.85 * this.pressure, 0.35, 1.3),
+            power: clamp(0.75 + 1.15 * this.pressure, 0.55, 1.85),
           })
         }
         continue
@@ -442,6 +512,8 @@ export class PeeSystem {
 
     return {
       active: s.peeing,
+      unzipped: this.unzipped,
+      boost: this.boost,
       pressure: this.pressure,
       surface: this.lastSurface,
       stoneHeat,
@@ -451,6 +523,7 @@ export class PeeSystem {
       hitTubStoveNow,
       relieved,
       emptied,
+      autoZipped,
     }
   }
 
@@ -464,25 +537,28 @@ export class PeeSystem {
     outdoor: number,
     radius: number,
   ) {
-    // Sparkling splash micro-droplets on impact.
-    const splashCount = hit === 'stones' || hit === 'water' ? 2 : 1
-    if (this.splashes.length < 150) {
+    // Lively sparkling splash droplets bouncing off the impact point.
+    const splashCount =
+      hit === 'stones' || hit === 'water' || hit === 'bucket' ? 3 : 2
+    if (this.splashes.length < 210) {
       for (let i = 0; i < splashCount; i++) {
-        if (hit === 'snow' && this.rand() > 0.55) continue
+        if (hit === 'snow' && i > 0 && this.rand() > 0.6) continue
         const th = this.rand() * Math.PI * 2
         const spd =
-          (hit === 'stones' ? 0.55 : hit === 'water' ? 0.48 : 0.34) *
-          (0.45 + this.rand() * 0.85)
+          (hit === 'stones' ? 0.78 : hit === 'water' || hit === 'bucket' ? 0.65 : 0.46) *
+          (0.45 + this.rand() * 0.9)
         this.splashes.push({
           x,
-          y: y + 0.01,
+          y: y + 0.012,
           z,
           vx: Math.cos(th) * spd,
-          vy: (hit === 'stones' ? 0.85 : 0.55) * (0.4 + this.rand() * 0.8),
+          vy:
+            (hit === 'stones' ? 1.15 : hit === 'water' ? 0.85 : 0.68) *
+            (0.45 + this.rand() * 0.85),
           vz: Math.sin(th) * spd,
           age: 0,
-          life: 0.16 + this.rand() * 0.18,
-          size: radius * (0.55 + this.rand() * 0.45),
+          life: 0.2 + this.rand() * 0.22,
+          size: radius * (0.58 + this.rand() * 0.5),
         })
       }
     }

@@ -108,6 +108,7 @@ let current = '',
   previous = { ...c },
   exploreModal = false,
   lastYtUrl = '',
+  lastConditionHtml = '',
   videoPos: { x: number; y: number } | null = null
 const temp = (n: number) =>
   Math.round(c.fahrenheit ? n * 1.8 + 32 : n) + '°' + (c.fahrenheit ? 'F' : 'C')
@@ -673,7 +674,7 @@ function contents(kind: string): [string, string] {
             ['Smoke inhale / exhale', 'Hold LMB / RMB'],
             ['Drink beer (sip / chug)', 'Tap or hold LMB / E'],
             ['Set beer on rim / bench', 'G'],
-            ['Pee (draw in snow / stones)', 'Hold Z'],
+            ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
             ['Toss or return', 'Q'],
@@ -762,9 +763,89 @@ function refresh() {
   set('season', seasons[c.season])
   set('clock', clock(c.hour))
   set('temp', temp(s.bathing ? s.tubWater : s.outdoors ? outdoor : s.air))
-  const notes: string[] = []
+  const vital = (
+    cls: string,
+    ico: IconNode,
+    label: string,
+    pctVal: number,
+    extra = '',
+  ) =>
+    `<div class="vRow ${cls}${extra ? ' ' + extra : ''}">${icon(ico, 13)}<span class="vName">${label}</span><div class="vBar"><i style="width:${Math.max(0, Math.min(100, Math.round(pctVal)))}%"></i></div><b class="vPct">${Math.round(pctVal)}%</b></div>`
+  const vRows: string[] = []
+  const badges: string[] = []
+  const meta: string[] = []
+
+  if (view.hands.active) {
+    const warmthPct = s.bodyHeat * 100
+    vRows.push(
+      vital(
+        warmthPct < 20 ? 'vCold' : 'vWarmth',
+        Thermometer,
+        'Warmth',
+        warmthPct,
+      ),
+    )
+    if (c.peeEnabled && (s.bladder > 0.03 || view.peeState().unzipped)) {
+      const bPct = s.bladder * 100
+      vRows.push(
+        vital(
+          'vBladder',
+          Droplet,
+          s.bladder >= 0.9 ? 'Bursting' : 'Bladder',
+          bPct,
+          s.bladder >= 0.85 ? 'vUrgent' : '',
+        ),
+      )
+    }
+    if (s.alcohol >= 0.05) {
+      vRows.push(
+        vital(
+          'vDrunk',
+          Sparkles,
+          s.alcoholStage || 'Buzz',
+          s.alcohol * 100,
+        ),
+      )
+    }
+  }
+  if (c.airRisk && !s.outdoors) {
+    vRows.push(
+      vital(
+        'vAir',
+        Wind,
+        'Fresh air',
+        s.oxygen * 100,
+        s.oxygen < 0.45 ? 'vDanger' : '',
+      ),
+    )
+  }
   if (c.realistic) {
-    notes.push(
+    const { fullness, poison } = s.appetite
+    vRows.push(
+      vital(
+        'vFood',
+        UtensilsCrossed,
+        fullness < 0.18 ? 'Hungry' : 'Fullness',
+        fullness * 100,
+        fullness < 0.18 ? 'vDanger' : '',
+      ),
+    )
+    if (s.cold > 0.18) {
+      vRows.push(
+        vital(
+          'vCold',
+          Snowflake,
+          s.cold > 0.74 ? 'Freezing' : 'Cold',
+          s.cold * 100,
+          s.cold > 0.74 ? 'vDanger' : '',
+        ),
+      )
+    }
+    if (s.injury > 0) {
+      vRows.push(vital('vDanger', Flame, 'Danger', s.injury * 100, 'vDanger'))
+    }
+    if (poison) badges.push(`<span class="vTag vWarn">Food poisoning · ${Math.ceil(poison)}s</span>`)
+    meta.push(
       'Rack ' +
         s.rack +
         ' · Reserve ' +
@@ -772,20 +853,6 @@ function refresh() {
         ' ml' +
         (s.snow > 0 ? ' · Snow ' + Math.ceil(s.snow) + ' ml' : ''),
     )
-    const { fullness, poison } = s.appetite
-    notes.push(
-      (fullness < 0.18 ? 'Hungry · eat soon · ' : 'Fullness ') +
-        Math.ceil(fullness * 100) +
-        '%',
-    )
-    if (poison) notes.push('Food poisoning · ' + Math.ceil(poison) + 's')
-    if (s.cold > 0.18)
-      notes.push(
-        (s.cold > 0.74 ? 'Freezing · seek warmth ' : 'Cold ') +
-          Math.round(s.cold * 100) +
-          '%',
-      )
-    if (s.injury > 0) notes.push('Danger · ' + Math.ceil(s.injury * 100) + '%')
   }
   if (
     !s.outdoors &&
@@ -795,41 +862,47 @@ function refresh() {
       s.aromas.smoke ||
       s.aromas.pee) &&
     s.scent > 0.04
-  )
-    notes.push('Aroma · ' + describe(s.aromas))
-  if (c.showFPS) notes.push(Math.round(view.fps) + ' FPS')
-  if (s.scenario) notes.push(s.goal?.label ?? '✓ Scenario complete')
-  if (s.outdoors)
-    notes.push(
+  ) {
+    const aromaCls = s.aromas.pee ? 'vPeeTag' : s.aromas.smoke ? 'vSmokeTag' : ''
+    badges.push(
+      `<span class="vTag ${aromaCls}">${icon(Leaf, 12)}Aroma · ${describe(s.aromas)}</span>`,
+    )
+  }
+  if (s.fire > 0.15) {
+    badges.push(
+      `<span class="vTag vWarn">${s.fire > 0.68 ? 'Fire spreading · close stove' : 'Sparks · close stove'}</span>`,
+    )
+  }
+  if (s.distress > 0.34) {
+    badges.push(`<span class="vTag vWarn">Open the vent or go outside</span>`)
+  }
+  if (s.scenario) {
+    meta.push(s.goal?.label ?? '✓ Scenario complete')
+  }
+  if (s.outdoors) {
+    meta.push(
       (s.diving ? 'Diving' : s.swimming ? 'Creek' : levels[c.level].name) +
         ' · Tub ' +
         temp(s.tubWater) +
         (s.tubLit ? ' ♨' : ''),
     )
-  if (view.hands.active)
-    notes.push(
-      'Warmth ' +
-        Math.round(s.bodyHeat * 100) +
-        '%' +
-        (s.alcoholStage
-          ? ' · ' + s.alcoholStage + ' ' + Math.round(s.alcohol * 100) + '%'
-          : '') +
-        (c.peeEnabled && s.bladderStage
-          ? ' · ' + s.bladderStage + ' ' + Math.round(s.bladder * 100) + '%'
-          : '') +
-        (s.hat ? ' · Hat on' : '') +
-        (view.hands.logs ? ' · Wood ' + view.hands.logs + '/4' : ''),
-    )
-  if (c.airRisk && !s.outdoors)
-    notes.push('Fresh air ' + Math.round(s.oxygen * 100) + '%')
-  if (s.fire > 0.15)
-    notes.push(
-      s.fire > 0.68 ? 'Fire spreading · close stove' : 'Sparks · close stove',
-    )
-  if (s.distress > 0.34) notes.push('Open the vent or go outside')
+  }
+  if (view.hands.active) {
+    if (s.hat) meta.push('Hat on')
+    if (view.hands.logs) meta.push('Wood ' + view.hands.logs + '/4')
+  }
+  if (c.showFPS) meta.push(Math.round(view.fps) + ' FPS')
+
+  const condHtml =
+    (vRows.length ? `<div class="vRows">${vRows.join('')}</div>` : '') +
+    (badges.length ? `<div class="vTags">${badges.join('')}</div>` : '') +
+    (meta.length ? `<div class="vMeta">${meta.join(' · ')}</div>` : '')
   const info = $('condition')
-  info.hidden = !notes.length
-  set('condition', notes.join('\n'))
+  info.hidden = !condHtml
+  if (condHtml !== lastConditionHtml) {
+    lastConditionHtml = condHtml
+    info.innerHTML = condHtml
+  }
   set('humidity', Math.round(s.humidity) + '%')
   set('time', time(s.timer))
   if (c.season !== lastSeason) {
@@ -945,7 +1018,7 @@ function change(key: Key, value: string | boolean) {
   })
   if (key === 'saunaGrate' && !c.saunaGrate) s.grill[0] = null
   if (key === 'peeEnabled' && !c.peeEnabled) {
-    view.setPee(false)
+    view.setUnzipped(false)
     s.bladder = 0
   }
   if (key === 'speaker' || key === 'speakerColor') view.syncSpeaker()
@@ -1278,7 +1351,7 @@ function releaseDoorHold() {
 }
 function openMusicInExplore() {
   if (view.hands.active) {
-    view.setPee(false)
+    view.setUnzipped(false)
     exploreModal = true
     view.keys.clear()
     view.stick.x = view.stick.z = 0
@@ -1393,11 +1466,21 @@ document.addEventListener('keydown', (e) => {
         else if (view.hands.holding === 'beer') view.hands.putBeerDown()
         else view.hands.smokeFlickAsh()
       }
-      if (e.code === 'KeyQ') view.hands.startThrow()
+      if (e.code === 'KeyQ') {
+        if (view.peeState().unzipped) {
+          view.setUnzipped(false)
+          toast('Zipped up')
+        } else {
+          view.hands.startThrow()
+        }
+      }
       if (e.code === 'KeyZ' && c.peeEnabled) {
-        const res = view.setPee(true)
-        if (res === 'empty') toast('Bladder empty · Drink a beer first')
-        else if (res === 'blocked' && s.diving) toast('Surface first to pee')
+        const res = view.toggleUnzip()
+        if (res === 'unzipped')
+          toast('Unzipped · LMB pee · RMB push further · Z zip up')
+        else if (res === 'zipped') toast('Zipped up')
+        else if (res === 'empty') toast('Bladder empty · Drink a beer first')
+        else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
       }
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
@@ -1446,7 +1529,6 @@ document.addEventListener('keyup', (e) => {
     if (performance.now() - beerOffKeyAt < 180) view.hands.beerQuickDrink('left')
   }
   if (e.code === 'KeyQ') view.hands.releaseThrow()
-  if (e.code === 'KeyZ') view.setPee(false)
 })
 let acc = 0,
   peeStoneToastCd = 0,
@@ -1543,13 +1625,21 @@ view.run(
       }
       const ps = view.peeState()
       const pctBladder = Math.round(s.bladder * 100)
-      const showPeeBar = c.peeEnabled && (ps.active || s.bladder >= 0.78)
+      const showPeeBar =
+        c.peeEnabled && (ps.unzipped || ps.active || s.bladder >= 0.78)
       $('peeHud').hidden = !showPeeBar
       if (showPeeBar) {
         const stackLevel = Number(showSmokeBar) + Number(showBeerBar)
         $('peeHud').classList.toggle('peeing', ps.active)
-        $('peeHud').classList.toggle('bursting', !ps.active && s.bladder >= 0.9)
-        $('peeHud').classList.toggle('sizzle', ps.active && ps.surface === 'stones' && ps.stoneHeat > 0.1)
+        $('peeHud').classList.toggle('boost', ps.active && ps.boost)
+        $('peeHud').classList.toggle(
+          'bursting',
+          !ps.active && !ps.unzipped && s.bladder >= 0.9,
+        )
+        $('peeHud').classList.toggle(
+          'sizzle',
+          ps.active && ps.surface === 'stones' && ps.stoneHeat > 0.1,
+        )
         $('peeHud').classList.toggle('stacked1', stackLevel === 1)
         $('peeHud').classList.toggle('stacked2', stackLevel >= 2)
         $('peeFill').style.width = pctBladder + '%'
@@ -1557,27 +1647,39 @@ view.run(
           'peeHint',
           ps.active
             ? ps.surface === 'stones' && ps.stoneHeat > 0.1
-              ? 'SIZZLING ON STONES! · Steamed pee fog!'
+              ? (ps.boost ? 'POWER SIZZLE!!' : 'SIZZLING ON STONES!') +
+                ' · Steamed pee fog!'
               : ps.surface === 'bucket'
                 ? 'Peeing in the sauna bucket… · ' + pctBladder + '%'
                 : ps.surface === 'snow'
-                  ? 'Painting & melting snow · ' + pctBladder + '%'
+                  ? (ps.boost ? 'POWER STREAM!! · ' : 'Painting snow · ') +
+                    pctBladder +
+                    (ps.boost ? '%' : '% · RMB further')
                   : ps.surface === 'water'
-                    ? 'Splashing in water · ' + pctBladder + '%'
-                    : 'Peeing… · ' + pctBladder + '%'
-            : 'Bladder ' + pctBladder + '% · Hold Z to pee',
+                    ? (ps.boost ? 'POWER SPLASH!! · ' : 'Splashing water · ') +
+                      pctBladder +
+                      '%'
+                    : (ps.boost ? 'POWER STREAM!! · ' : 'Peeing… · ') +
+                      pctBladder +
+                      (ps.boost ? '%' : '% · RMB further')
+            : ps.unzipped
+              ? 'Unzipped · LMB pee · RMB further · Z zip up'
+              : 'Bladder ' + pctBladder + '% · Press Z to unzip',
         )
       }
       $('peeBtn').hidden =
-        !c.peeEnabled || s.diving || (!ps.active && s.bladder < 0.08)
-      $('peeBtn').classList.toggle('urgent', !ps.active && s.bladder >= 0.85)
+        !c.peeEnabled || s.diving || (!ps.unzipped && !ps.active && s.bladder < 0.08)
+      $('peeBtn').classList.toggle(
+        'urgent',
+        ps.unzipped || (!ps.active && s.bladder >= 0.85),
+      )
       set(
         'peeBtnLabel',
-        ps.active
-          ? 'Peeing…'
+        ps.unzipped
+          ? 'Zip up · ' + pctBladder + '%'
           : s.bladder >= 0.85
-            ? 'Pee! · ' + pctBladder + '%'
-            : 'Pee · ' + pctBladder + '%',
+            ? 'Unzip! · ' + pctBladder + '%'
+            : 'Unzip · ' + pctBladder + '%',
       )
       peeStoneToastCd = Math.max(0, peeStoneToastCd - dt)
       peeBucketToastCd = Math.max(0, peeBucketToastCd - dt)
@@ -1754,7 +1856,7 @@ function lockExplorePointer() {
 }
 function explore(on: boolean) {
   cancelDoorHold()
-  view.setPee(false)
+  view.setUnzipped(false)
   exploreModal = false
   open()
   hidden = false
@@ -1853,15 +1955,15 @@ $('ashBtn').onclick = () => {
   else view.hands.smokeFlickAsh()
 }
 $('putBeerBtn').onclick = () => view.hands.putBeerDown()
-$('peeBtn').onpointerdown = () => {
+$('peeBtn').onclick = () => {
   if (!c.peeEnabled) return
   sound.start()
-  const res = view.setPee(true)
-  if (res === 'empty') toast('Bladder empty · Drink a beer first')
-  else if (res === 'blocked' && s.diving) toast('Surface first to pee')
-}
-$('peeBtn').onpointerup = $('peeBtn').onpointercancel = () => {
-  view.setPee(false)
+  const res = view.toggleUnzip()
+  if (res === 'unzipped')
+    toast('Unzipped · LMB pee · RMB push further · Z zip up')
+  else if (res === 'zipped') toast('Zipped up')
+  else if (res === 'empty') toast('Bladder empty · Drink a beer first')
+  else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
 }
 $('walkDrop').onclick = () => view.hands.toss()
 $('leave').onclick = () => explore(false)

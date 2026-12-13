@@ -140,6 +140,8 @@ export function createView(
     stick = { x: 0, z: 0 }
   let lastPee: PeeStepResult = {
     active: false,
+    unzipped: false,
+    boost: false,
     pressure: 0,
     surface: '',
     stoneHeat: 0,
@@ -149,6 +151,7 @@ export function createView(
     hitTubStoveNow: false,
     relieved: false,
     emptied: false,
+    autoZipped: false,
   }
   const resize = () => {
     const aspect = innerWidth / innerHeight
@@ -325,21 +328,33 @@ export function createView(
     beerLmb = false,
     beerRmb = false,
     beerLmbAt = 0,
-    beerRmbAt = 0
+    beerRmbAt = 0,
+    peeLmb = false,
+    peeRmb = false
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault()
   })
   window.addEventListener('pointerup', (e) => {
     if (e.button === 2) {
+      if (peeRmb) {
+        peeRmb = false
+        pee.setBoost(false)
+      }
       if (zoomRmb) zoomRmb = false
       if (beerRmb) {
         beerRmb = false
         hands.beerDrink(false, 'left')
       }
     }
-    if (e.button === 0 && beerLmb) {
-      beerLmb = false
-      hands.beerDrink(false, 'right')
+    if (e.button === 0) {
+      if (peeLmb) {
+        peeLmb = false
+        pee.setHeld(false, s)
+      }
+      if (beerLmb) {
+        beerLmb = false
+        hands.beerDrink(false, 'right')
+      }
     }
   })
   document.addEventListener('pointerlockchange', () => {
@@ -385,6 +400,37 @@ export function createView(
     glass.end()
   }
   canvas.onpointerdown = (e) => {
+    if (hands.active && pee.unzipped) {
+      if (e.button === 2) {
+        e.preventDefault()
+        peeRmb = true
+        zoomRmb = false
+        sound.start()
+        pee.setBoost(true)
+        return
+      }
+      if (e.button === 0) {
+        sound.start()
+        const requestingLock =
+          e.pointerType === 'mouse' &&
+          !document.pointerLockElement &&
+          !document.body.classList.contains('explorePanel')
+        if (requestingLock) {
+          try {
+            Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+          } catch {}
+        }
+        peeLmb = true
+        pee.setHeld(true, s)
+        drag = true
+        px = e.clientX
+        py = e.clientY
+        moved = 0
+        if (!document.pointerLockElement && !requestingLock)
+          canvas.setPointerCapture(e.pointerId)
+        return
+      }
+    }
     if (e.button === 2) {
       e.preventDefault()
       if (hands.active && hands.holding !== 'cigarette' && hands.offhand) {
@@ -478,6 +524,17 @@ export function createView(
     cam.rotation.x = clamp(cam.rotation.x - y * sens, -1.47, 1.47)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 2 && peeRmb) {
+      peeRmb = false
+      pee.setBoost(false)
+      return
+    }
+    if (e.button === 0 && peeLmb) {
+      peeLmb = false
+      pee.setHeld(false, s)
+      drag = false
+      return
+    }
     if (e.button === 2) {
       if (zoomRmb) zoomRmb = false
       if (beerRmb) {
@@ -558,6 +615,14 @@ export function createView(
       beerRmb = false
       hands.beerDrink(false, 'left')
     }
+    if (peeLmb) {
+      peeLmb = false
+      pee.setHeld(false, s)
+    }
+    if (peeRmb) {
+      peeRmb = false
+      pee.setBoost(false)
+    }
     finishDrawing()
   }
   canvas.addEventListener(
@@ -576,11 +641,14 @@ export function createView(
     smokeRmb = false
     beerLmb = false
     beerRmb = false
+    peeLmb = false
+    peeRmb = false
     hands.smokeInhale(false)
     hands.smokeExhale(false)
     hands.beerDrink(false)
     hands.releaseThrow()
     pee.setHeld(false, s)
+    pee.setBoost(false)
     finishDrawing()
   }
   let last = performance.now(),
@@ -802,7 +870,11 @@ export function createView(
       const dir = cam.getDirection(V.Forward())
       const pvx = simDt > 0.0001 ? (p.x - prevX) / simDt : 0
       const pvz = simDt > 0.0001 ? (p.z - prevZ) / simDt : 0
-      if (!hands.active && pee.held) pee.setHeld(false, s)
+      if (!hands.active && (pee.unzipped || pee.held)) {
+        peeLmb = false
+        peeRmb = false
+        pee.setUnzipped(false, s)
+      }
       lastPee = pee.step(simDt, c, s, p, dir, { x: pvx, z: pvz }, cover)
       if (lastPee.snowHits.length) {
         for (const h of lastPee.snowHits) prints.paintPee(h.x, h.z, h.power)
@@ -814,8 +886,14 @@ export function createView(
         lastPee.surface,
         lastPee.surface === 'tubStove' ? s.tubHeat : lastPee.stoneHeat,
         simDt,
+        lastPee.boost,
       )
       if (lastPee.relieved) sound.peeRelief()
+      if (lastPee.autoZipped) {
+        peeLmb = false
+        peeRmb = false
+        sound.zipper(false)
+      }
       const tint = blend(s.aromas, (i) => i.color, [1, 1, 1])
       const gust =
         1 + 0.39 * Math.sin(s.time * 0.46) + 0.21 * Math.sin(s.time * 1.27)
@@ -974,6 +1052,8 @@ export function createView(
     },
     setPee(on: boolean) {
       if (!c.peeEnabled) {
+        peeLmb = false
+        peeRmb = false
         pee.reset()
         s.peeing = false
         s.peePressure = 0
@@ -982,9 +1062,39 @@ export function createView(
       if (on && seat >= 0) sit(-1)
       return pee.setHeld(on, s)
     },
+    setUnzipped(on: boolean) {
+      if (!c.peeEnabled) {
+        peeLmb = false
+        peeRmb = false
+        pee.reset()
+        s.peeing = false
+        s.peePressure = 0
+        return 'disabled' as const
+      }
+      if (!on) {
+        const was = pee.unzipped
+        peeLmb = false
+        peeRmb = false
+        pee.setUnzipped(false, s)
+        if (was) sound.zipper(false)
+        return 'zipped' as const
+      }
+      if (seat >= 0) sit(-1)
+      const res = pee.setUnzipped(true, s)
+      if (res === 'unzipped') sound.zipper(true)
+      return res
+    },
+    toggleUnzip() {
+      return pee.unzipped ? this.setUnzipped(false) : this.setUnzipped(true)
+    },
+    setPeeBoost(on: boolean) {
+      pee.setBoost(on)
+    },
     peeState() {
       return {
         active: s.peeing,
+        unzipped: pee.unzipped,
+        boost: pee.boost,
         held: pee.held,
         pressure: pee.pressure,
         surface: pee.lastSurface,
@@ -993,6 +1103,7 @@ export function createView(
         hitBucketNow: lastPee.hitBucketNow,
         relieved: lastPee.relieved,
         emptied: lastPee.emptied,
+        autoZipped: lastPee.autoZipped,
       }
     },
     pee,
