@@ -1410,6 +1410,52 @@ iframe {
 #smokeHud.cough #smokeHint {
   color: #ff9c7a;
 }
+#beerHud {
+  position: fixed;
+  top: calc(50% + 28px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  transition: top 0.18s ease;
+}
+#beerHud.stacked {
+  top: calc(50% + 66px);
+}
+.beerTrack {
+  width: 158px;
+  height: 7px;
+  border-radius: 8px;
+  background: #1b1511c8;
+  border: 1px solid #ffd99c30;
+  overflow: hidden;
+  box-shadow: 0 2px 10px #0006;
+}
+#beerFill {
+  height: 100%;
+  width: 100%;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #c76b14, #f5ad2e 82%, #fff3d6);
+  transition: filter 0.16s;
+}
+#beerHud.drinking #beerFill {
+  filter: brightness(1.18);
+  box-shadow: 0 0 12px #f5ad2e88;
+}
+#beerHud.empty #beerHint {
+  color: #ffd099bb;
+}
+#beerHint {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+  color: #ffe9c4e6;
+  text-shadow: 0 1px 6px #000a;
+}
 #exhaleBtn.urgent {
   border-color: #ff7944aa;
   box-shadow: 0 0 18px #ff5a2244;

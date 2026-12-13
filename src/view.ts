@@ -65,6 +65,7 @@ export function createView(
         'steamLayers',
         'oil',
         'detail',
+        'beerData',
         'airflow',
         'lampRGB',
         'perfume',
@@ -128,6 +129,8 @@ export function createView(
     spikes = 0,
     wasLocked = false,
     baseFov = 1.2,
+    zoomRmb = false,
+    zoomBlend = 0,
     smokeCamPitch = 0,
     smokeCamRoll = 0
   const keys = new Set<string>(),
@@ -156,6 +159,8 @@ export function createView(
         false
     knee = 0
     submersion = 0
+    zoomRmb = false
+    zoomBlend = 0
     smokeCamPitch = 0
     smokeCamRoll = 0
     cam.rotationQuaternion = null
@@ -301,9 +306,57 @@ export function createView(
   let drawing = false,
     smokeLmb = false,
     smokeRmb = false,
-    smokeLmbAt = 0
+    smokeLmbAt = 0,
+    beerLmb = false,
+    beerRmb = false,
+    beerLmbAt = 0,
+    beerRmbAt = 0
   canvas.addEventListener('contextmenu', (e) => {
-    if (hands.active) e.preventDefault()
+    e.preventDefault()
+  })
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 2) {
+      if (zoomRmb) zoomRmb = false
+      if (beerRmb) {
+        beerRmb = false
+        hands.beerDrink(false, 'left')
+      }
+    }
+    if (e.button === 0 && beerLmb) {
+      beerLmb = false
+      hands.beerDrink(false, 'right')
+    }
+  })
+  document.addEventListener('pointerlockchange', () => {
+    wasLocked = false
+    lookAvg = 0
+    spikes = 0
+    if (document.pointerLockElement === canvas) drag = false
+  })
+  document.addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== canvas) return
+    if (zoomRmb && (e.buttons & 2) === 0) zoomRmb = false
+    const mx = e.movementX,
+      my = e.movementY
+    if (!Number.isFinite(mx) || !Number.isFinite(my)) return
+    const size = Math.hypot(mx, my)
+    // Chrome on Windows sometimes reports one huge bogus delta while the
+    // pointer is locked (the first event after locking, and stray jumps when
+    // the hidden cursor is re-centred). Drop only real outlier jumps.
+    if (!wasLocked) {
+      wasLocked = true
+      lookAvg = 0
+      if (size > 40) return
+    }
+    if (size > 70 && size > lookAvg * 5 + 45 && spikes < 2) {
+      spikes++
+      return
+    }
+    spikes = 0
+    lookAvg = lookAvg * 0.6 + size * 0.4
+    const sens = 0.00235 * c.sensitivity * lookScale()
+    cam.rotation.y += mx * sens
+    cam.rotation.x = clamp(cam.rotation.x + my * sens, -1.47, 1.47)
   })
   function pen(x: number, y: number) {
     const dir =
@@ -317,20 +370,34 @@ export function createView(
     glass.end()
   }
   canvas.onpointerdown = (e) => {
-    if (hands.active && e.button === 2 && hands.holding !== 'cigarette' && hands.offhand) {
+    if (e.button === 2) {
       e.preventDefault()
-      sound.start()
-      hands.useOffhand()
-      return
-    }
-    if (hands.active && hands.holding === 'cigarette') {
-      if (e.button === 2) {
-        e.preventDefault()
+      if (hands.active && hands.holding !== 'cigarette' && hands.offhand) {
+        sound.start()
+        if (hands.offhand === 'beer') {
+          beerRmb = true
+          beerRmbAt = performance.now()
+          hands.beerDrink(true, 'left')
+        } else {
+          hands.useOffhand()
+        }
+        return
+      }
+      if (
+        hands.active &&
+        hands.holding === 'cigarette' &&
+        (smokeLmb || hands.smokeState().lung > 0.005)
+      ) {
         smokeRmb = true
+        zoomRmb = false
         sound.start()
         hands.smokeExhale(true)
         return
       }
+      zoomRmb = true
+      return
+    }
+    if (hands.active && hands.holding === 'cigarette') {
       if (e.button === 0 && !hands.aimingWorld()) {
         smokeLmb = true
         smokeLmbAt = performance.now()
@@ -338,47 +405,42 @@ export function createView(
         hands.smokeInhale(true)
       }
     }
+    if (hands.active && hands.holding === 'beer') {
+      if (e.button === 0 && !hands.aimingWorld()) {
+        beerLmb = true
+        beerLmbAt = performance.now()
+        sound.start()
+        hands.beerDrink(true, 'right')
+      }
+    }
     if (e.button !== 0) return
+    const requestingLock =
+      hands.active &&
+      e.pointerType === 'mouse' &&
+      !document.pointerLockElement &&
+      !document.body.classList.contains('explorePanel')
+    if (requestingLock) {
+      try {
+        Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+      } catch {}
+    }
     drawing = pen(e.clientX, e.clientY)
     drag = true
     px = e.clientX
     py = e.clientY
     moved = 0
-    if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId)
+    if (!document.pointerLockElement && !requestingLock)
+      canvas.setPointerCapture(e.pointerId)
   }
+  const lookScale = () =>
+    clamp(Math.tan(cam.fov * 0.5) / Math.tan(baseFov * 0.5), 0.3, 1)
   canvas.onpointermove = (e) => {
+    if (zoomRmb && (e.buttons & 2) === 0) zoomRmb = false
+    if (document.pointerLockElement === canvas) return
     pointer =
       e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : undefined
-    if (drawing && !document.pointerLockElement) {
+    if (drawing) {
       pen(e.clientX, e.clientY)
-      return
-    }
-    if (document.pointerLockElement === canvas) {
-      const mx = e.movementX,
-        my = e.movementY,
-        size = Math.hypot(mx, my)
-      // Chrome on Windows sometimes reports one huge bogus delta while the
-      // pointer is locked (the first event after locking, and stray jumps when
-      // the hidden cursor is re-centred). Those snapped the view every few
-      // seconds. Real flicks ramp up over several events, so drop isolated
-      // outliers that are far above the recent average.
-      if (!wasLocked) {
-        wasLocked = true
-        lookAvg = 0
-        return
-      }
-      if (size > 70 && size > lookAvg * 5 + 45 && spikes < 2) {
-        spikes++
-        return
-      }
-      spikes = 0
-      lookAvg = lookAvg * 0.6 + size * 0.4
-      cam.rotation.y += mx * 0.00235 * c.sensitivity
-      cam.rotation.x = clamp(
-        cam.rotation.x + my * 0.00235 * c.sensitivity,
-        -1.47,
-        1.47,
-      )
       return
     }
     wasLocked = false
@@ -390,19 +452,29 @@ export function createView(
       smokeLmb = false
       hands.smokeInhale(false)
     }
+    if (beerLmb && moved > 8) {
+      beerLmb = false
+      hands.beerDrink(false, 'right')
+    }
     px = e.clientX
     py = e.clientY
-    cam.rotation.y -= x * 0.003 * c.sensitivity
-    cam.rotation.x = clamp(
-      cam.rotation.x - y * 0.003 * c.sensitivity,
-      -1.47,
-      1.47,
-    )
+    const sens = 0.003 * c.sensitivity * lookScale()
+    cam.rotation.y -= x * sens
+    cam.rotation.x = clamp(cam.rotation.x - y * sens, -1.47, 1.47)
   }
   canvas.onpointerup = (e) => {
-    if (e.button === 2 && smokeRmb) {
-      smokeRmb = false
-      hands.smokeExhale(false)
+    if (e.button === 2) {
+      if (zoomRmb) zoomRmb = false
+      if (beerRmb) {
+        beerRmb = false
+        hands.beerDrink(false, 'left')
+        if (performance.now() - beerRmbAt < 180) hands.beerQuickDrink('left')
+        return
+      }
+      if (smokeRmb) {
+        smokeRmb = false
+        hands.smokeExhale(false)
+      }
       return
     }
     if (e.button === 0 && smokeLmb) {
@@ -411,6 +483,15 @@ export function createView(
       drag = false
       if (moved <= 6 && performance.now() - smokeLmbAt < 170) {
         hands.use()
+      }
+      return
+    }
+    if (e.button === 0 && beerLmb) {
+      beerLmb = false
+      hands.beerDrink(false, 'right')
+      drag = false
+      if (moved <= 6 && performance.now() - beerLmbAt < 180) {
+        hands.beerQuickDrink('right')
       }
       return
     }
@@ -434,7 +515,7 @@ export function createView(
       V.Cross(ray.direction, new V(x, y, z).subtract(ray.origin)).length() <
         r && V.Dot(ray.direction, new V(x, y, z).subtract(ray.origin)) > 0
     tap(
-      c.speaker && hit(sp.x, sp.y + 0.055, sp.z, 0.2)
+      c.speaker && hit(sp.x, sp.y + 0.08, sp.z, 0.26)
         ? 'music'
         : hit(bx, 0.74, bz, 0.33)
           ? 'bucket'
@@ -445,6 +526,7 @@ export function createView(
   }
   canvas.onpointercancel = () => {
     drag = false
+    zoomRmb = false
     if (smokeLmb) {
       smokeLmb = false
       hands.smokeInhale(false)
@@ -452,6 +534,14 @@ export function createView(
     if (smokeRmb) {
       smokeRmb = false
       hands.smokeExhale(false)
+    }
+    if (beerLmb) {
+      beerLmb = false
+      hands.beerDrink(false, 'right')
+    }
+    if (beerRmb) {
+      beerRmb = false
+      hands.beerDrink(false, 'left')
     }
     finishDrawing()
   }
@@ -465,11 +555,15 @@ export function createView(
   )
   window.onblur = () => {
     drag = false
+    zoomRmb = false
     keys.clear()
     smokeLmb = false
     smokeRmb = false
+    beerLmb = false
+    beerRmb = false
     hands.smokeInhale(false)
     hands.smokeExhale(false)
+    hands.beerDrink(false)
     hands.releaseThrow()
     finishDrawing()
   }
@@ -547,11 +641,16 @@ export function createView(
           quickDoorAngle = 0
         }
       } else if ((x || z) && !s.paused) {
-        move(x * stride, z * stride)
+        const drift =
+          c.motion && s.alcohol > 0.32
+            ? Math.sin(s.time * 1.45) * 0.16 * smooth((s.alcohol - 0.32) / 0.68)
+            : 0
+        move((x + drift) * stride, z * stride)
       }
-      cam.rotation.y += dt * axis('ArrowRight', 'ArrowLeft')
+      const arrowRate = dt * lookScale()
+      cam.rotation.y += arrowRate * axis('ArrowRight', 'ArrowLeft')
       cam.rotation.x = clamp(
-        cam.rotation.x + dt * axis('ArrowDown', 'ArrowUp'),
+        cam.rotation.x + arrowRate * axis('ArrowDown', 'ArrowUp'),
         -1.47,
         1.47,
       )
@@ -589,25 +688,51 @@ export function createView(
           : 0)
       if (s.cold > 0.38 && c.motion && !s.paused)
         p.y += Math.sin(s.time * 36) * 0.012 * (s.cold - 0.38)
-      // Subtle breathing focus & cough shake when smoking, with strict horizon/roll guards.
+      // Subtle breathing focus, drinking head tilt, cough shake & gentle alcohol sway.
       const st = hands.smokeState()
+      const bs = hands.beerState()
+      if (s.pendingHiccup) {
+        s.pendingHiccup = false
+        sound.tone(360, 0.06, 0.038, 0, false, 0.008, 610)
+        sound.burst(1100, 0.045, 0.055, 0.015)
+      }
+      const drunkCurve =
+        c.motion && !s.paused ? smooth((s.alcohol - 0.12) / 0.88) : 0
+      const drunkSwayPitch =
+        (0.013 * Math.sin(s.time * 0.78) + 0.007 * Math.cos(s.time * 1.41)) *
+        drunkCurve
+      const drunkSwayRoll =
+        (0.024 * Math.sin(s.time * 0.92) + 0.014 * Math.sin(s.time * 1.63)) *
+        drunkCurve
       const coughingNow = c.motion && !s.paused && st.coughPulse > 0.015
+      const activeMotion = coughingNow || drunkCurve > 0.01 || bs.pose > 0.01 || s.hiccupPulse > 0.01
       const targetPitch =
         c.motion && !s.paused
-          ? st.coughPulse * 0.055 - st.inhalePose * 0.012
+          ? st.coughPulse * 0.055 -
+            st.inhalePose * 0.012 -
+            bs.pose * 0.046 +
+            drunkSwayPitch -
+            s.hiccupPulse * 0.024
           : 0
-      const targetRoll = coughingNow
-        ? clamp(st.coughPulse * 0.024 * Math.sin(s.time * 29), -0.028, 0.028)
-        : 0
-      const rollDt = coughingNow ? simDt : dt
+      const targetRoll =
+        c.motion && !s.paused
+          ? clamp(
+              (coughingNow
+                ? st.coughPulse * 0.024 * Math.sin(s.time * 29)
+                : 0) + drunkSwayRoll,
+              -0.048,
+              0.048,
+            )
+          : 0
+      const rollDt = activeMotion ? simDt : dt
       const nextPitch =
         smokeCamPitch +
-        (targetPitch - smokeCamPitch) * (1 - Math.exp(-rollDt * 18))
+        (targetPitch - smokeCamPitch) * (1 - Math.exp(-rollDt * 14))
       let nextRoll =
         smokeCamRoll +
-        (targetRoll - smokeCamRoll) * (1 - Math.exp(-rollDt * 22))
-      if (!coughingNow && Math.abs(nextRoll) < 0.0008) nextRoll = 0
-      nextRoll = clamp(Number.isFinite(nextRoll) ? nextRoll : 0, -0.032, 0.032)
+        (targetRoll - smokeCamRoll) * (1 - Math.exp(-rollDt * 14))
+      if (!activeMotion && Math.abs(nextRoll) < 0.0008) nextRoll = 0
+      nextRoll = clamp(Number.isFinite(nextRoll) ? nextRoll : 0, -0.05, 0.05)
       // Smart camera horizon & orientation guards (never allow diagonal/tilted lock or NaN).
       cam.rotationQuaternion = null
       cam.upVector.set(0, 1, 0)
@@ -623,9 +748,21 @@ export function createView(
       if (c.motion && !s.paused && st.coughPulse > 0.02) {
         p.y -= st.coughPulse * 0.024
       }
+      if (c.motion && !s.paused && s.hiccupPulse > 0.02) {
+        p.y += s.hiccupPulse * 0.018
+      }
+      const zoomTarget = zoomRmb ? 1 : 0
+      zoomBlend += (zoomTarget - zoomBlend) * (1 - Math.exp(-dt * 9.5))
+      if (Math.abs(zoomTarget - zoomBlend) < 0.0005) zoomBlend = zoomTarget
+      const zoomFactor = 1 - 0.56 * zoomBlend
+      const drunkFov =
+        1 + 0.026 * Math.sin(s.time * 0.85) * drunkCurve * (1 - zoomBlend * 0.85)
       cam.fov = clamp(
-        baseFov * (1 - (c.motion ? 0.026 * st.inhalePose : 0)),
-        0.85,
+        baseFov *
+          zoomFactor *
+          drunkFov *
+          (1 - (c.motion ? 0.026 * st.inhalePose : 0)),
+        0.32,
         1.55,
       )
       const cover = prints.update(
@@ -667,6 +804,9 @@ export function createView(
       m.setVector4(
         'detail',
         new Vector4(s.condensation, c.outsideQuality, musicActive ? 1 : 0, 0),
+      ).setVector4(
+        'beerData',
+        new Vector4(bs.fill, bs.sloshX, bs.sloshZ, bs.foam),
       )
       m.setVector3('lampRGB', new V(...lampRGB(c)))
         .setVector4('perfume', new Vector4(...tint, Math.sqrt(s.scent) * 0.83))
@@ -809,6 +949,9 @@ export function createView(
     },
     get seat() {
       return seat
+    },
+    get zoom() {
+      return zoomBlend
     },
     syncSpeaker() {
       props.speaker.setVisible(c.speaker)

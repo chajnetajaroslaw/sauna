@@ -5,7 +5,7 @@ varying vec4 id;
 uniform vec3 eye,lampRGB;
 uniform vec4 perfume,site,experience,weatherFX;
 uniform sampler2D tracks,clearGlass;
-uniform vec4 detail;
+uniform vec4 detail,beerData;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
 uniform sampler2D cedar,land,grain,beerTex,speakerTex;
 #define T sim.x
@@ -258,6 +258,90 @@ vec3 shade(){
  }
  if(k==29){return fire(site.w);}
 
+ if(k==37){
+    // Realistic tinted beer bottle glass with refracted golden lager inside,
+    // sloshing meniscus, fine internal foam head, rising micro-bubbles & glossy wet glass reflection.
+    vec3 n=normalize(N),v=normalize(eye-P),tint=id.yzw;
+    float ndv=sat(abs(dot(n,v)));
+    float fr=pow(1.-ndv,3.4);
+    float inRoom=outside?0.:1.;
+    vec3 lampPos=vec3((W-.21)*(P.x<0.?-1.:1.),1.75,P.z>(1.46+R+.5)*.5?1.46:R+.5);
+    vec3 l=outside?normalize(vec3(.24,.82,-.52)):normalize(lampPos-P);
+    vec3 skyDir=normalize(vec3(.22,.86,-.38));
+    float through=pow(sat(dot(-v,l)),3.)*.75+.25;
+    vec3 envLight=outside
+      ? yardLight(P,n)*.78+vec3(.14,.15,.17)*(.35+.65*DAY)
+      : vec3(.14,.11,.09)+vec3(.44,.34,.24)*LAMP*through+vec3(.15,.16,.19)*DAY+vec3(.18,.07,.02)*FLAME;
+
+    // Thick solid glass wall along bottle silhouette & heavy glass base heel.
+    float wallMask=smoothstep(.44,.86,1.-ndv);
+    float baseGlass=1.-smoothstep(.02,.072,st.x);
+    float innerMask=(1.-wallMask)*(1.-baseGlass*.78);
+
+    // Subtle viewing-angle parallax so the meniscus reads clearly behind the curved glass wall.
+    float th=st.y*6.283185;
+    float fill=sat(beerData.x);
+    float hasBeer=smoothstep(.005,.04,fill);
+    float level=mix(-.08,.592,pow(fill,.76));
+    float sloshMag=length(beerData.yz);
+    float wave=(cos(th)*beerData.y+sin(th)*beerData.z)*.085+.0045*sin(th*2.+T*4.2)*sat(sloshMag*2.5);
+    float parallax=-v.y*(1.-ndv*.5)*.038;
+    float relH=(st.x+parallax)-(level+wave);
+
+    // Rich dark chestnut-amber (or deep emerald) glass tint — grounded, never neon red.
+    float isGreen=smoothstep(.15,.26,tint.g-tint.r*.4);
+    vec3 glassTone=mix(vec3(.22,.105,.032),vec3(.075,.21,.07),isGreen);
+    vec3 hollowGlass=glassTone*(envLight*.92+vec3(.05,.04,.03))*(.72+.34*sat(n.y+.35));
+    // Soft translucent back-wall glow through empty upper neck/shoulder.
+    float backRefract=pow(ndv,2.1)*.18*(.45+.35*LAMP*inRoom+DAY*.45);
+    hollowGlass+=mix(vec3(.34,.19,.06),vec3(.14,.32,.12),isGreen)*backRefract;
+
+    // Warm golden honey lager inside the bottle (filtered naturally through tinted glass).
+    vec3 golden=mix(vec3(.56,.31,.065),vec3(.48,.44,.12),isGreen);
+    float coreTrans=pow(ndv,1.35);
+    vec3 beerCore=mix(glassTone*.82,golden,coreTrans*.86);
+    vec3 beerBody=beerCore*(envLight*(.75+.92*coreTrans)+vec3(.09,.055,.015)*through*(inRoom*LAMP+DAY*.6));
+
+    // Delicate rising carbonation micro-bubbles strictly inside the liquid cavity.
+    vec2 bubUv=vec2(st.y*46.,st.x*34.-T*.52);
+    vec2 bubCell=floor(bubUv);
+    vec2 bubF=fract(bubUv)-.5;
+    float bubRnd=hash(bubCell);
+    float bubVis=step(.86,bubRnd);
+    vec2 bubOff=vec2(hash(bubCell+17.3)-.5,hash(bubCell+41.7)-.5)*.45;
+    float bubDot=1.-smoothstep(.04,.15,length(bubF-bubOff));
+    float bubMask=bubVis*bubDot*smoothstep(.01,-.035,relH)*innerMask*hasBeer;
+    beerBody+=vec3(.92,.76,.44)*bubMask*(.24+.38*coreTrans);
+
+    // Fine creamy foam head & crisp capillary meniscus sitting right atop the liquid inside the glass.
+    float foamThick=.018+.024*sat(beerData.w);
+    float foamNoise=fbm(vec2(st.y*28.,st.x*95.-T*.06));
+    float foamTop=foamThick*(.72+.52*foamNoise);
+    float liquidMask=smoothstep(.005,-.006,relH)*hasBeer;
+    float foamBand=smoothstep(-.004,.003,relH)*(1.-smoothstep(foamTop*.55,foamTop,relH))*hasBeer;
+    vec3 foamTint=mix(vec3(.78,.60,.36),vec3(.72,.78,.56),isGreen);
+    vec3 foamCol=foamTint*(.82+.24*foamNoise)*(envLight*.95+vec3(.12,.1,.08));
+    // Crisp capillary meniscus line right where liquid curves against the inner glass wall.
+    float meniscus=exp(-abs(relH)*260.)*hasBeer*innerMask;
+
+    vec3 interior=mix(hollowGlass,beerBody,liquidMask*innerMask);
+    interior=mix(interior,foamCol,foamBand*innerMask*.82);
+    interior+=vec3(.88,.66,.34)*meniscus*(.28+.44*coreTrans);
+
+    // Dark refractive glass silhouette edge + subtle chilled condensation micro-sheen on lower glass.
+    float dew=noise(vec2(st.y*240.,st.x*320.))*smoothstep(.65,.1,st.x)*(.2+.3*fill);
+    vec3 col=mix(interior,glassTone*envLight*.42,wallMask*.74);
+    col+=vec3(.16,.18,.20)*dew*.12;
+
+    // Continuous outer wet glass specular streak + crisp Fresnel reflection OVER everything inside.
+    vec3 rDir=reflect(-v,n);
+    float specMain=pow(sat(dot(rDir,l)),84.)*(.65+.75*LAMP*inRoom+.45*DAY);
+    float specRim=pow(sat(dot(rDir,skyDir)),52.)*(.32+.55*DAY);
+    float vertStreak=pow(sat(1.-abs(rDir.x*.82+rDir.z*.57)),22.)*(.16+.2*LAMP*inRoom+.14*DAY);
+    col+=vec3(1.,.93,.82)*specMain+vec3(.78,.85,.95)*specRim+vec3(.34,.30,.24)*vertStreak;
+    col+=vec3(.30,.29,.28)*fr*(.45+.35*LAMP*inRoom+.35*DAY);
+    return outside?atmosphere(col):col;
+ }
  if(k==21){
     // Coloured glass bottle, lit through by the lamps and the fire.
     vec3 n=normalize(N),v=normalize(eye-P),tint=id.yzw;

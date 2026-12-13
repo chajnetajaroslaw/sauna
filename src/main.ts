@@ -54,6 +54,7 @@ import {
   readConfig,
   dimensions,
   sky,
+  smooth,
   Sauna,
   seasons,
   scents,
@@ -652,12 +653,15 @@ function contents(kind: string): [string, string] {
         ) +
           [
             ['Look around', 'Drag or arrows'],
+            ['Zoom in / look closer', 'Hold RMB'],
             ['Walk', 'W A S D'],
             ['Explore / interact', 'E'],
             ['Quick exit / prop door open', 'Tap E / Hold E'],
             ['JBL speaker music (Explore)', 'E on speaker or M'],
             ['Light cigarette / stove', 'Matches or lit stove'],
             ['Smoke inhale / exhale', 'Hold LMB / RMB'],
+            ['Drink beer (sip / chug)', 'Tap or hold LMB / E'],
+            ['Set beer on rim / bench', 'G'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
             ['Toss or return', 'Q'],
@@ -726,6 +730,7 @@ function renderPanel(keep = false) {
   refresh()
 }
 function open(kind = '') {
+  const wasOpen = !!current
   if (current === 'design' && kind !== 'design') save()
   if (kind === 'design' && current !== 'design') previous = { ...c }
   current = kind
@@ -734,6 +739,7 @@ function open(kind = '') {
   for (const el of hud.querySelectorAll('button[data-a]'))
     el.classList.toggle('active', el.getAttribute('data-a') === kind)
   renderPanel()
+  if (!kind && wasOpen && view.hands.active) lockExplorePointer()
 }
 function set(id: string, val: string) {
   const el = $(id)
@@ -789,6 +795,9 @@ function refresh() {
       'Warmth ' +
         Math.round(s.bodyHeat * 100) +
         '%' +
+        (s.alcoholStage
+          ? ' · ' + s.alcoholStage + ' ' + Math.round(s.alcohol * 100) + '%'
+          : '') +
         (s.hat ? ' · Hat on' : '') +
         (view.hands.logs ? ' · Wood ' + view.hands.logs + '/4' : ''),
     )
@@ -1209,6 +1218,10 @@ document.addEventListener('click', (e) => {
 })
 let smokeKeyDown = false,
   smokeKeyAt = 0,
+  beerKeyDown = false,
+  beerKeyAt = 0,
+  beerOffKeyDown = false,
+  beerOffKeyAt = 0,
   doorHoldDown = false,
   doorHoldConsumed = false,
   doorHoldStart = 0,
@@ -1308,6 +1321,7 @@ document.addEventListener('keydown', (e) => {
         'KeyR',
         'KeyO',
         'KeyF',
+        'KeyG',
         'KeyC',
         'KeyP',
         'KeyV',
@@ -1331,13 +1345,25 @@ document.addEventListener('keydown', (e) => {
           smokeKeyDown = true
           smokeKeyAt = performance.now()
           view.hands.smokeInhale(true)
+        } else if (
+          view.hands.holding === 'beer' &&
+          !view.hands.aimingWorld()
+        ) {
+          beerKeyDown = true
+          beerKeyAt = performance.now()
+          view.hands.beerDrink(true, 'right')
         } else view.hands.use()
       }
       if (e.code === 'KeyC') view.kneel()
       if (e.code === 'KeyR') view.hands.alternate()
       if (e.code === 'KeyO') view.hands.smokeRing()
+      if (e.code === 'KeyG' && view.hands.hasBeer()) view.hands.putBeerDown()
       if (e.code === 'KeyF') {
-        if (view.hands.offhand) view.hands.useOffhand()
+        if (view.hands.offhand === 'beer') {
+          beerOffKeyDown = true
+          beerOffKeyAt = performance.now()
+          view.hands.beerDrink(true, 'left')
+        } else if (view.hands.offhand) view.hands.useOffhand()
         else if (view.hands.holding === 'beer') view.hands.putBeerDown()
         else view.hands.smokeFlickAsh()
       }
@@ -1377,6 +1403,16 @@ document.addEventListener('keyup', (e) => {
     smokeKeyDown = false
     view.hands.smokeInhale(false)
     if (performance.now() - smokeKeyAt < 170) view.hands.use()
+  }
+  if ((e.code === 'KeyE' || e.code === 'Space') && beerKeyDown) {
+    beerKeyDown = false
+    view.hands.beerDrink(false, 'right')
+    if (performance.now() - beerKeyAt < 180) view.hands.beerQuickDrink('right')
+  }
+  if (e.code === 'KeyF' && beerOffKeyDown) {
+    beerOffKeyDown = false
+    view.hands.beerDrink(false, 'left')
+    if (performance.now() - beerOffKeyAt < 180) view.hands.beerQuickDrink('left')
   }
   if (e.code === 'KeyQ') view.hands.releaseThrow()
 })
@@ -1444,20 +1480,44 @@ view.run(
                   : 'RMB exhale · R / O ring',
         )
       }
+      const bs = view.hands.beerState()
+      const showBeerBar = bs.active
+      $('beerHud').hidden = !showBeerBar
+      if (showBeerBar) {
+        const pctBeer = Math.round(bs.level * 100)
+        $('beerHud').classList.toggle('drinking', bs.drinking)
+        $('beerHud').classList.toggle('empty', bs.level <= 0.004)
+        $('beerHud').classList.toggle('stacked', showSmokeBar)
+        $('beerFill').style.width = pctBeer + '%'
+        const drinkKey =
+          bs.side === 'left'
+            ? view.hands.holding === 'cigarette'
+              ? 'Hold F'
+              : 'Hold RMB / F'
+            : 'Hold LMB / E'
+        set(
+          'beerHint',
+          !bs.opened
+            ? beerBrands[c.beerBrand].name + ' · Tap to pop cap'
+            : bs.level <= 0.004
+              ? 'Empty · G set down · Q throw'
+              : bs.drinking
+                ? 'Drinking… · ' + pctBeer + '%'
+                : beerBrands[c.beerBrand].name + ' · ' + pctBeer + '% · ' + drinkKey,
+        )
+      }
       $('exhaleBtn').hidden = !st.active || st.lung < 0.08
       $('exhaleBtn').classList.toggle('urgent', st.holdDanger > 0.4)
       const offLabel = view.hands.offhandLabel()
-      const beerSeated =
-        !offLabel && view.hands.holding === 'beer' && (s.bathing || view.seat >= 0)
-      $('ashBtn').hidden = !offLabel && !(st.active && st.ashReady) && !beerSeated
+      const canPlaceBeer = view.hands.hasBeer()
+      $('putBeerBtn').hidden = !canPlaceBeer
+      set('putBeerLabel', s.bathing ? 'Set beer on rim' : 'Set beer down')
+      $('ashBtn').hidden = !offLabel && !(st.active && st.ashReady)
       set(
         'ashKey',
         offLabel && view.hands.holding !== 'cigarette' ? 'RMB / F' : 'F',
       )
-      set(
-        'ashLabel',
-        offLabel || (beerSeated ? 'Put it down' : 'Flick ash'),
-      )
+      set('ashLabel', offLabel || 'Flick ash')
       set(
         'throwLabel',
         prep
@@ -1496,11 +1556,15 @@ view.run(
       s.appetite.poison ? 0.12 + 0.07 * Math.sin(s.time * 3) : 0,
       coughStress,
     )
+    const drunkVis = smooth((s.alcohol - 0.18) / 0.82)
+    const drunkBlur =
+      smooth((s.alcohol - 0.42) / 0.58) *
+      (1.05 + 0.4 * Math.sin(s.time * 1.35))
     $('room').style.filter = dark
       ? 'brightness(0)'
       : stress > 0.02
         ? 'blur(' +
-          stress * 3 +
+          (stress * 3 + drunkBlur * 0.6) +
           'px) saturate(' +
           (1 - stress * 0.8) +
           ') brightness(' +
@@ -1508,13 +1572,21 @@ view.run(
           ')'
         : s.diving
           ? 'saturate(1.34) blur(.72px)'
-          : ''
+          : drunkVis > 0.01
+            ? (drunkBlur > 0.04 ? 'blur(' + drunkBlur.toFixed(2) + 'px) ' : '') +
+              'saturate(' +
+              (1 + drunkVis * 0.22).toFixed(3) +
+              ') brightness(' +
+              (1 + drunkVis * 0.04).toFixed(3) +
+              ')'
+            : ''
     $('frost').style.opacity = String(Math.max(0, (s.cold - 0.25) * 1.22))
     $('veil').style.opacity = String(
       Math.max(
         stress,
         s.diving ? 0.47 : 0,
         s.fire * 0.48 * Number(!s.outdoors),
+        drunkVis * 0.26,
       ),
     )
     $('veil').style.setProperty(
@@ -1525,7 +1597,9 @@ view.run(
           ? '#a82e05'
           : coughStress > 0.12
             ? '#4c160b'
-            : '#050306',
+            : drunkVis > 0.12 && stress <= 0.02
+              ? '#6b3a12'
+              : '#050306',
     )
     sound.update(c, s, dt)
     acc += dt
@@ -1546,10 +1620,12 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="swing" hidden><i></i></div>
 <div id="doorHoldHud" hidden><div class="smokeTrack"><div id="doorHoldFill"></div></div><span>Hold E · Keep door open</span></div>
 <div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
+<div id="beerHud" hidden><div class="beerTrack"><div id="beerFill"></div></div><span id="beerHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
 <button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>
 <button id="ashBtn" class="glass" hidden><kbd id="ashKey">F</kbd><span id="ashLabel">Flick ash</span></button>
+<button id="putBeerBtn" class="glass" hidden><kbd>G</kbd><span id="putBeerLabel">Set beer down</span></button>
 <button id="walkDrop" class="glass" hidden><kbd>Q</kbd><span id="throwLabel">Toss log</span></button></div>
 <div id="joystick"><div></div></div>`
 walkUI.hidden = true
@@ -1564,6 +1640,22 @@ view.hands.wire(toast, view.sit, () => view.seat, {
   playing: () => !video.hidden,
 })
 let locked = false
+function hasFinePointer() {
+  return (
+    matchMedia('(any-pointer:fine)').matches ||
+    matchMedia('(pointer:fine)').matches
+  )
+}
+function lockExplorePointer() {
+  if (!hasFinePointer()) return
+  try {
+    Promise.resolve($('room').requestPointerLock()).catch(() =>
+      set('look', 'Click · Look'),
+    )
+  } catch {
+    set('look', 'Click · Look')
+  }
+}
 function explore(on: boolean) {
   cancelDoorHold()
   exploreModal = false
@@ -1579,12 +1671,8 @@ function explore(on: boolean) {
   view.keys.clear()
   if (on) {
     sound.start()
-    if (matchMedia('(pointer:fine)').matches) {
-      try {
-        const req = $('room').requestPointerLock()
-        req?.catch(() => set('look', 'Drag · Look'))
-      } catch {}
-    }
+    set('look', hasFinePointer() ? 'Click · Look' : 'Drag · Look')
+    lockExplorePointer()
     toast(
       c.realistic
         ? 'Turn around · gather water on the porch and split wood outside'
@@ -1604,11 +1692,24 @@ $('use').onpointerdown = () => {
   if (view.hands.holding === 'cigarette' && !view.hands.aimingWorld()) {
     sound.start()
     view.hands.smokeInhale(true)
+    return
+  }
+  if (view.hands.holding === 'beer' && !view.hands.aimingWorld()) {
+    sound.start()
+    beerKeyDown = true
+    beerKeyAt = performance.now()
+    view.hands.beerDrink(true, 'right')
   }
 }
 $('use').onpointerup = $('use').onpointercancel = () => {
   if (doorHoldDown) {
     releaseDoorHold()
+    return
+  }
+  if (beerKeyDown) {
+    beerKeyDown = false
+    view.hands.beerDrink(false, 'right')
+    if (performance.now() - beerKeyAt < 180) view.hands.beerQuickDrink('right')
     return
   }
   view.hands.smokeInhale(false)
@@ -1619,7 +1720,10 @@ $('use').onclick = () => {
     return
   }
   if (view.hands.aimingClosedDoor()) return
-  if (view.hands.holding !== 'cigarette' || view.hands.aimingWorld()) {
+  if (
+    (view.hands.holding !== 'cigarette' && view.hands.holding !== 'beer') ||
+    view.hands.aimingWorld()
+  ) {
     view.hands.use()
   }
 }
@@ -1630,11 +1734,28 @@ $('exhaleBtn').onpointerdown = () => {
 $('exhaleBtn').onpointerup = $('exhaleBtn').onpointercancel = () => {
   view.hands.smokeExhale(false)
 }
+$('ashBtn').onpointerdown = () => {
+  if (view.hands.offhand === 'beer') {
+    sound.start()
+    beerOffKeyDown = true
+    beerOffKeyAt = performance.now()
+    view.hands.beerDrink(true, 'left')
+  }
+}
+$('ashBtn').onpointerup = $('ashBtn').onpointercancel = () => {
+  if (beerOffKeyDown) {
+    beerOffKeyDown = false
+    view.hands.beerDrink(false, 'left')
+    if (performance.now() - beerOffKeyAt < 180) view.hands.beerQuickDrink('left')
+  }
+}
 $('ashBtn').onclick = () => {
+  if (view.hands.offhand === 'beer') return
   if (view.hands.offhand) view.hands.useOffhand()
   else if (view.hands.holding === 'beer') view.hands.putBeerDown()
   else view.hands.smokeFlickAsh()
 }
+$('putBeerBtn').onclick = () => view.hands.putBeerDown()
 $('walkDrop').onclick = () => view.hands.toss()
 $('leave').onclick = () => explore(false)
 document.addEventListener('pointerlockchange', () => {
@@ -1643,9 +1764,12 @@ document.addEventListener('pointerlockchange', () => {
     set('look', 'Mouse · Look')
   } else if (locked) {
     locked = false
-    set('look', 'Drag · Look')
+    set('look', hasFinePointer() ? 'Click · Look' : 'Drag · Look')
     if (!exploreModal) explore(false)
   }
+})
+document.addEventListener('pointerlockerror', () => {
+  if (view.hands.active) set('look', 'Click · Look')
 })
 const joy = $('joystick')
 function control(e: PointerEvent) {

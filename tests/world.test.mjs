@@ -254,3 +254,19 @@ test('Quick door pass-through releases only a modest steam puff and config valid
   advance(1)
   assert.equal(s.doorPuff, 0)
 })
+test('Beer drinking accumulates alcohol gradually by ABV and cold water sobers up faster', () => {
+  const { s, advance } = session()
+  assert.equal(s.alcohol, 0)
+  assert.equal(s.alcoholStage, '')
+  // One full 5.2% lager gives a mild relaxed/warm buzz, not overwhelming.
+  s.drinkBeer(1, 5.2)
+  assert.ok(s.alcohol > 0.2 && s.alcohol < 0.3, `expected mild buzz, got ${s.alcohol}`)
+  // Second 7% strong beer pushes into tipsy range.
+  s.drinkBeer(1, 7.0)
+  assert.ok(s.alcohol > 0.5 && s.alcohol < 0.65, `expected tipsy, got ${s.alcohol}`)
+  assert.equal(s.alcoholStage, 'Tipsy')
+  const beforeSwim = s.alcohol
+  s.swimming = true
+  advance(15)
+  assert.ok(s.alcohol < beforeSwim - 0.15, 'cold lake swimming sobers up faster')
+})

@@ -79,10 +79,10 @@ export function getSpeakerFinish(index: number): SpeakerFinish {
   return speakerFinishes[index] ?? speakerFinishes[0]
 }
 
-/** World position of the JBL-inspired speaker resting on the cooler lower west bench. */
+/** World position of the JBL Xtreme-inspired speaker resting on the cooler lower west bench. */
 export function speakerSpot(c: Config) {
   const { w } = dimensions(c)
-  return new V(-w + 0.93, 0.3965, 0.62)
+  return new V(-w + 0.94, 0.3965, 0.58)
 }
 
 export function createSpeakerTexture(scene: Scene, colorIndex = 0) {
@@ -130,7 +130,7 @@ export function paintSpeakerTexture(tex: DynamicTexture, colorIndex: number) {
   ctx.fillRect(0, 0, W, meshH)
 
   // Fine cross-hatched JBL-style woven acoustic textile pattern
-  const cell = 6
+  const cell = 5
   for (let y = 0; y < meshH; y += cell) {
     for (let x = 0; x < W; x += cell) {
       const alt = ((x / cell) + (y / cell)) % 2 === 0
@@ -150,27 +150,27 @@ export function paintSpeakerTexture(tex: DynamicTexture, colorIndex: number) {
   ctx.fillRect(0, meshH - 14, W, 14)
 
   // Subtle recessed matte rubber control strip along the TOP (y = 80, φ = +π/2)
-  ctx.fillStyle = 'rgba(12, 13, 16, 0.45)'
+  ctx.fillStyle = 'rgba(12, 13, 16, 0.48)'
   ctx.beginPath()
-  ctx.roundRect(118, 66, 276, 28, 12)
+  ctx.roundRect(102, 65, 308, 30, 13)
   ctx.fill()
 
-  // Crisp front JBL-inspired badge centered at (256, 160) (φ = 0, dead front +Z)
-  const bw = 96,
-    bh = 52,
+  // Bold oversized front JBL Xtreme emblem centered at (256, 160) (φ = 0, dead front +Z)
+  const bw = 116,
+    bh = 62,
     bx = 256 - bw / 2,
     by = 160 - bh / 2
 
   // Soft drop shadow behind metal emblem
-  ctx.fillStyle = 'rgba(0,0,0,0.52)'
+  ctx.fillStyle = 'rgba(0,0,0,0.56)'
   ctx.beginPath()
-  ctx.roundRect(bx - 3, by - 2, bw + 6, bh + 7, 8)
+  ctx.roundRect(bx - 4, by - 2, bw + 8, bh + 8, 9)
   ctx.fill()
 
   // Outer crisp border
   ctx.fillStyle = f.badgeBorder
   ctx.beginPath()
-  ctx.roundRect(bx - 2, by - 2, bw + 4, bh + 4, 7)
+  ctx.roundRect(bx - 2.5, by - 2.5, bw + 5, bh + 5, 8)
   ctx.fill()
 
   // Vibrant signature orange plate
@@ -179,15 +179,15 @@ export function paintSpeakerTexture(tex: DynamicTexture, colorIndex: number) {
   badgeGrad.addColorStop(1, '#d83a08')
   ctx.fillStyle = badgeGrad
   ctx.beginPath()
-  ctx.roundRect(bx + 1, by + 1, bw - 2, bh - 2, 5)
+  ctx.roundRect(bx + 1, by + 1, bw - 2, bh - 2, 6)
   ctx.fill()
 
-  // Signature tiny upward acoustic triangle accent above the J/B
+  // Signature upward acoustic triangle accent above the lettering
   ctx.fillStyle = f.badgeText
   ctx.beginPath()
-  ctx.moveTo(256, by + 6)
-  ctx.lineTo(251, by + 12)
-  ctx.lineTo(261, by + 12)
+  ctx.moveTo(256, by + 7)
+  ctx.lineTo(250, by + 14)
+  ctx.lineTo(262, by + 14)
   ctx.closePath()
   ctx.fill()
 
@@ -195,8 +195,8 @@ export function paintSpeakerTexture(tex: DynamicTexture, colorIndex: number) {
   ctx.fillStyle = f.badgeText
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.font = '900 32px "Arial Black", Impact, sans-serif'
-  ctx.fillText('JBL', 256, by + bh * 0.6)
+  ctx.font = '900 38px "Arial Black", Impact, sans-serif'
+  ctx.fillText('JBL', 256, by + bh * 0.61)
 
   // Subtle waterproof USB-C port flap on back center (y ~ 8)
   ctx.fillStyle = '#24272d'
@@ -282,7 +282,7 @@ export type SpeakerProp = {
   dispose(): void
 }
 
-/** Build a detailed JBL Charge/Flip-inspired portable Bluetooth speaker. */
+/** Build a detailed JBL Xtreme-inspired portable boombox Bluetooth speaker (~35 cm × 15 cm). */
 export function buildSpeaker(c: Config, m: Material): SpeakerProp {
   const scene = m.getScene()
   const root = new TransformNode('jbl speaker', scene)
@@ -291,22 +291,22 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
   // Face local +Z toward the center of the sauna & the player spawn point.
   root.rotation.y = 2.28
 
-  const cy = 0.049 // Cylinder centerline height above bench surface
+  const cy = 0.078 // Cylinder centerline height above bench surface
   const body = new Batch()
 
-  // 1. Sculpted barrel acoustic-mesh body (local X from -0.096 to +0.096)
-  // Profile: [x, radius], slightly barreled in the middle like JBL Charge 5.
+  // 1. Sculpted chunky barrel acoustic-mesh body (local X from -0.142 to +0.142)
+  // Profile: [x, radius], muscular barrel contour like JBL Xtreme 3/4.
   const rings: [number, number][] = []
-  const nx = 14
-  const halfLen = 0.095
+  const nx = 16
+  const halfLen = 0.142
   for (let i = 0; i <= nx; i++) {
     const t = i / nx // 0..1 (u = 0 at +X = viewer's left, u = 1 at -X = viewer's right)
     const s = t * 2 - 1 // -1..+1
     const x = (0.5 - t) * (halfLen * 2)
-    const r = 0.0472 - 0.0052 * s * s * Math.abs(s)
+    const r = 0.0745 - 0.0085 * s * s * Math.abs(s)
     rings.push([x, r])
   }
-  const seg = 36
+  const seg = 40
   for (let k = 0; k < rings.length - 1; k++) {
     const [x0, r0] = rings[k]
     const [x1, r1] = rings[k + 1]
@@ -331,24 +331,24 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
     }
   }
 
-  // 2. Rubberized protective end bumper rings & signature corner guard fins
+  // 2. Heavy-duty rubberized end bumper rings & chunky Xtreme corner guard fins
   for (const sign of [-1, 1]) {
     // Tapered protective outer collar ring
     const colStart = body.vertices
-    const xIn = sign * 0.093
-    const xOut = sign * 0.115
-    const rIn = 0.0432
-    const rOut = 0.0398
-    for (let j = 0; j <= 32; j++) {
-      const th = (j * 2 * pi) / 32
+    const xIn = sign * 0.139
+    const xOut = sign * 0.172
+    const rIn = 0.0685
+    const rOut = 0.0625
+    for (let j = 0; j <= 36; j++) {
+      const th = (j * 2 * pi) / 36
       const sy = Math.sin(th)
       const cz = Math.cos(th)
-      const n = new V(sign * 0.25, sy, cz).normalize()
+      const n = new V(sign * 0.28, sy, cz).normalize()
       body.vertex(
         new V(xIn, cy + sy * rIn, cz * rIn),
         n,
         0,
-        j / 32,
+        j / 36,
         S.Black,
         1,
       )
@@ -356,38 +356,38 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
         new V(xOut, cy + sy * rOut, cz * rOut),
         n,
         1,
-        j / 32,
+        j / 36,
         S.Black,
         1,
       )
       if (j) body.quad(colStart + (j - 1) * 2, 2)
     }
-    // Inner dark recessed ring wall around the passive radiator
+    // Inner dark recessed ring wall around the oversized passive radiator
     body.rod(
-      new V(sign * 0.096, cy, 0),
-      new V(sign * 0.114, cy, 0),
-      0.0355,
+      new V(sign * 0.144, cy, 0),
+      new V(sign * 0.171, cy, 0),
+      0.0568,
       S.Black,
       1,
-      0.0355,
-      28,
+      0.0568,
+      32,
       true,
     )
-    // 3 signature JBL protective bumper fins around each endcap
+    // 3 bold signature JBL Xtreme protective bumper fins around each endcap
     for (let f = 0; f < 3; f++) {
       const ang = f * ((2 * pi) / 3) + pi / 6
-      const fy = cy + Math.sin(ang) * 0.0385
-      const fz = Math.cos(ang) * 0.0385
+      const fy = cy + Math.sin(ang) * 0.0605
+      const fz = Math.cos(ang) * 0.0605
       body.box(
-        sign * 0.114,
+        sign * 0.17,
         fy,
         fz,
-        0.012,
-        0.014,
-        0.018,
+        0.02,
+        0.022,
+        0.029,
         S.Black,
         1,
-        0.003,
+        0.005,
         0,
         0,
         ang,
@@ -395,82 +395,98 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
     }
   }
 
-  // 3. Weighted rubberized non-slip base strip so it rests solidly on the cedar bench
-  body.box(0, 0.0055, 0, 0.148, 0.011, 0.052, S.Black, 1, 0.004)
-  // Subtle ribbed rubber foot pads
-  for (const sx of [-0.056, 0, 0.056]) {
-    body.box(sx, 0.002, 0, 0.026, 0.004, 0.054, S.Steel, 0.35, 0.001)
+  // 3. Rugged molded silicone Xtreme base & dual grip rails so it sits firmly on the bench
+  body.box(0, 0.01, 0, 0.228, 0.02, 0.086, S.Black, 1, 0.006)
+  // Ribbed silicone grip pads along bottom
+  for (const sx of [-0.088, 0, 0.088]) {
+    body.box(sx, 0.003, 0, 0.042, 0.006, 0.09, S.Steel, 0.34, 0.002)
   }
 
-  // 4. Tactile raised silicone top control buttons (Power, Bluetooth, -, +, Play)
-  const topY = cy + 0.0472
+  // 4. Tactile raised silicone top control deck (PartyBoost, -, +, Power, Bluetooth, Play)
+  const topY = cy + 0.0745
   // Recessed dark silicone island on top
-  body.box(0, topY - 0.001, 0.003, 0.112, 0.004, 0.019, S.Black, 1, 0.002)
-  // Minus "-" button (viewer left-center)
-  body.box(0.038, topY + 0.002, 0.003, 0.011, 0.0035, 0.0028, S.Steel, 1.5, 0.0008)
+  body.box(0, topY - 0.0015, 0.004, 0.172, 0.006, 0.029, S.Black, 1, 0.003)
+  // PartyBoost / Auracast link button (viewer far-left)
+  body.cyl(0.066, topY + 0.0025, 0.004, 0.0082, 0.0042, S.Steel, 1.38, 0.0082, true, 16)
+  // Minus "-" button
+  body.box(0.041, topY + 0.003, 0.004, 0.016, 0.0048, 0.0042, S.Steel, 1.5, 0.001)
   // Plus "+" button
-  body.box(0.018, topY + 0.002, 0.003, 0.011, 0.0035, 0.0028, S.Steel, 1.5, 0.0008)
-  body.box(0.018, topY + 0.002, 0.003, 0.0028, 0.0035, 0.011, S.Steel, 1.5, 0.0008)
-  // Power button (center pill with subtle glowing LED dot!)
-  body.cyl(-0.002, topY + 0.0018, 0.003, 0.0065, 0.0032, S.Steel, 1.35, 0.0065, true, 16)
+  body.box(0.015, topY + 0.003, 0.004, 0.016, 0.0048, 0.0042, S.Steel, 1.5, 0.001)
+  body.box(0.015, topY + 0.003, 0.004, 0.0042, 0.0048, 0.016, S.Steel, 1.5, 0.001)
+  // Power button (center pill with subtle glowing LED dot)
+  body.cyl(-0.013, topY + 0.0028, 0.004, 0.0095, 0.0045, S.Steel, 1.38, 0.0095, true, 18)
   // Bluetooth button
-  body.cyl(-0.022, topY + 0.0018, 0.003, 0.0058, 0.0032, S.Steel, 1.4, 0.0058, true, 16)
-  // Play button (viewer right-center)
-  body.box(-0.04, topY + 0.002, 0.003, 0.009, 0.0035, 0.008, S.Steel, 1.5, 0.0015, pi / 4)
+  body.cyl(-0.04, topY + 0.0028, 0.004, 0.0085, 0.0045, S.Steel, 1.42, 0.0085, true, 18)
+  // Play button (viewer far-right)
+  body.box(-0.065, topY + 0.003, 0.004, 0.013, 0.0048, 0.0115, S.Steel, 1.5, 0.002, pi / 4)
 
-  // 5. Glowing horizontal status / battery LED bar right beneath the front JBL badge!
-  // Encoded with Surface.Speaker and id.y = 2.0 so surface.frag illuminates it dynamically!
+  // 5. Glowing 5-segment horizontal battery / status LED bar right beneath the front JBL badge
+  // Encoded with Surface.Speaker and id.y = 2.0 so surface.frag illuminates it dynamically.
   for (let i = -2; i <= 2; i++) {
     body.box(
-      i * 0.0072,
-      cy - 0.0265,
-      0.0398,
-      0.0046,
-      0.0022,
-      0.003,
+      i * 0.0115,
+      cy - 0.041,
+      0.0625,
+      0.0074,
+      0.0032,
+      0.004,
       S.Speaker,
       2,
-      0.0006,
+      0.0008,
       0,
       0,
-      0.55,
+      0.58,
     )
   }
-  // Tiny power LED ring dot on top power button
-  body.cyl(-0.002, topY + 0.0037, 0.003, 0.0022, 0.0008, S.Speaker, 2, 0.0022, true, 10)
+  // Glowing power LED dot on top power button
+  body.cyl(-0.013, topY + 0.0054, 0.004, 0.0034, 0.0012, S.Speaker, 2, 0.0034, true, 12)
 
-  // 6. Small woven strap loop on the back-left corner for authentic portable look
-  body.rod(
-    new V(0.098, cy + 0.016, -0.028),
-    new V(0.114, cy + 0.02, -0.044),
-    0.0032,
-    S.Black,
-    1,
-    0.0032,
-    8,
-  )
-  body.rod(
-    new V(0.098, cy - 0.01, -0.028),
-    new V(0.114, cy + 0.02, -0.044),
-    0.0032,
-    S.Black,
-    1,
-    0.0032,
-    8,
-  )
+  // 6. Iconic JBL Xtreme dual brushed-metal top shoulder strap hooks + tucked woven carry strap
+  const hookX = 0.114
+  for (const sign of [-1, 1]) {
+    // Matte rubber reinforcement collar embedded at the shoulder
+    body.box(sign * hookX, cy + 0.064, -0.014, 0.022, 0.014, 0.026, S.Black, 1, 0.004)
+    // Brushed metal D-ring lug (two uprights + top crossbar)
+    const hx = sign * hookX
+    const baseY = cy + 0.069
+    const topLugY = cy + 0.085
+    body.rod(new V(hx, baseY, -0.024), new V(hx, topLugY, -0.024), 0.0034, S.Steel, 1.45, 0.0034, 10)
+    body.rod(new V(hx, baseY, -0.004), new V(hx, topLugY, -0.004), 0.0034, S.Steel, 1.45, 0.0034, 10)
+    body.rod(new V(hx, topLugY, -0.025), new V(hx, topLugY, -0.003), 0.0038, S.Steel, 1.5, 0.0038, 10)
+    // Metal snap-hook clasp clipped onto the D-ring
+    body.box(hx - sign * 0.008, topLugY - 0.002, -0.029, 0.012, 0.008, 0.016, S.Steel, 1.35, 0.002)
+  }
+  // Sleek woven black carry strap tucked cleanly along the upper-back shoulder between both hooks
+  const strapPts = 12
+  for (let i = 0; i < strapPts; i++) {
+    const t0 = i / strapPts
+    const t1 = (i + 1) / strapPts
+    const pt = (t: number) => {
+      const s = t * 2 - 1 // -1..+1
+      const x = -s * (hookX - 0.008)
+      const sag = 1 - s * s
+      const y = cy + 0.082 - sag * 0.036
+      const z = -0.036 - sag * 0.044
+      return new V(x, y, z)
+    }
+    body.rod(pt(t0), pt(t1), 0.0068, S.Black, 0.92, 0.0068, 10)
+  }
+  // Subtle brushed metal strap adjuster buckle centered on the back strap
+  body.box(0, cy + 0.046, -0.081, 0.022, 0.013, 0.008, S.Steel, 1.35, 0.002)
 
   const mainMesh = body.build('jbl body', m)
   mainMesh.parent = root
 
-  // 7. Dual side Passive Bass Radiators (separate child meshes so they physically pump!)
+  // 7. Dual oversized side Passive Bass Radiators (separate child meshes so they physically pump!)
+  const radX = 0.167
   const makeRadiator = (side: -1 | 1) => {
     const rBatch = new Batch()
-    const rad = 0.035
-    const rSeg = 32
+    const rad = 0.056
+    const rSeg = 36
     // Outer rubber suspension ring
     rBatch.rod(
-      new V(-side * 0.005, 0, 0),
-      new V(side * 0.002, 0, 0),
+      new V(-side * 0.008, 0, 0),
+      new V(side * 0.003, 0, 0),
       rad,
       S.Black,
       1,
@@ -484,7 +500,7 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
     const rUV = 82 / 512
     const centerIdx = rBatch.vertices
     rBatch.vertex(
-      new V(side * 0.0035, 0, 0),
+      new V(side * 0.0055, 0, 0),
       new V(side, 0, 0),
       cxU,
       cyV,
@@ -498,7 +514,7 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
       // Keep the "!" emblem upright on both left & right ends
       const u = cxU + side * cz * rUV
       const v = cyV + sy * rUV
-      const xFace = side * (0.0018 + 0.001 * Math.cos(th * 0))
+      const xFace = side * 0.0036
       rBatch.vertex(
         new V(xFace, sy * rad * 0.94, cz * rad * 0.94),
         new V(side, sy * 0.14, cz * 0.14).normalize(),
@@ -517,7 +533,7 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
       m,
     )
     mesh.parent = root
-    mesh.position.set(side * 0.111, cy, 0)
+    mesh.position.set(side * radX, cy, 0)
     return mesh
   }
 
@@ -539,10 +555,10 @@ export function buildSpeaker(c: Config, m: Material): SpeakerProp {
             0.35 * Math.pow(0.5 + 0.5 * Math.sin(time * 8.4), 3) +
             0.2 * Math.sin(time * 22.5))
         : 0
-    const push = beat * 0.0048
-    leftRad.position.x = 0.111 + push
-    rightRad.position.x = -0.111 - push
-    const pulseScale = 1 + beat * 0.025
+    const push = beat * 0.0075
+    leftRad.position.x = radX + push
+    rightRad.position.x = -radX - push
+    const pulseScale = 1 + beat * 0.028
     leftRad.scaling.set(1, pulseScale, pulseScale)
     rightRad.scaling.set(1, pulseScale, pulseScale)
   }

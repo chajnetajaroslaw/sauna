@@ -20,6 +20,7 @@ import {
 import type { Sound } from './audio'
 import { ventSpot, shelfSpot } from './room'
 import { speakerSpot } from './speaker'
+import { getBeerBrand } from './beers'
 import { ingredient, describe, type RGB } from './infusions'
 import type { Glass } from './glass'
 import { names } from './gear'
@@ -236,7 +237,7 @@ export function createHands(
           pos: V
           yaw: number
           opened: boolean
-          servings: number
+          level: number
           outdoors: boolean
         }
       | undefined
@@ -335,6 +336,19 @@ export function createHands(
     tilt = 0,
     tiltSpeed = 0,
     walking = 0,
+    beerFill = 1,
+    beerSloshX = 0,
+    beerSloshZ = 0,
+    beerFoam = 0.25,
+    beerLevel = 1,
+    beerDrinkHeld = false,
+    beerDrinkSide: 'right' | 'left' | '' = '',
+    beerQuickSip = 0,
+    beerPose = 0,
+    beerGlugAcc = 0,
+    beerPullAmount = 0,
+    beerEmptyNotified = false,
+    lastAlcoholStage = '',
     lastTransfer = 0,
     swing = -1,
     strikeAge = 5,
@@ -344,7 +358,6 @@ export function createHands(
     gestureAge = 10,
     leftGesture = '',
     leftGestureAge = 10,
-    servings = 0,
     tubExit = V.Zero(),
     match = false,
     doorPass:
@@ -484,6 +497,16 @@ export function createHands(
     strikeAge = 5
     impact = undefined
     beerPlaced = undefined
+    beerLevel = 1
+    beerFill = 1
+    beerDrinkHeld = false
+    beerDrinkSide = ''
+    beerQuickSip = 0
+    beerPose = 0
+    beerGlugAcc = 0
+    beerPullAmount = 0
+    beerEmptyNotified = false
+    lastAlcoholStage = ''
     doorPass = undefined
     kitchen.clear()
     drops.length = 0
@@ -543,14 +566,21 @@ export function createHands(
     }
     if (item === 'towel') props?.gear.cloth?.reset()
     if (item === 'beer') {
+      beerDrinkHeld = false
+      beerQuickSip = 0
+      beerPose = 0
+      beerPullAmount = 0
       if (beerPlaced) {
-        servings = beerPlaced.servings
+        beerLevel = beerPlaced.level
         opened = beerPlaced.opened
+        beerEmptyNotified = beerLevel <= 0.004
         beerPlaced = undefined
       } else {
-        servings = 4
+        beerLevel = 1
         opened = false
+        beerEmptyNotified = false
       }
+      beerFill = beerLevel
     }
     const cat = categoryOf(item)
     if (cat && canPairWith(cat)) {
@@ -908,12 +938,14 @@ export function createHands(
         ? offer(
             !opened
               ? 'Pop bottle cap'
-              : servings
-                ? 'Sip beer · ' + servings
-                : 'Empty · Q to throw',
+              : beerLevel > 0.004
+                ? beerDrinkHeld || beerQuickSip > 0
+                  ? 'Drinking · ' + Math.round(beerLevel * 100) + '%'
+                  : 'Hold LMB / E to drink · ' + Math.round(beerLevel * 100) + '%'
+                : 'Empty · G set down · Q throw',
             () => {
               if (!opened) activity('uncap')
-              else if (servings) activity('beer')
+              else if (beerLevel > 0.004) beerQuickDrink('right')
               else toss()
             },
           )
@@ -954,14 +986,17 @@ export function createHands(
           beerPlaced.pos.z,
           0.28,
           beerPlaced.opened
-            ? beerPlaced.servings
-              ? 'Take Beer · ' + beerPlaced.servings
+            ? beerPlaced.level > 0.004
+              ? 'Take Beer · ' + Math.round(beerPlaced.level * 100) + '%'
               : 'Take empty bottle'
             : 'Take Beer',
           () => pickup('beer'),
           2.6,
         )
         if (selected) return selected
+      }
+      if (hasBeer() && dir.y < -0.16) {
+        return offer('Set beer on tub rim', () => putBeerDown())
       }
       return consume ?? offer('Step out of the tub', leaveTub)
     }
@@ -989,9 +1024,9 @@ export function createHands(
         : 'JBL Speaker · Set up music'
       add(
         sp.x,
-        sp.y + 0.055,
+        sp.y + 0.08,
         sp.z,
-        0.21,
+        0.27,
         label,
         () => {
           sound.tone(620, 0.08, 0.038, 0, false, 0.004, 880)
@@ -1245,8 +1280,8 @@ export function createHands(
                 ? 'Hang up hat'
                 : 'Wear sauna hat'
               : item.key === 'beer' && beerPlaced?.opened
-                ? beerPlaced.servings
-                  ? 'Take Beer · ' + beerPlaced.servings
+                ? beerPlaced.level > 0.004
+                  ? 'Take Beer · ' + Math.round(beerPlaced.level * 100) + '%'
                   : 'Take empty bottle'
                 : 'Take ' + names[item.key],
           () => {
@@ -1692,7 +1727,6 @@ export function createHands(
       return 'Stand up'
     if (holding === 'cigarette')
       return smoking.lung >= 0.12 ? 'Smoke ring' : 'Blow smoke ring'
-    if (hasBeer()) return 'Put it down'
     if (!holding) {
       const option = target()?.alt
       if (option) return option
@@ -1866,14 +1900,66 @@ export function createHands(
     if (offhand === 'beer') {
       return !opened
         ? 'Pop bottle cap'
-        : servings
-          ? 'Sip beer · ' + servings
+        : beerLevel > 0.004
+          ? 'Drink beer · ' + Math.round(beerLevel * 100) + '%'
           : 'Put empty down'
     }
     if (meal && offhand === meal.kind) {
       return 'Bite · ' + meal.doneness + ' ' + meal.kind + ' · ' + meal.bites
     }
     return ''
+  }
+  function beerHandOf(side?: 'right' | 'left'): 'right' | 'left' | '' {
+    if (side === 'right') return holding === 'beer' ? 'right' : ''
+    if (side === 'left') return offhand === 'beer' ? 'left' : ''
+    return holding === 'beer' ? 'right' : offhand === 'beer' ? 'left' : ''
+  }
+  function beerDrink(down: boolean, side?: 'right' | 'left') {
+    const hand = beerHandOf(side)
+    if (!down) {
+      if (beerDrinkHeld && (!side || beerDrinkSide === side)) {
+        beerDrinkHeld = false
+        if (beerPullAmount > 0.16 && beerLevel > 0.005) {
+          sound.burst(720, 0.24, 0.085)
+          if (beerPullAmount > 0.32 && s.alcohol > 0.24) {
+            sound.tone(118, 0.22, 0.042, 0.14, false, 0.04, 82)
+          }
+        }
+        beerPullAmount = 0
+      }
+      return
+    }
+    if (!active || s.paused || s.incapacitated || !hand) return
+    if (!opened) {
+      if (hand === 'right') activity('uncap')
+      else leftActivity('uncap')
+      return
+    }
+    if (beerLevel <= 0.004) {
+      announce('Empty · G set down · Q throw')
+      return
+    }
+    beerDrinkHeld = true
+    beerDrinkSide = hand
+    beerPullAmount = 0
+    beerGlugAcc = 0.24
+  }
+  function beerQuickDrink(side?: 'right' | 'left') {
+    const hand = beerHandOf(side)
+    if (!active || s.paused || s.incapacitated || !hand) return
+    if (!opened) {
+      if (hand === 'right') activity('uncap')
+      else leftActivity('uncap')
+      return
+    }
+    if (beerLevel <= 0.004) {
+      if (hand === 'left') putBeerDown()
+      else announce('Empty · G set down · Q throw')
+      return
+    }
+    beerDrinkSide = hand
+    beerQuickSip = Math.max(beerQuickSip, 0.42)
+    beerGlugAcc = Math.max(beerGlugAcc, 0.26)
   }
   function useOffhand() {
     if (!active || s.paused || s.incapacitated || !offhand) return
@@ -1887,7 +1973,7 @@ export function createHands(
     }
     if (offhand === 'beer') {
       if (!opened) leftActivity('uncap')
-      else if (servings) leftActivity('beer')
+      else if (beerLevel > 0.004) beerQuickDrink('left')
       else putBeerDown()
     } else if (meal && offhand === meal.kind) {
       leftActivity('bite')
@@ -1988,18 +2074,22 @@ export function createHands(
         isOutside = surf.outside
       }
     }
+    beerDrinkHeld = false
+    beerQuickSip = 0
+    beerPose = 0
+    beerPullAmount = 0
     beerPlaced = {
       pos: new V(px, py + 0.095, pz),
       yaw: cam.rotation.y,
       opened,
-      servings,
+      level: beerLevel,
       outdoors: isOutside,
     }
     if (offhand === 'beer') clearOffhandOnly()
     else clearRightOnly()
     sound.tone(1160, 0.09, 0.032, 0, false, 0.003, 880)
     sound.burst(540, 0.085, 0.14)
-    announce('Put beer down')
+    announce(s.bathing ? 'Set beer on tub rim' : 'Put beer down')
   }
   function snapCigarette(charge: number) {
     if (holding !== 'cigarette') return
@@ -2626,15 +2716,95 @@ export function createHands(
     }
     const { mat, items, cap, liquid, foam } = current.gear
     const inHand = hasBeer()
+    if (!inHand) {
+      beerDrinkHeld = false
+      beerQuickSip = 0
+      beerPullAmount = 0
+    }
     const beerOpen = inHand ? opened : !!beerPlaced?.opened
-    const beerSips = inHand ? servings : (beerPlaced?.servings ?? 4)
+    const currentBeerLevel = inHand ? beerLevel : (beerPlaced?.level ?? 1)
     cap.setEnabled(!beerOpen)
-    const fill = beerSips / 4
-    liquid.setEnabled(fill > 0)
-    liquid.scaling.y = fill
-    foam.setEnabled(fill > 0)
-    foam.position.y = 0.144 * fill - 0.088
-    foam.rotation.z = inHand ? clamp(tilt, -0.17, 0.17) : 0
+    liquid.setEnabled(false)
+    foam.setEnabled(false)
+    if (beerQuickSip > 0 && !s.paused) beerQuickSip = Math.max(0, beerQuickSip - dt)
+    const activeHand = beerHandOf()
+    const activelyDrinking =
+      inHand &&
+      opened &&
+      beerLevel > 0.004 &&
+      !s.paused &&
+      !s.incapacitated &&
+      (beerDrinkHeld || beerQuickSip > 0) &&
+      (beerDrinkSide === '' || beerDrinkSide === activeHand)
+    beerPose +=
+      ((activelyDrinking ? 1 : 0) - beerPose) *
+      (1 - Math.exp(-dt * (activelyDrinking ? 9.5 : 7.5)))
+    if (activelyDrinking && beerPose > 0.42) {
+      const drain = Math.min(beerLevel, dt * 0.235)
+      beerLevel = Math.max(0, beerLevel - drain)
+      beerPullAmount += drain
+      const abv = parseFloat(getBeerBrand(c.beerBrand).abv) || 5.5
+      s.drinkBeer(drain, abv)
+      beerGlugAcc += dt
+      if (beerGlugAcc >= 0.33) {
+        beerGlugAcc = 0
+        sound.tone(
+          245 + Math.sin(handTime * 11) * 28,
+          0.12,
+          0.055,
+          0,
+          false,
+          0.014,
+          115,
+        )
+        sound.burst(640, 0.08, 0.06, 0.03)
+      }
+      const stage = s.alcoholStage
+      if (stage && stage !== lastAlcoholStage) {
+        lastAlcoholStage = stage
+        if (stage === 'Warm buzz') announce('Feeling a warm buzz…')
+        else if (stage === 'Tipsy') announce('Getting nicely tipsy')
+        else if (stage === 'Drunk') announce('Whoa, that hits the spot!')
+      }
+      if (beerLevel <= 0.004 && !beerEmptyNotified) {
+        beerLevel = 0
+        beerEmptyNotified = true
+        beerDrinkHeld = false
+        beerQuickSip = 0
+        sound.burst(780, 0.28, 0.095)
+        announce('Bottle empty! · G set down · Q throw')
+      }
+    } else if (!activelyDrinking && s.alcohol < 0.08) {
+      lastAlcoholStage = ''
+    }
+    const targetFill = inHand ? beerLevel : currentBeerLevel
+    beerFill += (targetFill - beerFill) * (1 - Math.exp(-dt * 12))
+    const targetSloshX = inHand
+      ? clamp(tilt * 1.45 + Math.sin(handTime * 6.2) * walking * 0.12, -0.85, 0.85)
+      : 0
+    const uncappingNow =
+      (holding === 'beer' && gesture === 'uncap' && gestureAge < 1.12) ||
+      (offhand === 'beer' && leftGesture === 'uncap' && leftGestureAge < 1.12)
+    const targetSloshZ = inHand
+      ? clamp(
+          beerPose * 0.85 + Math.cos(handTime * 4.8) * walking * 0.08,
+          -0.85,
+          0.85,
+        )
+      : 0
+    beerSloshX += (targetSloshX - beerSloshX) * (1 - Math.exp(-dt * 9))
+    beerSloshZ += (targetSloshZ - beerSloshZ) * (1 - Math.exp(-dt * 9))
+    const targetFoam =
+      targetFill <= 0.004
+        ? 0
+        : uncappingNow
+          ? 1
+          : beerPose > 0.2
+            ? 0.85
+            : beerOpen
+              ? 0.42
+              : 0.22
+    beerFoam += (targetFoam - beerFoam) * (1 - Math.exp(-dt * 2.4))
     const pad = dimensions(c).seats[s.towelSeat]
     mat.setEnabled(!!pad)
     if (pad) {
@@ -2847,12 +3017,7 @@ export function createHands(
         rest: false,
         debris: 6,
       })
-      announce('Pop! · four sips')
-    }
-    const finishSip = () => {
-      servings--
-      s.bodyHeat = Math.max(0, s.bodyHeat - 0.042)
-      announce(servings ? servings + ' sips left' : 'Empty · R to put down · Q throw')
+      announce('Pop! · Hold LMB / E to drink')
     }
     const finishBite = () => {
       if (!meal) return
@@ -2867,10 +3032,8 @@ export function createHands(
       )
     }
     if (gesture === 'uncap' && crossed(0.35)) finishUncap()
-    if (gesture === 'beer' && crossed(0.54)) finishSip()
     if (gesture === 'bite' && meal && crossed(0.54)) finishBite()
     if (leftGesture === 'uncap' && leftCrossed(0.35)) finishUncap()
-    if (leftGesture === 'beer' && leftCrossed(0.54)) finishSip()
     if (leftGesture === 'bite' && meal && leftCrossed(0.54)) finishBite()
     if (gestureAge >= 1.12 && meal?.bites === 0 && holding === meal.kind)
       clearRightOnly()
@@ -3066,12 +3229,18 @@ export function createHands(
           0.28 * charge +
           0.24 * cough
       } else if (holding === 'beer') {
+        const dp = smooth(beerPose)
+        const glugBob =
+          activelyDrinking && dp > 0.4 ? Math.sin(handTime * 19) * 0.012 * dp : 0
+        const drunkSway = smooth((s.alcohol - 0.25) / 0.75) * (1 - dp * 0.7)
+        const extraTilt = (1 - beerLevel) * 0.44
         grip.position.addInPlaceFromFloats(
-          -0.131 * pulse,
-          0.056 + 0.085 * pulse,
-          -0.182 * pulse,
+          -0.132 * dp + Math.sin(handTime * 1.7) * 0.012 * drunkSway,
+          0.056 + 0.088 * dp + glugBob + Math.cos(handTime * 1.3) * 0.008 * drunkSway,
+          -0.184 * dp,
         )
-        grip.rotation.x -= 1.81 * pulse
+        grip.rotation.x -= (1.58 + extraTilt) * dp + glugBob * 2.2
+        grip.rotation.z += Math.sin(handTime * 1.5) * 0.04 * drunkSway
       } else {
         const towel = holding === 'towel'
         const spin = gesture === 'spin'
@@ -3165,12 +3334,18 @@ export function createHands(
           )
           leftGrip.rotation.z -= 0.18 * leftPulse - 0.32 * kick
         } else {
+          const dp = smooth(beerPose)
+          const glugBob =
+            activelyDrinking && dp > 0.4 ? Math.sin(handTime * 19) * 0.012 * dp : 0
+          const drunkSway = smooth((s.alcohol - 0.25) / 0.75) * (1 - dp * 0.7)
+          const extraTilt = (1 - beerLevel) * 0.44
           leftGrip.position.addInPlaceFromFloats(
-            0.131 * leftPulse,
-            0.056 + 0.085 * leftPulse,
-            -0.182 * leftPulse,
+            0.132 * dp + Math.cos(handTime * 1.6) * 0.012 * drunkSway,
+            0.056 + 0.088 * dp + glugBob + Math.sin(handTime * 1.2) * 0.008 * drunkSway,
+            -0.184 * dp,
           )
-          leftGrip.rotation.x -= 1.81 * leftPulse
+          leftGrip.rotation.x -= (1.58 + extraTilt) * dp + glugBob * 2.2
+          leftGrip.rotation.z -= Math.cos(handTime * 1.4) * 0.04 * drunkSway
         }
       }
       anchorLeftSleeve()
@@ -3253,6 +3428,8 @@ export function createHands(
     },
     toss,
     putBeerDown,
+    beerDrink,
+    beerQuickDrink,
     offhandLabel,
     useOffhand,
     hasBeer,
@@ -3273,6 +3450,24 @@ export function createHands(
       doorPass = undefined
     },
     smokeState,
+    beerState() {
+      return {
+        active: hasBeer(),
+        fill: beerFill,
+        level: beerLevel,
+        opened,
+        drinking:
+          hasBeer() &&
+          opened &&
+          beerLevel > 0.004 &&
+          (beerDrinkHeld || beerQuickSip > 0),
+        pose: beerPose,
+        sloshX: beerSloshX,
+        sloshZ: beerSloshZ,
+        foam: beerFoam,
+        side: holding === 'beer' ? 'right' : offhand === 'beer' ? 'left' : '',
+      }
+    },
     update,
     wire,
     reset,

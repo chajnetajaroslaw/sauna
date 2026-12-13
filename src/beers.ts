@@ -253,9 +253,13 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
     [0.209, 0.0155],
   ]
   const seg = 32
+  const yMin = -0.095,
+    ySpan = 0.209 - yMin
   for (let k = 0; k < profile.length - 1; k++) {
     const [y0, r0] = profile[k]
     const [y1, r1] = profile[k + 1]
+    const h0 = (y0 - yMin) / ySpan
+    const h1 = (y1 - yMin) / ySpan
     const dy = y1 - y0
     const dr = r0 - r1
     const len = Math.hypot(dy, dr) || 1
@@ -267,8 +271,8 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
       const cx = Math.cos(th)
       const cz = Math.sin(th)
       const n = new V(cx * nr, ny, cz * nr).normalize()
-      g.vertex(new V(cx * r0, y0, cz * r0), n, 0, i / seg, S.Tint, 1)
-      g.vertex(new V(cx * r1, y1, cz * r1), n, 1, i / seg, S.Tint, 1)
+      g.vertex(new V(cx * r0, y0, cz * r0), n, h0, i / seg, S.BeerGlass, 1)
+      g.vertex(new V(cx * r1, y1, cz * r1), n, h1, i / seg, S.BeerGlass, 1)
       if (i) g.quad(start + (i - 1) * 2, 2)
     }
   }
@@ -279,9 +283,9 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
     g.vertex(
       new V(Math.cos(th) * 0.036, -0.095, Math.sin(th) * 0.036),
       new V(0, -1, 0),
-      0.5,
-      0.5,
-      S.Tint,
+      0,
+      i / seg,
+      S.BeerGlass,
       1,
     )
     if (i >= 2) g.idx.push(baseStart, baseStart + i - 1, baseStart + i)
@@ -328,34 +332,19 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
   cap.parent = mesh
   cap.position.y = 0.213
 
-  // Amber lager liquid inside the bottle
-  const brew = new Batch()
-  brew.cyl(0, 0.072, 0, 0.0398, 0.144, S.Tint)
-  brew.paint(0, b.liquid)
-  const liquid = brew.build('amber lager', m)
-  liquid.position.y = -0.088
+  // Beer liquid, meniscus, foam head & rising carbonation are rendered inside
+  // the BeerGlass shader (surface.frag) so nothing ever pokes through the glass.
+  const emptyLiquid = new Batch()
+  emptyLiquid.cyl(0, 0, 0, 0.001, 0.001, S.Tint, 1, 0.001, false, 4)
+  const liquid = emptyLiquid.build('amber lager', m)
   liquid.parent = mesh
+  liquid.setEnabled(false)
 
-  // Bubbly head foam
-  const bubbles = new Batch()
-  bubbles.cyl(0, 0, 0, 0.04, 0.007, S.Fabric)
-  for (let i = 0; i < 42; i++)
-    bubbles.oval(
-      0.038 * Math.sin(i),
-      bubbles.rnd() * 0.007,
-      0.038 * Math.cos(i),
-      0.0028,
-      0.0036,
-      0.0028,
-      S.Fabric,
-      1,
-      0,
-      0,
-      0,
-      6,
-    )
-  const foam = bubbles.build('foam', m)
+  const emptyFoam = new Batch()
+  emptyFoam.cyl(0, 0, 0, 0.001, 0.001, S.Fabric, 1, 0.001, false, 4)
+  const foam = emptyFoam.build('foam', m)
   foam.parent = mesh
+  foam.setEnabled(false)
 
   return { mesh, cap, liquid, foam }
 }

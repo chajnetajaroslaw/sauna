@@ -382,11 +382,34 @@ export class Sauna {
   fire = 0
   breeze = 0
   smoke = 0
+  alcohol = 0
+  drinks = 0
+  hiccupTimer = 14
+  hiccupPulse = 0
+  pendingHiccup = false
   appetite = { fullness: 1, poison: 0 }
+  get alcoholStage() {
+    if (this.alcohol < 0.08) return ''
+    if (this.alcohol < 0.28) return 'Relaxed'
+    if (this.alcohol < 0.52) return 'Warm buzz'
+    if (this.alcohol < 0.76) return 'Tipsy'
+    return 'Drunk'
+  }
+  drinkBeer(amount: number, abv = 5.5) {
+    if (this.paused || amount <= 0) return
+    const frac = clamp(amount, 0, 1)
+    this.bodyHeat = Math.max(0, this.bodyHeat - frac * 0.14)
+    this.drinks += frac
+    // Gradual, fun accumulation: ~25% per 5.2% lager, ~33% per 7% Mocny Full.
+    const gain = frac * (abv / 5.5) * 0.26
+    this.alcohol = clamp(this.alcohol + gain, 0, 1)
+  }
   get pace() {
+    const drunkPace = 1 - smooth((this.alcohol - 0.35) / 0.65) * 0.16
     return (
       (this.appetite.poison ? 0.68 : 1) *
-      (this.appetite.fullness < 0.18 ? 0.75 : 1)
+      (this.appetite.fullness < 0.18 ? 0.75 : 1) *
+      drunkPace
     )
   }
   bite(meal: Meal, c: Config) {
@@ -538,6 +561,29 @@ export class Sauna {
       const a = this.appetite
       a.fullness = Math.max(0, a.fullness - (dt / 390) * (a.poison ? 2 : 1))
       a.poison = Math.max(0, a.poison - dt)
+    }
+    // Alcohol metabolizes slowly; cold lake plunges sober you up much faster!
+    if (this.alcohol > 0) {
+      const soberRate = this.diving
+        ? 0.026
+        : this.swimming
+          ? 0.015
+          : this.outdoors
+            ? 0.0028
+            : 0.0018
+      this.alcohol = Math.max(0, this.alcohol - soberRate * dt)
+    }
+    this.hiccupPulse = Math.max(0, this.hiccupPulse - dt * 4.5)
+    if (this.alcohol > 0.38 && !this.diving && !this.incapacitated) {
+      this.hiccupTimer -= dt
+      if (this.hiccupTimer <= 0) {
+        this.hiccupTimer =
+          18 - this.alcohol * 8.5 + (Math.sin(this.time * 7.3) * 0.5 + 0.5) * 6
+        this.hiccupPulse = 0.45 + 0.55 * this.alcohol
+        this.pendingHiccup = true
+      }
+    } else {
+      this.hiccupTimer = Math.max(this.hiccupTimer, 8)
     }
     const danger =
       this.cold > 0.96
