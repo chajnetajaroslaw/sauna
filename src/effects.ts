@@ -4,7 +4,15 @@ import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial'
 import type { Scene } from '@babylonjs/core/scene'
 import type { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { V } from './geometry'
-import { clamp, smooth, dimensions, type Config, type Sauna } from './model'
+import { yard } from './levels'
+import {
+  lampRGB,
+  clamp,
+  smooth,
+  dimensions,
+  type Config,
+  type Sauna,
+} from './model'
 import { blend, pureSteam, type RGB } from './infusions'
 import { ventSpot } from './room'
 import type { Drop } from './hands'
@@ -26,8 +34,8 @@ precision highp float;
 varying vec4 attr;
 varying vec2 q;
 uniform sampler2D grain;
-uniform float time;
-uniform vec3 tint,drop;
+uniform float time,quality;
+uniform vec3 tint,drop,lampColor;
 float nz(vec2 p){return texture2D(grain,p/256.).r;}
 float f(vec2 p){return .51*nz(p)+.28*nz(2.07*p)+.14*nz(4.32*p)+.07*nz(8.7*p);}
 void main(){
@@ -36,10 +44,22 @@ void main(){
  vec3 c=vec3(1.);
  if(k>=0.){
    vec2 p=q*2.7+vec2(k*33.,-time*.74);
-   vec2 v=vec2(f(p+time*.21),f(p*1.3-time*.23));
-   float fog=f(p*1.3+v*3.4);
+   float fog;
+   if(quality<.5){
+     vec2 v=vec2(nz(p+time*.21),nz(p*1.3-time*.23));
+     fog=.71*nz(p*1.3+v*1.8)+.29*nz(p*3.+v);
+   }else{
+     vec2 v=vec2(f(p+time*.21),f(p*1.3-time*.23));
+     fog=f(p*1.3+v*3.4);
+   }
    a*=smoothstep(.0,.82,1.-d)*smoothstep(.21,.76,fog);
    c=mix(vec3(.84,.875,.91),tint,.29+fog*.4);
+ }else if(k< -6.5){
+    c=mix(vec3(.94,.208,.014),vec3(1.,.87,.29),1.-d);a*=1.-d;
+ }else if(k< -5.5){
+    c=vec3(.75,.804,.861);a*=smoothstep(0.,1.,1.-d)*f(q*3.+time*.42);
+ }else if(k< -4.5){
+    c=lampColor;a*=pow(1.-sqrt(d),3.);
  }else if(k< -3.5){
    // Essential oil drop: saturated colour with a bright core.
    c=mix(drop,vec3(1.,.95,.8),.35*(1.-d));a*=.8+.2*(1.-d);
@@ -66,6 +86,9 @@ export class Effects {
   material: ShaderMaterial
   cloud: Puff[] = []
   emit = 0
+  transferId = -1
+  transferStart = V.Zero()
+  transferYaw = 0
   tint: RGB = [...pureSteam]
   count = 960
   pos = new Float32Array(this.count * 12)
@@ -77,7 +100,15 @@ export class Effects {
       { vertexSource, fragmentSource },
       {
         attributes: ['position', 'uv', 'color'],
-        uniforms: ['viewProjection', 'view', 'time', 'tint', 'drop'],
+        uniforms: [
+          'viewProjection',
+          'view',
+          'time',
+          'tint',
+          'drop',
+          'lampColor',
+          'quality',
+        ],
         samplers: ['grain'],
         needAlphaBlending: true,
       },
@@ -108,6 +139,9 @@ export class Effects {
     props: { ladle: Mesh; log: Mesh; hatch: Mesh; bucket: Mesh },
     drops: Drop[] = [],
     ventOpen = c.vent,
+    eye = V.Zero(),
+    forward = V.Forward(),
+    hand = V.Zero(),
   ) {
     let count = 0
     const add = (
@@ -120,14 +154,22 @@ export class Effects {
       opacity: number,
     ) => {
       if (count >= this.count) return
+      if (opacity < 0.003) return
       for (let i = 0; i < 4; i++) {
         const a = count * 4 + i
-        this.pos.set([x, y, z], a * 3)
-        this.data.set([r, h, type, opacity], a * 4)
+        const p = 3 * a,
+          d = 4 * a
+        this.pos[p] = x
+        this.pos[p + 1] = y
+        this.pos[p + 2] = z
+        this.data[d] = r
+        this.data[d + 1] = h
+        this.data[d + 2] = type
+        this.data[d + 3] = opacity
       }
       count++
     }
-    const { w, rear, sx, sz, bx, bz } = dimensions(c),
+    const { w, rear, door: entry, sx, sz, bx, bz } = dimensions(c),
       vent = ventSpot(c),
       t = s.time,
       p = s.pourAge
@@ -150,10 +192,48 @@ export class Effects {
     ladle.rotation.set(0, 2.62 - lift * 2.07, 0.11 + tilt * 1.17)
     const a = s.woodAge
     const door = Math.min(s.woodAge, s.matchAge)
-    props.hatch.rotation.y =
-      1.41 * smooth(door / 0.33) * (1 - smooth((door - 1.09) / 0.4))
-    log.setEnabled(a < 1.04)
-    if (a < 1.04) {
+    const auto = smooth(door / 0.33) * (1 - smooth((door - 1.09) / 0.4))
+    props.hatch.rotation.y +=
+      (1.51 * (s.hatchOpen ? 1 : auto) - props.hatch.rotation.y) *
+      (1 - Math.exp(-dt * 12))
+    const manual = !!s.transfer
+    log.setEnabled(manual ? s.transferAge < 0.29 : a < 1.04)
+    if (manual) {
+      if (this.transferId !== s.transferId || s.transferAge < dt) {
+        this.transferId = s.transferId
+        this.transferStart.copyFrom(hand)
+        this.transferYaw = Math.atan2(forward.x, forward.z) - Math.PI / 2 - 0.24
+      }
+      const tub = s.transfer === 'tub'
+      const dest = tub ? yard(c.level).stove : { x: sx, z: sz }
+      const f = smooth(s.transferAge / 0.29)
+      const lip = new V(
+        dest.x,
+        tub ? 0.455 : 0.52,
+        dest.z + (tub ? 0.44 : -0.64),
+      )
+      const inner = new V(
+        dest.x,
+        tub ? 0.38 : 0.47,
+        dest.z + (tub ? 0.144 : -0.25),
+      )
+      const start = this.transferStart
+      log.position.copyFrom(
+        f < 0.72
+          ? V.Lerp(start, lip, f / 0.72)
+          : V.Lerp(lip, inner, (f - 0.72) / 0.28),
+      )
+      log.position.y += 0.043 * Math.sin(f * Math.PI)
+      const spin =
+        this.transferYaw - Math.round(this.transferYaw / Math.PI) * Math.PI
+      log.rotation.set(
+        0,
+        spin * (1 - smooth(f / 0.72)),
+        0.13 * Math.sin(f * Math.PI),
+      )
+      log.scaling.setAll(tub ? 1 - 0.19 * f : 1)
+    } else if (a < 1.04) {
+      log.scaling.setAll(1)
       const f = smooth(a / 1.04)
       log.position.set(
         sx + 0.42 * (1 - f),
@@ -184,12 +264,117 @@ export class Effects {
       )
     }
     for (const d of drops) {
-      add(d.pos.x, d.pos.y, d.pos.z, 0.0055, 0.0075 + Math.abs(d.vel.y) * 0.004, -4, 0.95)
+      add(
+        d.pos.x,
+        d.pos.y,
+        d.pos.z,
+        0.0055,
+        0.0075 + Math.abs(d.vel.y) * 0.004,
+        -4,
+        0.95,
+      )
       this.material.setVector3('drop', new V(...d.color))
+    }
+    this.material.setVector3('lampColor', new V(...lampRGB(c)))
+    const { stove, tub } = yard(c.level)
+    for (let i = 0; i < 34; i++) {
+      const u = (i / 34 + t * 0.28) % 1,
+        a = i * 13.97
+      const drift = 0.6 * u * u + 0.11 * Math.sin(t + i)
+      if (s.tubWater > 17)
+        add(
+          tub.x + 0.73 * Math.sin(a) + drift,
+          0.87 + u * 0.88,
+          tub.z + 0.73 * Math.cos(a),
+          0.21 + 0.42 * u,
+          0.49,
+          -6,
+          (1 - u) * clamp((s.tubWater - 17) / 17) * 0.45,
+        )
+      if (s.tubHeat > 0.01)
+        add(
+          stove.x + drift,
+          2.95 + u * 1.86,
+          stove.z - 0.12,
+          0.129 + u * 0.49,
+          0.32 + u * 0.31,
+          -6,
+          (1 - u) * s.tubHeat * 0.39,
+        )
+      if (s.burn > 0.01)
+        add(
+          sx + drift,
+          4.78 + u * 2.35,
+          sz + 0.218,
+          0.18 + u * 0.57,
+          0.38 + u * 0.35,
+          -6,
+          (1 - u) * s.burn * 0.39,
+        )
+      if (s.fire > 0.15) {
+        const h = u * (s.fire - 0.15)
+        add(
+          sx + 0.44 * Math.sin(a),
+          0.1 + h,
+          sz - 0.65 + 0.125 * Math.cos(a),
+          0.11,
+          0.22,
+          -7,
+          (1 - u) * s.fire,
+        )
+        add(
+          sx + 0.42 * Math.sin(a),
+          0.47 + u * 1.92,
+          sz - 0.64,
+          0.31,
+          0.41,
+          -6,
+          s.fire * (1 - u) * 0.55,
+        )
+      }
+      if (s.smoke > 0) {
+        const dist = 0.14 + u * 0.96
+        add(
+          eye.x + forward.x * dist + 0.056 * Math.sin(a + u),
+          eye.y + forward.y * dist - 0.11 + u * u * 0.38,
+          eye.z + forward.z * dist + 0.047 * Math.cos(a),
+          0.048 + 0.21 * u,
+          0.062 + 0.19 * u,
+          -6,
+          (1 - u) * s.smoke * 0.35,
+        )
+      }
+      if (s.doorOpen && s.ceilingSteam + s.mist > 0.02) {
+        add(
+          entry + 0.39 * Math.sin(a) + drift,
+          1.39 + 0.42 * Math.cos(a) + u * 0.96,
+          rear - 0.16 - u * 2.1,
+          0.37 + 0.54 * u,
+          0.34 + u * 0.52,
+          -6,
+          (1 - u) * clamp((s.ceilingSteam + s.mist) * 0.42) * 0.65,
+        )
+      }
     }
     for (const x of [-w + 0.28, w - 0.28])
       for (const z of [1.46, rear + 0.5])
-        add(x, 1.76, z, 0.81, 0.9, -3, c.lamps * 0.54)
+        add(x, 1.76, z, 0.81, 0.9, -5, c.lamps * 0.54)
+    if (s.cold > 0.2 && s.outdoors && !s.diving) {
+      for (let j = 0; j < 8; j++) {
+        const f = (t * 0.42 + j * 0.019) % 1
+        if (f > 0.53) continue
+        const breath = eye.add(forward.scale(0.21 + 0.7 * f))
+        add(
+          breath.x + 0.085 * Math.sin(17 * j) * f,
+          breath.y - 0.13 + 0.46 * f,
+          breath.z,
+          0.052 + 0.33 * f,
+          0.051 + 0.32 * f,
+          -6,
+          s.cold * (0.6 - f),
+        )
+      }
+    }
     if (s.burn > 0.01) {
       add(sx, 0.51, sz - 0.56, 0.85, 0.66, -3, s.burn * 0.41)
       add(sx, 1.08, sz, 0.54, 0.31, -3, s.burn * 0.23)
@@ -244,7 +429,7 @@ export class Effects {
           )
       }
     }
-    if (s.refillAge < 1.5)
+    if (s.refillLeft > 0)
       for (let i = 0; i < 56; i++) {
         const h = i / 56
         add(
@@ -257,7 +442,10 @@ export class Effects {
           0.66,
         )
       }
-    this.emit += dt * (s.lastVapor * 0.29 + clamp((s.stones - 90) / 115) * 3)
+    const plume = [0.27, 0.63, 1][c.steamQuality]
+    this.material.setFloat('quality', c.steamQuality)
+    this.emit +=
+      plume * dt * (s.lastVapor * 0.29 + clamp((s.stones - 90) / 115) * 3)
     while (this.emit > 1 && this.cloud.length < 245) {
       this.emit--
       const r = Math.random
@@ -288,14 +476,40 @@ export class Effects {
           (to.x / far) * pull)
       q.z +=
         dt *
-        (o.vel.z + 0.15 * Math.cos(q.x * 4 + t + k * 0.23) + (to.z / far) * pull)
+        (o.vel.z +
+          0.15 * Math.cos(q.x * 4 + t + k * 0.23) +
+          (to.z / far) * pull)
       q.y +=
         dt *
-        (o.vel.y * (1 - smooth((q.y - 1.85) / 0.62)) + (to.y / far) * pull * 0.6)
+        (o.vel.y * (1 - smooth((q.y - 1.85) / 0.62)) +
+          (to.y / far) * pull * 0.6)
+      // Fan strokes push a cone of air forward and roll the upper plume down.
+      if (s.breeze > 0.01 && !s.outdoors) {
+        const d = q.subtract(eye),
+          along = V.Dot(d, forward)
+        const force =
+          dt *
+          s.breeze *
+          clamp(along + 0.46) *
+          Math.exp(-0.59 * d.lengthSquared()) *
+          6
+        q.x += force * (forward.x - 0.5 * d.z)
+        q.z += force * (forward.z + 0.5 * d.x)
+        q.y = Math.max(0.16, q.y + force * (forward.y - 0.76))
+      }
+      if (s.doorOpen) {
+        const force = (dt * 1.56) / (0.46 + Math.hypot(entry - q.x, q.z - rear))
+        q.x += (entry - q.x) * force
+        q.z += (rear - q.z) * force
+        if (q.z < rear + 0.36) o.age += dt * 6
+      }
       // Puffs that reach the opening are carried away.
       if (far < 0.3 && ventOpen > 0.05) o.age += dt * 3 * ventOpen
       q.x = clamp(q.x, -w + 0.1, w - 0.1)
       q.z = clamp(q.z, rear + 0.1, 1.91)
+      // Avoid overdraw from billboards behind or right on the camera.
+      const distance = V.Dot(q.subtract(eye), forward)
+      if (distance < 0.045 || (s.outdoors && !s.doorOpen)) continue
       const r = o.size * (0.18 + 1.46 * smooth(u * 1.7))
       add(
         q.x,
@@ -304,7 +518,11 @@ export class Effects {
         r,
         r * (1.49 - 0.74 * u),
         k,
-        smooth(o.age * 5) * Math.pow(1 - u, 1.55) * 0.32,
+        (smooth(distance / 0.17) *
+          smooth(o.age * 5) *
+          Math.pow(1 - u, 1.55) *
+          0.32) /
+          Math.sqrt(plume),
       )
     }
     // Steam takes the share-weighted colour of the oils in the last pour.

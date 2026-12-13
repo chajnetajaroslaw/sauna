@@ -1,6 +1,6 @@
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
-const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']})
+const browser=await chromium.launch({args:process.platform === 'win32' ? ['--use-angle=d3d11'] : ['--enable-unsafe-swiftshader']})
 const page=await browser.newPage({viewport:{width:980,height:636}})
 const errors=[]
 page.on('pageerror',e=>{errors.push(e);console.log(e.message)})

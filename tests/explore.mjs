@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ args: process.platform === 'win32' ? ['--use-angle=d3d11'] : ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({
   hasTouch: true,
   viewport: { width: 960, height: 620 },
@@ -103,7 +103,7 @@ try {
   console.log(await aim(1.73, 0.49, -1.444))
   await use()
   assert.equal(await page.evaluate(() => qa.view.hands.holding), 'log')
-  await page.waitForFunction(() => qa.view.hands.prompt().includes('Aim'))
+  await page.waitForFunction(() => qa.view.hands.prompt().includes('wood'))
   await aim(1.09, 0.58, 0.41)
   await capture('carrying')
   await page.keyboard.press('KeyQ')

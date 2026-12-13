@@ -1,3 +1,7 @@
+import { windowGlass } from './glass'
+import { trails } from './trails'
+import { ground, waterline, yard } from './levels'
+import { lampRGB } from './model'
 import { createHands } from './hands'
 import type { Sound } from './audio'
 import { Vector4 } from '@babylonjs/core/Maths/math.vector'
@@ -53,9 +57,15 @@ export function createView(
         'sim',
         'steamLayers',
         'oil',
+        'detail',
         'airflow',
+        'lampRGB',
+        'perfume',
+        'site',
+        'experience',
+        'weatherFX',
       ],
-      samplers: ['cedar', 'land', 'grain'],
+      samplers: ['cedar', 'land', 'grain', 'tracks', 'clearGlass'],
     },
   )
   m.backFaceCulling = false
@@ -74,10 +84,17 @@ export function createView(
   )
   grain.wrapU = grain.wrapV = Texture.WRAP_ADDRESSMODE
   const cedar = tex('cedar'),
-    land = ['lake', 'spring', 'summer', 'autumn'].map(tex)
+    panoramas = ['lake', 'spring', 'summer', 'autumn'].map(tex)
   cedar.wrapU = cedar.wrapV = Texture.MIRROR_ADDRESSMODE
   cedar.anisotropicFilteringLevel = 4
   m.setTexture('grain', grain).setTexture('cedar', cedar)
+  const prints = trails(scene, sound),
+    glass = windowGlass(scene, c)
+  m.setTexture('clearGlass', glass.texture)
+  m.setTexture('tracks', prints.texture)
+  let land = yard(c.level),
+    submersion = 0,
+    knee = 0
   let floor = walkArea(c),
     props = furnish(c, m),
     effects = new Effects(scene, grain),
@@ -92,19 +109,30 @@ export function createView(
     spikes = 0,
     wasLocked = false
   const keys = new Set<string>(),
-    hands = createHands(cam, m, s, c, sound),
+    hands = createHands(cam, m, s, c, sound, glass),
     stick = { x: 0, z: 0 }
   const resize = () => {
     const aspect = innerWidth / innerHeight
     cam.fov = aspect < 1 ? 1.42 : clamp(1.92 / aspect, 1.09, 1.32)
     engine.setHardwareScalingLevel(
-      [1.52, 1, 1 / Math.min(devicePixelRatio, 1.75)][c.quality],
+      1 /
+        (c.renderScale *
+          (c.quality === 2 ? Math.min(devicePixelRatio, 1.75) : 1)),
     )
     engine.resize()
   }
   function home() {
     const { sx } = dimensions(c)
     seat = -1
+    s.bathing =
+      s.diving =
+      s.swimming =
+      s.outdoors =
+      s.lowSeat =
+      s.kneeling =
+        false
+    knee = 0
+    submersion = 0
     const { x, z } = floor.spawn
     cam.position.set(x, 1.44, z)
     cam.rotation.set(
@@ -117,7 +145,15 @@ export function createView(
   resize()
   const rebuild = () => {
     hands.reset()
+    prints.clear()
     floor = walkArea(c)
+    land = yard(c.level)
+    s.towelSeat = -1
+    props.entry.dispose()
+    props.pot.dispose()
+    props.snow.dispose()
+    props.gear.dispose()
+    props.exterior.dispose()
     props.bottles.forEach((b) => b.mesh.dispose())
     for (const o of [props.firebox, props.flap, props.vent, props.room])
       o.dispose()
@@ -137,20 +173,27 @@ export function createView(
       cam.position.set(x, 1.44, z)
       return
     }
+    s.bathing = s.diving = s.kneeling = false
     const seats = dimensions(c).seats
     seat = index % seats.length
     const q = seats[seat]
-    cam.position.set(q.x, 1.605, q.z)
+    cam.position.set(q.x, q.height + 0.815, q.z)
     cam.rotation.set(0.19, q.yaw, 0)
   }
   const move = (dx: number, dz: number) => {
+    if (s.incapacitated || s.bathing) return
     if (seat >= 0) sit(-1)
     const a = cam.rotation.y
     const p = cam.position,
       x = p.x + dz * Math.sin(a) + dx * Math.cos(a),
       z = p.z + dz * Math.cos(a) - dx * Math.sin(a)
-    if (floor.allowed(x, p.z)) p.x = x
-    if (floor.allowed(p.x, z)) p.z = z
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - p.x, z - p.z) / 0.07))
+    const vx = (x - p.x) / steps,
+      vz = (z - p.z) / steps
+    for (let i = 0; i < steps; i++) {
+      if (floor.allowed(p.x + vx, p.z, s.doorOpen)) p.x += vx
+      if (floor.allowed(p.x, p.z + vz, s.doorOpen)) p.z += vz
+    }
   }
   let tap = (target: string) => {}
   let pointer: { x: number; y: number } | undefined
@@ -167,7 +210,7 @@ export function createView(
       .normalize()
   }
   function overStove() {
-    if (!hands.active && (!pointer || drag)) return false
+    if (s.outdoors || (!hands.active && (!pointer || drag))) return false
     const dir = hands.active
       ? cam.getDirection(V.Forward())
       : lookRay(pointer!.x, pointer!.y)
@@ -195,7 +238,20 @@ export function createView(
   canvas.onpointerleave = () => {
     pointer = undefined
   }
+  let drawing = false
+  function pen(x: number, y: number) {
+    const dir =
+      document.pointerLockElement === canvas
+        ? cam.getDirection(V.Forward())
+        : lookRay(x, y)
+    return hands.draw(dir)
+  }
+  function finishDrawing() {
+    drawing = false
+    glass.end()
+  }
   canvas.onpointerdown = (e) => {
+    drawing = pen(e.clientX, e.clientY)
     drag = true
     px = e.clientX
     py = e.clientY
@@ -205,6 +261,10 @@ export function createView(
   canvas.onpointermove = (e) => {
     pointer =
       e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : undefined
+    if (drawing && !document.pointerLockElement) {
+      pen(e.clientX, e.clientY)
+      return
+    }
     if (document.pointerLockElement === canvas) {
       const mx = e.movementX,
         my = e.movementY,
@@ -249,6 +309,10 @@ export function createView(
   }
   canvas.onpointerup = (e) => {
     drag = false
+    if (drawing) {
+      finishDrawing()
+      return
+    }
     if (moved > 6) return
     if (hands.active) {
       hands.use()
@@ -270,7 +334,10 @@ export function createView(
           : '',
     )
   }
-  canvas.onpointercancel = () => (drag = false)
+  canvas.onpointercancel = () => {
+    drag = false
+    finishDrawing()
+  }
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -282,6 +349,7 @@ export function createView(
   window.onblur = () => {
     drag = false
     keys.clear()
+    finishDrawing()
   }
   let last = performance.now(),
     ready = false
@@ -292,11 +360,13 @@ export function createView(
         dt = Math.min(0.12, (now - last) / 1000)
       last = now
       if (document.hidden) return
-      // Check the existing position, not a rejected step into a wall. Move
-      // to the nearest clear floor but keep the view direction, so a rescue
-      // never yanks the camera around.
-      if (seat < 0 && !floor.allowed(cam.position.x, cam.position.z)) {
-        const p = floor.landing(cam.position)
+      // Restore an invalid position to the entry aisle while preserving the view.
+      if (
+        seat < 0 &&
+        !s.bathing &&
+        !floor.allowed(cam.position.x, cam.position.z, s.doorOpen)
+      ) {
+        const p = floor.spawn
         if (floor.allowed(p.x, p.z)) cam.position.set(p.x, cam.position.y, p.z)
         else {
           const { x, y } = cam.rotation
@@ -311,22 +381,116 @@ export function createView(
         Number(keys.has(a)) - Number(keys.has(b))
       const x = axis('KeyD', 'KeyA') + stick.x,
         z = axis('KeyW', 'KeyS') + stick.z
+      const prevX = cam.position.x,
+        prevZ = cam.position.z
       const stride =
-        ((keys.has('ShiftLeft') ? 1.98 : 1.24) * dt) /
+        ((s.swimming ? 0.62 : s.kneeling ? 0.46 : 1) *
+          (1 - hands.logs * 0.065) *
+          ((keys.has('ShiftLeft') ? 1.98 : 1.24) * dt)) /
         Math.max(1, Math.hypot(x, z))
-      if (x || z) move(x * stride, z * stride)
+      if ((x || z) && !s.paused) move(x * stride, z * stride)
       cam.rotation.y += dt * axis('ArrowRight', 'ArrowLeft')
       cam.rotation.x = clamp(
         cam.rotation.x + dt * axis('ArrowDown', 'ArrowUp'),
         -1.47,
         1.47,
       )
-      cam.position.y =
-        (seat >= 0 ? 1.605 : 1.44) +
-        (c.motion ? 0.004 * Math.sin(s.time * 1.2) : 0)
-      const { w, rear, sx, sz, bx, bz } = dimensions(c),
+      const { w, rear, door, seats, sx, sz, bx, bz } = dimensions(c),
         { day, gold, weather } = sky(c)
-      m.setTexture('land', land[c.season])
+      const p = cam.position
+      const distance = Math.hypot(p.x - prevX, p.z - prevZ)
+      s.outdoors = p.z < rear || p.z > 2 || Math.abs(p.x) > w
+      const porch = p.z < rear && p.z >= rear - 1.98 && Math.abs(p.x) < w + 0.21
+      const terrain = s.outdoors && !porch ? ground(land, p.x, p.z) : 0
+      const wasSwimming = s.swimming
+      s.swimming = !s.bathing && terrain < waterline - 1.09
+      if (!s.swimming) s.diving = false
+      if (wasSwimming !== s.swimming) sound.burst(950, 0.89, 0.52)
+      s.lowSeat = seat >= 0 && seats[seat]?.height < 0.6
+      const simDt = s.paused ? 0 : dt
+      if (s.swimming || s.bathing || seat >= 0 || !hands.active)
+        s.kneeling = false
+      knee += (Number(s.kneeling) - knee) * (1 - Math.exp(-simDt * 9))
+      submersion +=
+        (Number(s.diving) * 1.13 - submersion) * (1 - Math.exp(-simDt * 4))
+      const head = s.bathing
+        ? 1.27
+        : seat >= 0
+          ? seats[seat].height + 0.815
+          : Math.max(
+              terrain + 1.44 - 0.65 * knee,
+              waterline + 0.35 - submersion,
+            )
+      p.y =
+        head +
+        (c.motion
+          ? (s.swimming || s.bathing ? 0.033 : 0.004) * Math.sin(s.time * 1.94)
+          : 0)
+      if (s.cold > 0.38 && c.motion && !s.paused)
+        p.y += Math.sin(s.time * 36) * 0.012 * (s.cold - 0.38)
+      const cover = prints.update(
+        c,
+        s,
+        simDt,
+        p,
+        cam.rotation.y,
+        distance,
+        weather,
+        s.outdoors && !porch && !s.bathing,
+      )
+      const tint = blend(s.aromas, (i) => i.color, [1, 1, 1])
+      const gust =
+        1 + 0.39 * Math.sin(s.time * 0.46) + 0.21 * Math.sin(s.time * 1.27)
+      if (drawing && document.pointerLockElement === canvas) pen(0, 0)
+      glass.update(simDt, s.condensation)
+      const dir = cam.getDirection(V.Forward())
+      const towardWindow =
+        dir.z >
+        -Math.sin(
+          Math.atan(
+            Math.tan(cam.fov / 2) * Math.hypot(1, innerWidth / innerHeight),
+          ),
+        )
+      props.exterior.visibility(
+        s.outdoors || s.doorOpen || Math.abs(props.entry.rotation.y) > 0.01,
+        c.window && towardWindow,
+        weather > 1,
+      )
+      m.setVector4(
+        'detail',
+        new Vector4(s.condensation, c.outsideQuality, 0, 0),
+      )
+      m.setVector3('lampRGB', new V(...lampRGB(c)))
+        .setVector4('perfume', new Vector4(...tint, Math.sqrt(s.scent) * 0.83))
+        .setVector4(
+          'experience',
+          new Vector4(+s.doorOpen, s.fire, s.breeze, c.realistic ? s.rack : 40),
+        )
+        .setVector4(
+          'site',
+          new Vector4(door, land.tub.x, land.tub.z, s.tubHeat),
+        )
+        .setVector4(
+          'weatherFX',
+          new Vector4(cover, gust, land.table.x, land.table.z),
+        )
+      props.entry.rotation.y +=
+        (-1.54 * Number(s.doorOpen) - props.entry.rotation.y) *
+        (1 - Math.exp(-simDt * 8))
+      props.exterior.hatch.rotation.y +=
+        (1.47 * Number(s.tubOpen) - props.exterior.hatch.rotation.y) *
+        (1 - Math.exp(-simDt * 9))
+      props.exterior.logs.forEach((log, i) =>
+        log.setEnabled(
+          s.tubFuel - (s.transfer === 'tub' && s.transferAge < 0.29 ? 1 : 0) >
+            i,
+        ),
+      )
+      props.exterior.pail.setEnabled(c.realistic)
+      props.pot.setEnabled(c.realistic)
+      props.snow.setEnabled(c.realistic && s.snow > 0)
+      props.snow.scaling.y = Math.max(0.08, s.snow / 2000)
+      m.setTexture('land', panoramas[c.season])
         .setVector3('eye', cam.position)
         .setVector4('room', new Vector4(w, rear, c.layout, +c.greenery))
         .setVector4('heater', new Vector4(sx, sz, bx, bz))
@@ -342,27 +506,45 @@ export function createView(
         .setVector4('sim', new Vector4(s.time, s.burn, s.steam, s.wet))
         .setVector4(
           'steamLayers',
-          new Vector4(s.ceilingSteam, s.mist, c.vent, c.quality),
+          new Vector4(s.ceilingSteam, s.mist, c.vent, c.steamQuality),
         )
       // Bucket water takes the blended colour of its oils.
       const oil = blend(s.bucketMix, (i) => i.color, [0, 0, 0])
       m.setVector4(
         'oil',
         new Vector4(...oil, clamp(Math.sqrt(s.concentration / 14), 0, 0.82)),
-      ).setVector4('airflow', new Vector4(ventOpen, draftOpen, s.swirl, 0))
+      ).setVector4(
+        'airflow',
+        new Vector4(ventOpen, draftOpen, s.swirl, s.breeze),
+      )
       // Louvres and the intake flap follow their settings with a soft ease.
       const ease = 1 - Math.exp(-dt * 3.2)
       ventOpen += (c.vent - ventOpen) * ease
       draftOpen += (c.draft - draftOpen) * ease
       const { slats, knob, base } = props.louvres
       slats.forEach((slat, i) => {
-        slat.rotation.z = ventOpen * 1.18 + Math.sin(s.time * 2 + i) * 0.006 * ventOpen
+        slat.rotation.z =
+          ventOpen * 1.18 + Math.sin(s.time * 2 + i) * 0.006 * ventOpen
       })
-      knob.position.set(w - 0.06, base + 0.23 * ventOpen, slats[0].position.z + 0.285)
+      knob.position.set(
+        w - 0.06,
+        base + 0.23 * ventOpen,
+        slats[0].position.z + 0.285,
+      )
       props.flap.rotation.x = -(0.08 + 1.2 * draftOpen)
-      effects.update(s.paused ? 0 : dt, c, s, props, hands.drops, ventOpen)
+      effects.update(
+        simDt,
+        c,
+        s,
+        props,
+        hands.drops,
+        ventOpen,
+        p,
+        cam.getDirection(V.Forward()),
+        p.add(cam.getDirection(new V(0.15, -0.14, 0.55))),
+      )
       if (!hands.active) props.ladle.setEnabled(true)
-      hands.update(dt, !!(x || z), props)
+      hands.update(dt, distance > 0.0001, props)
       scene.render()
       if (!ready && props.room.isReady(true) && m.getEffect()?.isReady()) {
         ready = true
@@ -372,6 +554,30 @@ export function createView(
     })
   }
   return {
+    kneel() {
+      if (
+        s.bathing ||
+        s.swimming ||
+        s.incapacitated ||
+        s.paused ||
+        !hands.active
+      )
+        return
+      if (seat >= 0) sit(-1)
+      s.kneeling = !s.kneeling
+      sound.burst(640, 0.32, 0.115)
+    },
+    reset() {
+      hands.reset()
+      prints.clear()
+      effects.cloud = []
+      effects.emit = 0
+      effects.transferId = -1
+      home()
+    },
+    get fps() {
+      return engine.getFps()
+    },
     overStove,
     hands,
     stick,

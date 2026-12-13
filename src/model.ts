@@ -10,6 +10,8 @@ import {
   describe,
   type Mix,
 } from './infusions.ts'
+import { scenarios, type Activity } from './scenarios.ts'
+import { levels, yard, yardClear } from './levels.ts'
 export const seasons = ['Winter', 'Spring', 'Summer', 'Autumn']
 export const scents = ['Pure water', ...ingredients.map((i) => i.name)]
 /** Drops per bottle tip. */
@@ -19,7 +21,15 @@ export const defaults = {
   depth: 4,
   layout: 1,
   wood: 0,
+  level: 0,
+  scenario: 0,
   lamps: 0.94,
+  lampColor: 0xff943e,
+  realistic: false,
+  fatalRisk: false,
+  fireRisk: false,
+  airRisk: false,
+  blackoutRisk: false,
   towels: true,
   greenery: true,
   window: true,
@@ -30,6 +40,10 @@ export const defaults = {
   annual: false,
   fahrenheit: false,
   quality: 1,
+  renderScale: 1,
+  steamQuality: 1,
+  outsideQuality: 1,
+  showFPS: false,
   volume: 0.7,
   music: 0.55,
   sensitivity: 1,
@@ -54,7 +68,9 @@ export function readConfig(data: any): Config {
     ['width', 3.4, 6.4],
     ['depth', 3.6, 6],
     ['hour', 0, 23.99],
-    ['lamps', 0, 1],
+    ['lamps', 0, 2],
+    ['renderScale', 0.5, 1],
+    ['lampColor', 0, 0xffffff],
     ['draft', 0, 1],
     ['vent', 0, 1],
     ['volume', 0, 1],
@@ -63,11 +79,15 @@ export function readConfig(data: any): Config {
   ] as const)
     c[name] = clamp(c[name], min, max)
   for (const [name, values] of Object.entries({
+    scenario: scenarios.map((_, i) => i),
+    level: levels.map((_, i) => i),
     layout: [0, 1, 2],
     wood: [0, 1, 2],
     season: [0, 1, 2, 3],
     weather: [0, 1, 2, 3],
     quality: [0, 1, 2],
+    steamQuality: [0, 1, 2],
+    outsideQuality: [0, 1, 2],
     aroma: [0, 1, 2, 3, 4, 5],
     dose: [100, 200, 350],
     speed: [0, 1, 4, 12],
@@ -76,6 +96,10 @@ export function readConfig(data: any): Config {
     if (!values.includes(Number(c[key])))
       Object.assign(c, { [key]: defaults[key] })
   }
+  // Migrate old single-quality preferences without losing user overrides.
+  if (data?.renderScale === undefined) c.renderScale = [0.65, 1, 1][c.quality]
+  if (data?.steamQuality === undefined) c.steamQuality = c.quality
+  if (data?.outsideQuality === undefined) c.outsideQuality = c.quality
   return c
 }
 export const clamp = (n: number, min = 0, max = 1) =>
@@ -84,7 +108,13 @@ export const smooth = (x: number) => {
   const a = clamp(x)
   return a * a * (3 - 2 * a)
 }
-export type Seat = { x: number; z: number; yaw: number; id: string }
+export type Seat = {
+  height: number
+  x: number
+  z: number
+  yaw: number
+  id: string
+}
 export function dimensions(c: Config) {
   const w = c.width / 2,
     rear = 2 - c.depth,
@@ -92,6 +122,8 @@ export function dimensions(c: Config) {
     sz = 0.76,
     bx = sx + 0.47,
     bz = -0.35
+  const door = Math.min(0.25, w - 1.6)
+  const southLength = w + door - 1.43
   const seats: Seat[] = []
   const bench = (
     name: string,
@@ -100,10 +132,12 @@ export function dimensions(c: Config) {
     dx: number,
     dz: number,
     yaw: number,
+    height = 0.79,
   ) => {
     const n = Math.floor(Math.hypot(dx, dz) / 0.62)
     for (let i = 0; i < n; i++)
       seats.push({
+        height,
         id: name + '-' + i,
         x: x + (dx * (i + 0.5)) / n,
         z: z + (dz * (i + 0.5)) / n,
@@ -112,14 +146,38 @@ export function dimensions(c: Config) {
   }
   bench('west', -w + 0.39, rear + 0.08, 0, c.depth - 0.16, Math.PI / 2)
   if (c.layout > 0) bench('north', -w + 0.8, 1.63, c.width - 2.56, 0, Math.PI)
-  if (c.layout > 1) bench('south', -w + 0.8, rear + 0.37, c.width - 2.2, 0, 0)
-  return { w, rear, sx, sz, bx, bz, seats, volume: c.width * c.depth * 2.65 }
+  if (c.layout > 1) bench('south', -w + 0.73, rear + 0.397, southLength, 0, 0)
+  const start = rear + (c.layout > 1 ? 0.78 : 0.09)
+  bench(
+    'low-west',
+    -w + 0.94,
+    start,
+    0,
+    (c.layout ? 0.82 : 1.91) - start,
+    Math.PI / 2,
+    0.397,
+  )
+  if (c.layout)
+    bench('low-north', -w + 0.955, 1.035, c.width - 2.95, 0, Math.PI, 0.397)
+  return {
+    w,
+    rear,
+    door,
+    southLength,
+    sx,
+    sz,
+    bx,
+    bz,
+    seats,
+    volume: c.width * c.depth * 2.65,
+  }
 }
 export type FloorPoint = { x: number; z: number }
 
 // All bounds are for the player's centre, including body clearance.
 export function walkArea(c: Config) {
-  const { w, rear, sx, sz, bx, bz } = dimensions(c)
+  const { w, rear, sx, sz, bx, bz, door } = dimensions(c)
+  const land = yard(c.level)
   const left = -w + 1.27
   const back = rear + 0.28
   const backBench = c.layout === 2 ? rear + 0.9 : back
@@ -128,14 +186,25 @@ export function walkArea(c: Config) {
   const stoveFront = sz - 0.72
   const bucketSide = bx - 0.43
 
-  function allowed(x: number, z: number) {
+  function allowed(x: number, z: number, open = false) {
+    if (z <= rear - 0.32 || Math.abs(x) > w + 0.31 || z > 2.31)
+      return (
+        yardClear(land, x, z) &&
+        !(
+          open &&
+          z > rear - 1.17 &&
+          z < rear &&
+          Math.abs(x - door - 0.51) < 0.16
+        )
+      )
+    if (open && Math.abs(x - door) < 0.32 && z <= backBench + 0.01) return true
     return (
       x >= left &&
       x <= w - 0.18 &&
       z > back &&
       z < 1.78 &&
       !(z > frontBench && x < w - 1.58) &&
-      !(z < backBench && x < w - 1.24) &&
+      !(z < backBench && x < door - 0.32) &&
       !(Math.abs(x - sx) < 0.72 && Math.abs(z - sz) < 0.72) &&
       !(Math.abs(x - bx) < 0.43 && Math.abs(z - bz) < 0.43) &&
       !(x > w - 0.68 && z > 1.02) &&
@@ -179,7 +248,262 @@ export function sky(c: Config) {
 }
 export type Action =
   'light' | 'wood' | 'pour' | 'refill' | 'pause' | 'resetTimer'
+export function lampRGB(c: Config): [number, number, number] {
+  return [
+    ((c.lampColor >> 16) & 255) / 255,
+    ((c.lampColor >> 8) & 255) / 255,
+    (c.lampColor & 255) / 255,
+  ]
+}
+
+// A swing stores energy on the upswing. A glancing impact loses most of it.
+export function splitImpact(seconds: number, offset: number) {
+  const angle = Math.PI * clamp(seconds / 1.65)
+  const speed = Math.sqrt(2 * 9.81 * 0.81 * (1 - Math.cos(2 * angle)))
+  return 0.5 * 1.6 * speed ** 2 * clamp(1 - (offset / 0.18) ** 2)
+}
 export class Sauna {
+  // Finite resources belong to the session. Free play keeps the rack stocked.
+  rack = 0
+  carried = 0
+  queued = 0
+  transfer: '' | 'sauna' | 'tub' = ''
+  transferAge = 1
+  transferId = 0
+  snow = 0
+  melted = 0
+  refillLeft = 0
+  cold = 0
+  wetSkin = 0
+  injury = 0
+  death = ''
+  start(c: Config) {
+    Object.assign(this, new Sauna())
+    this.scenario = c.scenario
+    this.water = c.realistic ? 0 : 2000
+  }
+  collect(c: Config) {
+    if (this.paused || !c.realistic || this.snow + this.melted >= 1999.999)
+      return false
+    const amount = Math.min(1000, 2000 - this.snow - this.melted)
+    if (c.season === 0 || sky(c).weather === 2) this.snow += amount
+    else this.melted += amount
+    return true
+  }
+  takeWood(c: Config) {
+    if (this.paused || this.carried >= 4 || this.transfer) return false
+    if (c.realistic && !this.rack) return false
+    if (this.rack) this.rack--
+    this.carried++
+    return true
+  }
+  returnWood() {
+    if (this.paused || this.transfer) return 0
+    const n = Math.min(23 - this.rack, this.carried)
+    this.rack += n
+    this.carried -= n
+    return n
+  }
+  queueWood(dest: 'sauna' | 'tub') {
+    if (
+      this.paused ||
+      this.queued >= this.carried ||
+      (this.transfer && this.transfer !== dest)
+    )
+      return false
+    if (
+      dest === 'sauna'
+        ? !this.hatchOpen ||
+          this.fuel + this.queued > 4.01 ||
+          (!this.transfer && this.woodAge < 1.04)
+        : !this.tubOpen || this.tubFuel + this.queued > 2.01
+    )
+      return false
+    this.queued++
+    if (!this.transfer) this.nextPiece(dest)
+    return true
+  }
+  private nextPiece(dest: 'sauna' | 'tub') {
+    this.transfer = ''
+    if (!this.queued) return
+    if (!this.carried || (dest === 'sauna' ? !this.hatchOpen : !this.tubOpen)) {
+      this.queued = 0
+      return
+    }
+    this.queued--
+    this.carried--
+    this.transfer = dest
+    this.transferAge = 0
+    this.transferId++
+    if (dest === 'sauna') {
+      this.woodAge = 0
+      this.fuel++
+      this.record('load')
+    } else this.tubFuel++
+  }
+  scenario = 0
+  progress = 0
+  get goal() {
+    return scenarios[this.scenario].goals[this.progress]
+  }
+  record(event: Activity) {
+    const goal = this.goal
+    if (goal?.event === event && (!goal.when || goal.when(this)))
+      this.progress++
+  }
+  doorOpen = false
+  hatchOpen = false
+  tubOpen = false
+  tubFuel = 0
+  tubLit = false
+  tubHeat = 0
+  tubWater = 12
+  bathing = false
+  outdoors = false
+  swimming = false
+  diving = false
+  kneeling = false
+  lowSeat = false
+  hat = false
+  bodyHeat = 0.28
+  oxygen = 1
+  distress = 0
+  blackout = 0
+  fire = 0
+  breeze = 0
+  smoke = 0
+  towelSeat = -1
+  get incapacitated() {
+    return this.blackout > 0 || !!this.death
+  }
+  lightTub() {
+    if (
+      this.paused ||
+      this.transfer ||
+      !this.tubOpen ||
+      !this.tubFuel ||
+      this.tubLit
+    )
+      return false
+    this.tubLit = true
+    return true
+  }
+  fan(power: number) {
+    if (this.paused) return
+    this.breeze = power
+    if (!this.outdoors) this.record('wave')
+    if (!this.outdoors) {
+      const amount = this.ceilingSteam * power * 0.32
+      this.ceilingSteam -= amount
+      this.mist += amount
+    }
+  }
+  private surroundings(dt: number, c: Config, outdoor: number) {
+    if (this.transfer) {
+      this.transferAge += dt
+      if (this.transfer === 'sauna') this.woodAge = 3.1 * this.transferAge
+      if (this.transferAge >= 0.36) this.nextPiece(this.transfer)
+    }
+    const thaw = Math.min(this.snow, dt * clamp((this.stones - 46) / 120) * 73)
+    this.snow -= thaw
+    this.melted += thaw
+    if (!this.snow && thaw) this.melted = Math.round(this.melted)
+    if (this.tubLit) {
+      this.tubFuel = Math.max(0, this.tubFuel - dt / 93)
+      if (!this.tubFuel) this.tubLit = false
+    }
+    this.tubHeat +=
+      (Number(this.tubLit) * (this.tubOpen ? 0.65 : 1) - this.tubHeat) *
+      (1 - Math.exp(-dt * 0.22))
+    this.tubWater +=
+      dt *
+      (this.tubHeat * 0.022 * (53 - this.tubWater) -
+        0.0018 * (this.tubWater - outdoor))
+    this.tubWater = Math.max(1, this.tubWater)
+    if (this.bathing) this.record('bathe')
+    if (this.swimming) this.record('swim')
+    if (this.diving) this.record('dive')
+    this.smoke = Math.max(0, this.smoke - dt * 0.42)
+    this.breeze *= Math.exp(-dt * 1.35)
+    const source = this.bathing
+      ? this.tubWater * 1.85
+      : this.swimming
+        ? 0
+        : this.outdoors
+          ? outdoor
+          : this.air - (this.kneeling ? 18 : this.lowSeat ? 12 : 0)
+    const target =
+      clamp((source + 5) / 96) * (this.hat && !this.outdoors ? 0.82 : 1)
+    this.bodyHeat +=
+      (target - this.bodyHeat) *
+      (1 -
+        Math.exp(-dt * (this.swimming ? 0.24 : this.bathing ? 0.085 : 0.028)))
+    // Exposure is accelerated for play. A wet player cools faster in wind.
+    if (
+      this.bathing ||
+      this.swimming ||
+      (this.outdoors && sky(c).weather === 3)
+    )
+      this.wetSkin = 1
+    else
+      this.wetSkin = Math.max(
+        0,
+        this.wetSkin -
+          dt * (this.outdoors ? 0.004 : this.air > 55 ? 0.053 : 0.013),
+      )
+    const chill = this.swimming
+      ? 0.049
+      : this.bathing
+        ? (24 - this.tubWater) * 0.0019
+        : this.outdoors
+          ? (9 - outdoor) * 0.00034 * (1 + 1.12 * this.wetSkin)
+          : (14.3 - this.air) * 0.00053
+    this.cold = c.realistic ? clamp(this.cold + dt * chill) : 0
+    const unsafe = this.hatchOpen && this.lit && this.burn > 0.85
+    this.fire = c.fireRisk
+      ? clamp(this.fire + dt * (unsafe ? 0.047 : -0.13))
+      : 0
+    const fresh = this.doorOpen ? 1 : c.vent
+    const stale = clamp((this.air - 74) / 10) * clamp(1 - fresh * 5)
+    this.oxygen = c.airRisk
+      ? clamp(
+          this.oxygen +
+            dt * ((1 - this.oxygen) * (0.006 + 0.36 * fresh) - stale * 0.033),
+        )
+      : 1
+    this.distress =
+      c.airRisk && !this.outdoors ? clamp((0.81 - this.oxygen) * 1.26) : 0
+    const danger =
+      this.cold > 0.96
+        ? 'Exposure'
+        : !this.outdoors && this.fire > 0.82
+          ? 'Cabin fire'
+          : this.distress > 0.93
+            ? 'Suffocation'
+            : ''
+    this.injury =
+      c.realistic && c.fatalRisk
+        ? clamp(
+            this.injury +
+              dt * (danger ? (danger === 'Suffocation' ? 0.34 : 0.145) : -0.22),
+          )
+        : 0
+    if (this.injury >= 1 && danger) {
+      this.death = danger
+      this.paused = true
+      return
+    }
+    if (!c.airRisk || !c.blackoutRisk) this.blackout = 0
+    else if (this.blackout > 0) {
+      this.blackout = Math.max(0, this.blackout - dt)
+      if (!this.blackout) {
+        this.oxygen = 1
+        this.doorOpen = true
+        this.hatchOpen = false
+        this.distress = 0
+      }
+    } else if (this.distress > 0.97) this.blackout = 4
+  }
   time = 0
   timer = 0
   ripple = 0
@@ -195,6 +519,7 @@ export class Sauna {
   film = 0
   steam = 0
   ceilingSteam = 0
+  condensation = 0
   mist = 0
   wet = 0
   scent = 0
@@ -253,6 +578,7 @@ export class Sauna {
     )
   }
   act(a: Action, c: Config): string {
+    if (this.death) return 'Start a new session'
     if (a === 'pause') {
       this.paused = !this.paused
       return this.paused ? 'Session paused' : 'Session resumed'
@@ -263,24 +589,41 @@ export class Sauna {
     }
     if (this.paused) return 'Resume the session first'
     if (a === 'light') {
+      if (this.transfer === 'sauna') return 'Loading firewood'
       if (this.lit) return 'The stove is already burning'
       if (this.fuel <= 0.01) return 'Add firewood first'
       if (this.woodAge < 1.04) return 'Loading firewood'
       this.lit = true
       this.hasBurned = true
+      this.record('ignite')
       this.matchAge = 0
       return 'Kindling lit'
     }
     if (a === 'wood') {
-      if (this.woodAge < 1.1) return ''
+      if (this.transfer || this.woodAge < 1.1) return ''
       if (this.fuel > 4.01) return 'The firebox is full'
+      if (c.realistic) {
+        if (!this.rack) return 'Split wood outside and stock the rack'
+        this.rack--
+      }
       this.fuel += 1
+      this.record('load')
       this.woodAge = 0
       return 'Birch log added'
     }
     if (a === 'refill') {
       if (this.pourAge < 2.1) return 'Wait for the ladle'
       if (this.water >= 2000) return 'Bucket full'
+      if (this.refillAge < 1.5) return 'Filling bucket'
+      if (c.realistic && this.melted < 1)
+        return this.snow
+          ? 'Waiting for snow to melt'
+          : 'Gather water by the porch'
+      this.refillLeft = Math.min(
+        2000 - this.water,
+        c.realistic ? Math.floor(this.melted) : 2000,
+      )
+      if (c.realistic) this.melted -= this.refillLeft
       this.refillAge = 0
       return 'Filling bucket'
     }
@@ -290,7 +633,10 @@ export class Sauna {
     this.amount = this.loaded || Math.min(c.dose, this.water)
     if (this.loaded) this.pourMix = this.loadedMix
     else {
-      this.pourMix = this.splash(take(this.bucketMix, this.amount / this.water), c)
+      this.pourMix = this.splash(
+        take(this.bucketMix, this.amount / this.water),
+        c,
+      )
       this.water -= this.amount
     }
     this.loadedMix = {}
@@ -321,7 +667,10 @@ export class Sauna {
     if (this.paused || !this.water) return 0
     this.ripple = 1
     this.loaded = Math.min(c.dose, this.water)
-    this.loadedMix = this.splash(take(this.bucketMix, this.loaded / this.water), c)
+    this.loadedMix = this.splash(
+      take(this.bucketMix, this.loaded / this.water),
+      c,
+    )
     this.water -= this.loaded
     return this.loaded
   }
@@ -363,17 +712,24 @@ export class Sauna {
     }
     this.ripple *= Math.exp(-dt * 2)
     this.swirl *= Math.exp(-dt * 0.35)
-    this.woodAge += dt
+    if (this.transfer !== 'sauna') this.woodAge += dt
     this.matchAge += dt
     this.refillAge += dt
-    if (this.refillAge < 1.5) {
-      this.water = Math.min(2000, this.water + dt * 1500)
+    if (this.refillLeft > 0) {
+      const amount = Math.min(this.refillLeft, dt * 1600)
+      this.water = Math.min(2000, this.water + amount)
+      this.refillLeft -= amount
       this.ripple = 1
     }
     const { outdoor } = sky(c),
       vol = c.width * c.depth * 2.65
+    this.surroundings(dt, c, outdoor)
+    if (this.death) return
+    const vent = this.doorOpen ? 1 : c.vent
     // Accelerated thermal model. Combustion, masonry, room and wood lining have separate time constants.
-    const rate = this.lit ? this.burnRate(this.fuel, c.draft) : 0
+    const rate = this.lit
+      ? this.burnRate(this.fuel, c.draft) * (this.hatchOpen ? 1.25 : 1)
+      : 0
     this.burn += (rate - this.burn) * (1 - Math.exp(-dt * 1.35))
     this.fuel = Math.max(0, this.fuel - (dt * rate) / 83)
     if (this.fuel < 0.001) {
@@ -387,11 +743,13 @@ export class Sauna {
     this.wall +=
       dt * ((this.air - this.wall) * 0.027 - (this.wall - outdoor) * 0.003)
     const losses =
-      (0.009 + 0.018 * c.vent) * (this.air - outdoor) +
+      (0.009 + 0.018 * vent + (this.doorOpen ? 0.052 : 0)) *
+        (this.air - outdoor) +
       0.036 * (this.air - this.wall)
     this.air +=
       dt *
-      ((this.burn * 1.85 + transfer * 0.5) * Math.pow(46 / vol, 0.52) -
+      ((this.fire * 3 + this.burn * 1.85 + transfer * 0.5) *
+        Math.pow(46 / vol, 0.52) -
         losses * (this.lit ? 1 : 0.4) -
         Math.pow(Math.max(0, this.air - 62) / 23, 2) * 1.69)
     // Integrate the ladle outflow over this time step. A shallow film boils off, excess drains.
@@ -406,19 +764,36 @@ export class Sauna {
     this.film = Math.max(0, (this.film - boiled) * Math.exp(-dt * 0.44))
     this.stones -= boiled * 0.147 + add * 0.012 * clamp((this.stones - 20) / 80)
     this.vapour +=
-      (boiled * 3.4) / vol + (7 - this.vapour) * dt * (0.009 + c.vent * 0.036)
+      (boiled * 3.4) / vol +
+      (7 - this.vapour) *
+        dt *
+        (0.009 + c.vent * 0.036 + (this.doorOpen ? 0.12 : 0))
     if (this.humidity >= 100) this.vapour *= Math.exp(-dt * 0.3)
     this.lastVapor = boiled / dt
     this.steam =
-      this.steam * Math.exp(-dt * (0.25 + c.vent * 0.42)) + boiled / 185
+      this.steam * Math.exp(-dt * (0.25 + vent * 0.42)) + boiled / 185
     // The local jet carries vapour upward. It spreads across the ceiling
     // before mixing into the slower, room-wide suspended droplet layer.
-    const exhaust = .009 + .027*c.vent + .125*c.vent**3
-    const source = (this.steam * .25 * dt * 46) / vol
+    const exhaust =
+      0.009 + 0.027 * vent + 0.125 * vent ** 3 + (this.doorOpen ? 0.22 : 0)
+    const source = (this.steam * 0.25 * dt * 46) / vol
     this.ceilingSteam += source
-    const mixed = this.ceilingSteam * (1 - Math.exp(-dt * (.115 + .08*c.vent)))
-    this.ceilingSteam = (this.ceilingSteam - mixed) * Math.exp(-dt * exhaust * 1.4)
+    if (boiled > 0) this.record('steam')
+    const mixed =
+      this.ceilingSteam * (1 - Math.exp(-dt * (0.115 + 0.08 * vent)))
+    this.ceilingSteam =
+      (this.ceilingSteam - mixed) * Math.exp(-dt * exhaust * 1.4)
     this.mist = (this.mist + mixed) * Math.exp(-dt * exhaust)
+    const dew = clamp(
+      (this.steam * 0.35 + this.ceilingSteam * 0.35 + this.mist * 0.32) *
+        clamp((this.air - outdoor) / 55),
+    )
+    this.condensation +=
+      (dew - this.condensation) *
+      (1 -
+        Math.exp(
+          -dt * (dew > this.condensation ? 0.74 : this.doorOpen ? 0.17 : 0.024),
+        ))
     this.wet = clamp(this.wet * Math.exp(-dt * 0.23) + add / 190)
     const carried = total(this.pourMix)
     if (boiled > 0 && carried > 0) {
@@ -426,7 +801,10 @@ export class Sauna {
       const gain = (boiled / 170) * this.strength(this.pourMix)
       addMix(this.aromas, this.pourMix, gain / carried)
     }
-    decay(this.aromas, Math.exp(-dt * (0.03 + c.vent * 0.07)))
+    decay(
+      this.aromas,
+      Math.exp(-dt * (0.03 + vent * 0.07 + (this.doorOpen ? 0.24 : 0))),
+    )
     this.scent = clamp(total(this.aromas))
     this.scentId = dominant(this.aromas)
   }

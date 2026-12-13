@@ -1,3 +1,5 @@
+import { yard } from './levels'
+import { equipment } from './gear'
 import { lakeside } from './outside'
 import { Batch, V, Surface as S, pi } from './geometry'
 import { dimensions, type Config } from './model'
@@ -22,13 +24,32 @@ function bottles(c: Config, m: Material, g: Batch): Bottle[] {
   g.box(x, y - 0.01, z, 0.25, 0.02, 0.72, S.Wood, 1.1, 0.004)
   g.box(x - 0.118, y + 0.012, z, 0.016, 0.045, 0.72, S.Wood, 1.2, 0.004)
   for (const sign of [-1, 1])
-    g.box(x, y + 0.012, z + sign * 0.352, 0.25, 0.045, 0.016, S.Wood, 1.2, 0.004)
+    g.box(
+      x,
+      y + 0.012,
+      z + sign * 0.352,
+      0.25,
+      0.045,
+      0.016,
+      S.Wood,
+      1.2,
+      0.004,
+    )
   const n = ingredients.length
   return ingredients.map((item, i) => {
     const b = new Batch(),
       start = b.vertices
     b.cyl(0, -0.012, 0, 0.03, 0.106, S.Tint, 1, 0.03, true, 28)
-    b.rod(new V(0, 0.041, 0), new V(0, 0.066, 0), 0.03, S.Tint, 1, 0.012, 28, false)
+    b.rod(
+      new V(0, 0.041, 0),
+      new V(0, 0.066, 0),
+      0.03,
+      S.Tint,
+      1,
+      0.012,
+      28,
+      false,
+    )
     b.cyl(0, 0.077, 0, 0.0115, 0.024, S.Tint, 1, 0.0115, false, 16)
     b.paint(start, item.color)
     b.cyl(0, -0.018, 0, 0.0306, 0.046, S.Fabric, 0.86, 0.0306, false, 28)
@@ -51,11 +72,41 @@ function vent(c: Config, m: Material, g: Batch) {
     H = 0.34
   g.box(w - 0.033, v.y, v.z, 0.012, H - 0.04, W - 0.04, S.Black, 1, 0)
   for (const sign of [-1, 1]) {
-    g.box(w - 0.05, v.y + (sign * (H - 0.04)) / 2, v.z, 0.05, 0.04, W, S.Wood, 1.15, 0.008)
-    g.box(w - 0.05, v.y, v.z + (sign * (W - 0.04)) / 2, 0.05, H, 0.04, S.Wood, 1.15, 0.008)
+    g.box(
+      w - 0.05,
+      v.y + (sign * (H - 0.04)) / 2,
+      v.z,
+      0.05,
+      0.04,
+      W,
+      S.Wood,
+      1.15,
+      0.008,
+    )
+    g.box(
+      w - 0.05,
+      v.y,
+      v.z + (sign * (W - 0.04)) / 2,
+      0.05,
+      H,
+      0.04,
+      S.Wood,
+      1.15,
+      0.008,
+    )
   }
   // Brass slide that moves the louvres
-  g.box(w - 0.076, v.y, v.z + W / 2 + 0.035, 0.008, 0.27, 0.018, S.Black, 1, 0.002)
+  g.box(
+    w - 0.076,
+    v.y,
+    v.z + W / 2 + 0.035,
+    0.008,
+    0.27,
+    0.018,
+    S.Black,
+    1,
+    0.002,
+  )
   const node = new TransformNode('vent', m.getScene())
   const slat = new Batch()
   slat.box(0, 0, 0, 0.007, 0.052, W - 0.07, S.Wood, 0.95, 0.002)
@@ -82,7 +133,7 @@ export function furnish(c: Config, m: Material) {
     cyl = g.cyl.bind(g),
     oval = g.oval.bind(g),
     rand = g.rnd
-  const { w, rear, sx: x, sz: z, bx, bz } = dimensions(c),
+  const { w, rear, door, southLength, sx: x, sz: z, bx, bz } = dimensions(c),
     W = c.width,
     D = c.depth,
     mid = 2 - D / 2
@@ -104,14 +155,22 @@ export function furnish(c: Config, m: Material) {
   box(-w + 0.088, 1.64, 2.064, 0.176, 1.5, 0.06, dark, 1, 0)
   box(w - 0.797, 1.64, 2.064, 1.594, 1.5, 0.06, dark, 1, 0)
   // Tongue and groove cladding
-  box(0, 1.3, rear - 0.06, W, 2.7, 0.1, dark)
+  function backWall(y: number, h: number, z: number, thickness: number, s: S) {
+    for (const dir of [-1, 1]) {
+      const edge = door + dir * 0.52
+      box((dir * w + edge) / 2, y, z, w - dir * edge, h, thickness, s, 0.86)
+    }
+  }
+  backWall(1.05, 2.1, rear - 0.06, 0.1, dark)
+  box(0, 2.4, rear - 0.06, W, 0.6, 0.1, dark)
   for (const dir of [-1, 1]) box(dir * (w + 0.06), 1.3, mid, 0.1, 2.7, D, dark)
   for (let i = 0; i < 20; i++) {
     const h = 2.65 / 20,
       y = (i + 0.5) * h
     for (const dir of [-1, 1])
       box(dir * w, y, mid, 0.055, h - 0.002, D, wood, 0.93)
-    box(0, y, rear, W, h - 0.002, 0.055, wood, 0.86)
+    if (i < 16) backWall(y, h - 0.002, rear, 0.055, wood)
+    else box(0, y, rear, W, h - 0.002, 0.055, wood, 0.86)
     if (i < 7 || i >= 18 || !c.window) box(0, y, 2, W, h - 0.002, 0.055, wood)
     else {
       box((paneL - w) / 2, y, 2, paneL + w, h - 0.002, 0.055)
@@ -151,26 +210,30 @@ export function furnish(c: Config, m: Material) {
       0.61,
     )
   }
-  // Entry door
-  const door = w - 0.78
-  box(door, 1.085, rear + 0.047, 1.08, 2.14, 0.04, dark)
-  for (let i = 0; i < 9; i++)
-    box(
-      door + (i - 4) * 0.11,
-      1.08,
-      rear + 0.076,
-      0.107,
-      2.03,
-      0.04,
-      wood,
-      1.14,
-    )
-  for (const a of [-1, 1])
-    box(door + 0.529 * a, 1.1, rear + 0.085, 0.078, 2.21, 0.097, wood, 0.65)
-  box(door, 2.19, rear + 0.085, 1.14, 0.08, 0.097, wood, 0.65)
-  for (const h of [0.85, 1.34])
-    box(door - 0.37, h, rear + 0.14, 0.04, 0.04, 0.11, metal)
-  cyl(door - 0.37, 1.1, rear + 0.2, 0.031, 0.58, wood)
+  // Outward-opening door with handles on both sides.
+  const panel = new Batch()
+  panel.box(-0.51, 1.055, 0, 1.02, 2.1, 0.058, dark)
+  for (const a of [-1, 1]) {
+    for (let i = 0; i < 9; i++)
+      panel.box(
+        -0.51 + (i - 4) * 0.112,
+        1.056,
+        0.042 * a,
+        0.11,
+        2.095,
+        0.035,
+        wood,
+        1.14,
+      )
+    box(door + 0.542 * a, 1.08, rear - 0.04, 0.076, 2.16, 0.244, wood, 0.66)
+    for (const h of [0.88, 1.27])
+      panel.box(-0.89, h, 0.1 * a, 0.04, 0.04, 0.115, metal)
+    panel.cyl(-0.89, 1.08, 0.157 * a, 0.03, 0.55, wood)
+    panel.box(-0.51, 1.08 + a * 0.82, -0.079, 1, 0.075, 0.05, wood, 0.83)
+  }
+  box(door, 2.147, rear - 0.04, 1.16, 0.1, 0.245, wood, 0.75)
+  const entry = panel.build('cedar entrance', m)
+  entry.position.set(door + 0.51, 0, rear - 0.034)
   function bench(
     cx: number,
     cz: number,
@@ -221,7 +284,8 @@ export function furnish(c: Config, m: Material) {
   bench(-w + 0.385, mid, D - 0.08, -pi / 2, true)
   const bl = W - 2.51
   if (c.layout > 0) bench(-w + 0.73 + bl / 2, 1.6, bl, 0, false)
-  if (c.layout > 1) bench(-0.33, rear + 0.397, W - 2.12, pi, true)
+  if (c.layout > 1)
+    bench(-w + 0.73 + southLength / 2, rear + 0.397, southLength, pi, true)
   const lower = D - (c.layout > 0 ? 1.18 : 0.09) - (c.layout > 1 ? 0.78 : 0.09)
   const lm = rear + (c.layout > 1 ? 0.78 : 0.09) + lower / 2
   for (let i = 0; i < 4; i++)
@@ -282,7 +346,43 @@ export function furnish(c: Config, m: Material) {
     for (const b of [-1, 1])
       box(x + a * 0.317, 0.151, z + b * 0.26, 0.08, 0.165, 0.075, metal)
   // Leave the front of the casting open for a recessed firebox.
-  box(x, 0.552, z + 0.058, 0.83, 0.797, 0.63, metal, 0.89, 0.036)
+  // A deep, hollow casting. Leave the line of sight from the hatch to the rear clear.
+  box(x, 0.552, z + 0.304, 0.83, 0.797, 0.138, metal, 0.89, 0.021)
+  for (const sign of [-1, 1]) {
+    box(
+      x + sign * 0.342,
+      0.552,
+      z - 0.014,
+      0.146,
+      0.797,
+      0.531,
+      metal,
+      0.89,
+      0.016,
+    )
+    box(
+      x,
+      0.533 + sign * 0.286,
+      z - 0.014,
+      0.556,
+      0.188,
+      0.531,
+      metal,
+      0.83,
+      0.011,
+    )
+    for (let i = 0; i < 6; i++)
+      box(
+        x + sign * 0.264,
+        0.533,
+        z - 0.23 + i * 0.077,
+        0.018,
+        0.382,
+        0.018,
+        metal,
+        1.12,
+      )
+  }
   for (const sign of [-1, 1]) {
     box(x + sign * 0.34, 0.532, z - 0.304, 0.15, 0.55, 0.14, metal)
     box(
@@ -313,16 +413,21 @@ export function furnish(c: Config, m: Material) {
   }
   for (const h of [0.212, 0.795, 0.951])
     box(x, h, z, 0.897, 0.043, 0.813, metal, 1.4, 0.013)
-  box(x, 0.532, z - 0.335, 0.536, 0.36, 0.01, S.Fire, 1, 0)
+  for (const [depth, layer] of [
+    [0.226, 1],
+    [-0.114, 2],
+    [-0.306, 3],
+  ])
+    box(x, 0.532, z + depth, 0.537, 0.367, 0.002, S.Fire, layer, 0)
   const hearth = new Batch()
   for (let j = -5; j <= 5; j++) {
     box(
       x + j * 0.046,
       0.378,
-      z - 0.415,
+      z - 0.165,
       0.015,
       0.017,
-      0.155,
+      0.655,
       metal,
       1.42,
       0.004,
@@ -344,7 +449,7 @@ export function furnish(c: Config, m: Material) {
     hearth.oval(
       x + hearth.rnd() * 0.49 - 0.245,
       0.376,
-      z - 0.356 - hearth.rnd() * 0.114,
+      z + 0.142 - hearth.rnd() * 0.611,
       0.017,
       0.014,
       0.017,
@@ -357,20 +462,18 @@ export function furnish(c: Config, m: Material) {
     )
   }
   for (const [slot, y, depth, slant] of [
-    [1, 0.425, 0.447, 0.014],
-    [2, 0.425, 0.377, -0.009],
-    [3, 0.481, 0.409, -0.016],
-    [4, 0.526, 0.454, 0.012],
-    [5, 0.526, 0.373, -0.016],
+    [1, 0.442, 0.322, 0.008],
+    [2, 0.438, 0.157, -0.007],
+    [3, 0.518, 0.246, -0.016],
+    [4, 0.443, 0.001, 0.012],
+    [5, 0.532, 0.064, 0.014],
   ]) {
-    hearth.rod(
+    hearth.split(
       new V(x - 0.218, y - slant, z - depth - 0.011),
       new V(x + 0.216, y + slant, z - depth + 0.011),
-      0.037,
-      S.Coal,
+      0.102,
+      slot * 2.82 + 0.37,
       slot,
-      0.032,
-      11,
     )
   }
   const firebox = hearth.build('fuel and ember bed', m)
@@ -393,7 +496,12 @@ export function furnish(c: Config, m: Material) {
   intake.box(0, 0.05, -0.006, 0.44, 0.1, 0.012, metal, 1.25, 0.003)
   for (let j = -4; j <= 4; j++)
     intake.box(j * 0.043, 0.055, -0.013, 0.012, 0.06, 0.004, brass, 0.8, 0.001)
-  intake.rod(new V(0.15, 0.075, -0.012), new V(0.15, 0.075, -0.05), 0.009, brass)
+  intake.rod(
+    new V(0.15, 0.075, -0.012),
+    new V(0.15, 0.075, -0.05),
+    0.009,
+    brass,
+  )
   intake.oval(0.15, 0.075, -0.055, 0.017, 0.017, 0.017, brass, 1.2)
   intake.rod(new V(-0.21, 0, -0.004), new V(0.21, 0, -0.004), 0.006, brass)
   const flap = intake.build('air intake', m)
@@ -625,49 +733,70 @@ export function furnish(c: Config, m: Material) {
     box(w - 0.275, 0.435, rack + sign * 0.342, 0.48, 0.803, 0.037, metal)
   for (const h of [0.111, 0.843])
     box(w - 0.275, h, rack, 0.504, 0.058, 0.746, wood, 0.9)
+  let stock = 0
+  function stocked(from: number) {
+    stock++
+    for (let i = from; i < g.vertices; i++) g.color[4 * i + 3] = 10 + stock
+  }
   for (let row = 0; row < 5; row++)
     for (let j = 0; j < 5 - (row % 2); j++) {
       const logZ = rack + (j - 2) * 0.128 + (row % 2) * 0.064
       const h = 0.214 + row * 0.122
-      rod(
+      const from = g.vertices
+      g.split(
         new V(w - 0.503 - rand() * 0.052, h, logZ),
         new V(w - 0.061, h, logZ),
-        0.064,
-        wood,
-        0.89 + rand() * 0.42,
-        0.067,
-        11,
+        0.091,
+        ((row + j) % 2) * pi,
       )
+      stocked(from)
     }
   // Stacked birch logs
   for (let j = 0; j < 4; j++)
     for (let k = 0; k < 3 - (j % 2); k++) {
       const xx = w - 0.453 + k * 0.142 + (j % 2) * 0.072
-      rod(
+      const from = g.vertices
+      g.split(
         new V(xx, 0.131 + j * 0.129, 1.17 + rand() * 0.085),
         new V(xx, 0.131 + j * 0.129, 1.74),
-        0.075,
-        wood,
-        0.91,
-        0.078,
-        10,
+        0.102,
+        j * pi,
       )
+      stocked(from)
     }
   const log = new Batch()
-  log.rod(new V(-0.218, 0, 0), new V(0.218, 0, 0), 0.061, wood, 0.9, 0.071, 11)
-  if (c.window) lakeside(g, w)
+  log.split(new V(-0.218, 0, 0), new V(0.218, 0, 0))
   const shelf = bottles(c, m, g)
   const louvres = vent(c, m, g)
+  const kettle = new Batch()
+  kettle.cyl(0, 0, 0, 0.115, 0.141, metal, 1.31, 0.137, false)
+  kettle.cyl(0, -0.068, 0, 0.115, 0.008, dark)
+  for (const a of [-1, 1])
+    kettle.box(0.144 * a, 0.023, 0, 0.084, 0.022, 0.042, wood)
+  const pot = kettle.build('snow melting pot', m)
+  pot.position.set(x + 0.27, 1.184, z + 0.14)
+  const heap = new Batch()
+  heap.oval(0, 0, 0, 0.117, 0.127, 0.117, S.Fabric, 1.5, 0.18)
+  const snow = heap.build('snow reserve', m)
+  snow.position.set(x + 0.27, 1.18, z + 0.14)
+  const room = g.build('sauna', m)
+  const exterior = lakeside(c, m)
+  const gear = equipment(c, m, yard(c.level))
   return {
+    entry,
+    exterior,
+    gear,
     firebox,
+    pot,
+    snow,
     flap,
     vent: louvres.node,
     louvres,
     bottles: shelf,
-    room: g.build('sauna', m),
+    room,
     bucket,
     ladle,
     hatch,
-    log: log.build('birch log', m),
+    log: log.build('split firewood', m),
   }
 }

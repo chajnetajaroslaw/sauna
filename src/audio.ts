@@ -38,6 +38,7 @@ export class Sound {
   noise!: AudioBuffer
   track = -1
   note = 0
+  cough = 0
   next = 0
   muted = false
   start() {
@@ -101,7 +102,8 @@ export class Sound {
     attack = 0.012,
     end = hz,
   ) {
-    const a = this.ctx!,
+    if (!this.ctx) return
+    const a = this.ctx,
       osc = a.createOscillator(),
       gain = a.createGain(),
       t = a.currentTime + offset
@@ -160,12 +162,42 @@ export class Sound {
     for (const [gain, level] of [
       [this.amb, this.muted || s.paused ? 0 : c.volume],
       [this.music, this.muted || this.track < 0 ? 0 : c.music],
-      [this.fire, s.burn * 0.37],
+      [
+        this.fire,
+        s.outdoors
+          ? s.diving
+            ? 0
+            : s.tubHeat * 0.19 + s.burn * 0.036
+          : s.burn * 0.37 + s.fire * 0.16,
+      ],
       // An open vent lets more of the wind outside be heard.
-      [this.wind, (sky(c).weather === 3 ? 0.128 : 0.033) + c.vent * 0.045],
+      [
+        this.wind,
+        s.diving
+          ? 0.026
+          : ((sky(c).weather === 3 ? 0.128 : 0.033) +
+              c.vent * 0.045 +
+              (s.outdoors ? 0.15 : s.doorOpen ? 0.093 : 0)) *
+            (1 + 0.21 * Math.sin(s.time * 0.46)),
+      ],
     ] as const)
       gain.gain.setTargetAtTime(level, now, 0.095)
-    if (!s.paused && Math.random() < dt * 4 * s.burn)
+    if (!s.paused) {
+      this.cough -= dt
+      if (s.distress > 0.31 && this.cough <= 0) {
+        this.cough = 4.2 - 2.6 * s.distress
+        for (const offset of [0, 0.28]) {
+          this.burst(580, 0.31, 0.52, offset)
+          this.burst(1770, 0.21, 0.23, offset + 0.014)
+          this.tone(138, 0.19, 0.075, offset, false, 0.012, 81)
+        }
+        if (s.distress > 0.65)
+          this.tone(1530, 1.52, 0.019, 0.36, false, 0.34, 1230)
+      }
+      if (s.outdoors && sky(c).weather === 3 && Math.random() < dt * 14)
+        this.burst(3540, 0.077, 0.056)
+    }
+    if (!s.paused && Math.random() < dt * 4 * (s.outdoors ? s.tubHeat : s.burn))
       this.burst(
         900 + Math.random() * 4200,
         0.036 + Math.random() * 0.15,

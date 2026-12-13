@@ -53,6 +53,9 @@ import {
   type Config,
   type Action,
 } from './model'
+import { levels } from './levels'
+import { scenarios } from './scenarios'
+import { splitImpact } from './model'
 import { createView } from './view'
 import { describe } from './infusions'
 import { Sound, tracks, youtubeSource } from './audio'
@@ -76,6 +79,7 @@ try {
 const c = readConfig(data),
   s = new Sauna(),
   sound = new Sound()
+s.start(c)
 const save = () => {
   try {
     localStorage.setItem(store, JSON.stringify(c))
@@ -119,7 +123,7 @@ ${btn('help', icon(Keyboard, 20) + '<span>Controls</span>', 'side', 'Controls')}
 <button class="main" data-a="primary" id="primary"></button>
 ${toolbar('aroma', Leaf, 'Aroma')}${toolbar('music', Music2, 'Music')}</div>
 <div class="footGroup">${btn('unstuck', icon(LifeBuoy, 19) + '<span>Unstuck</span>', 'side', 'Unstuck (U)')}${btn('seats', icon(Armchair, 21) + '<span id="seat">Seating</span>', 'side', 'Seating')}</div></footer>
-<div id="status"></div>
+<div id="status"></div><div id="condition" hidden class="glass"></div>
 <section id="stoveInfo" class="glass" hidden aria-label="Stove status">
   <div class="stoveTitle">${icon(Flame, 18)} Wood stove <strong id="fireState"></strong></div>
   <div class="stoveReadings"><div><b id="stoneHeat"></b><small>Stones</small></div>
@@ -152,25 +156,29 @@ function stoveOverview(remaining: number) {
   })
   set(
     'fireAdvice',
-    s.paused
-      ? 'Session paused'
-      : !s.fuel
-        ? manual
-          ? view.hands.holding === 'log'
-            ? 'Load the firebox'
-            : 'Wood rack by the entrance'
-          : 'Add wood to start'
-        : !s.lit
-          ? s.woodAge < 1.04
-            ? 'Loading firewood…'
-            : 'Strike a match to light'
-          : s.fuel < 0.25
-            ? 'Add a log to keep the fire going'
-            : s.stones >= 130
-              ? 'Ready for steam'
-              : s.stones > 100
-                ? 'Warming · Light steam'
-                : 'Heating the stones',
+    manual && !s.hatchOpen
+      ? 'E · Open the firebox door'
+      : manual && s.hatchOpen && s.lit
+        ? 'R · Close the firebox door'
+        : s.paused
+          ? 'Session paused'
+          : !s.fuel
+            ? manual
+              ? view.hands.holding === 'log'
+                ? 'Load the firebox'
+                : 'Wood rack by the entrance'
+              : 'Add wood to start'
+            : !s.lit
+              ? s.woodAge < 1.04
+                ? 'Loading firewood…'
+                : 'Strike a match to light'
+              : s.fuel < 0.25
+                ? 'Add a log to keep the fire going'
+                : s.stones >= 130
+                  ? 'Ready for steam'
+                  : s.stones > 100
+                    ? 'Warming · Light steam'
+                    : 'Heating the stones',
   )
 }
 const line = (name: string, value: string) =>
@@ -226,19 +234,40 @@ function meter(id: string, label: string) {
   )
 }
 function plan() {
-  const { w, rear, sx, sz, bx, bz, seats, volume } = dimensions(c)
+  const { w, rear, southLength, door, sx, sz, bx, bz, seats, volume } =
+    dimensions(c)
   const at = (x: number, z: number) =>
     `left:${((x + w) / c.width) * 100}%;top:${((2 - z) / c.depth) * 100}%`
   return `<div class="plan" style="aspect-ratio:${c.width / c.depth}">
  <div class="bench west" style="width:${70 / c.width}%"></div>
  ${c.layout ? '<div class="bench north" style="width:' + ((c.width - 2.5) * 100) / c.width + '%;height:' + 70 / c.depth + '%;left:' + 72 / c.width + '%"></div>' : ''}
- ${c.layout === 2 ? '<div class="bench south" style="width:' + ((c.width - 2.12) * 100) / c.width + '%;height:' + 70 / c.depth + '%;left:' + 72 / c.width + '%"></div>' : ''}
+ ${c.layout === 2 ? '<div class="bench south" style="width:' + (southLength * 100) / c.width + '%;height:' + 70 / c.depth + '%;left:' + 72 / c.width + '%"></div>' : ''}
+ <div class="planDoor" style="left:${((door + w) / c.width) * 100}%;width:${100 / c.width}%"></div>
  <div class="furnace" style="${at(sx, sz)}">${icon(Flame, 17)}</div>
  <div class="pail" style="${at(bx, bz)}">${icon(Droplet, 12)}</div>
- ${seats.map((q, i) => `<button title="Sit here" aria-label="Seat ${i + 1}" class="seat ${i === view.seat ? 'active' : ''}" style="${at(q.x, q.z)}" data-a="sit-${i}">${i + 1}</button>`).join('')}</div>
+ ${seats.map((q, i) => `<button title="${q.height < 0.6 ? 'Lower' : 'Upper'} bench" aria-label="Seat ${i + 1}" class="seat ${q.height < 0.6 ? 'low' : ''} ${i === view.seat ? 'active' : ''}" style="${at(q.x, q.z)}" data-a="sit-${i}">${i + 1}</button>`).join('')}</div>
  <div class="capacity">${icon(Users, 17)} ${seats.length} seats <span>·</span> ${volume.toFixed(1)} m³</div>`
 }
 const live = (id: string) => '<span id="' + id + '"></span>'
+const recipes = [
+  { name: 'Forest rain', oils: ['pine', 'pine', 'eucalyptus'] },
+  { name: 'Midnight sun', oils: ['citrus', 'citrus', 'birch'] },
+  { name: 'Dusk', oils: ['lavender', 'lavender', 'pine'] },
+]
+function modes() {
+  return (
+    title('Play mode') +
+    '<div class="choices" style="--cols:2">' +
+    btn('mode-fun', 'Fun', !c.realistic ? 'selected' : '') +
+    btn('mode-real', 'Realistic', c.realistic ? 'selected' : '') +
+    '</div>' +
+    desc(
+      c.realistic
+        ? 'Split wood and gather water at the porch pail. Melt snow with stove heat. Wet skin cools faster. Switching modes starts a new session.'
+        : 'Unlimited rack wood and tap water. Realistic starts a new survival session with an empty rack and bucket, freezing and lethal hazards.',
+    )
+  )
+}
 function contents(kind: string): [string, string] {
   switch (kind) {
     case 'stove':
@@ -257,7 +286,7 @@ function contents(kind: string): [string, string] {
           title('Session challenge') +
           line('Perfect pours', live('streak')) +
           desc(
-            'Pour three times with the air between ' +
+            'Pour three successful times with the air between ' +
               temp(65) +
               ' and ' +
               temp(95) +
@@ -295,6 +324,19 @@ function contents(kind: string): [string, string] {
             undefined,
             2,
           ) +
+          title('Blend into the bucket') +
+          recipes
+            .map((recipe, i) =>
+              detail(
+                'blend-' + i,
+                recipe.name,
+                Leaf,
+                recipe.oils
+                  .map((oil) => oil[0].toUpperCase() + oil.slice(1))
+                  .join(' · '),
+              ),
+            )
+            .join('') +
           line('In the bucket', live('blend')) +
           line('In the air', live('infusion')) +
           action('pour', 'Pour water', Waves, true),
@@ -302,7 +344,7 @@ function contents(kind: string): [string, string] {
     case 'world':
       return [
         'Outside',
-        line('Lake Inari', live('outdoor')) +
+        line(levels[c.level].name, live('outdoor')) +
           choose(
             'season',
             seasons.map(
@@ -329,12 +371,32 @@ function contents(kind: string): [string, string] {
     case 'settings':
       return [
         'Settings',
-        range('volume', 'Sauna sounds', 0, 1, 0.01) +
+        modes() +
+          range('volume', 'Sauna sounds', 0, 1, 0.01) +
           range('sensitivity', 'Look sensitivity', 0.3, 1.9, 0.05) +
           sw('fahrenheit', 'Fahrenheit') +
           sw('motion', 'Breathing motion') +
-          title('Render quality') +
+          title('Optional hazards') +
+          sw('fireRisk', 'Fire from an open firebox') +
+          sw('airRisk', 'Stale air & coughing') +
+          sw('blackoutRisk', 'Blackouts with stale air') +
+          (c.realistic
+            ? sw('fatalRisk', 'Fatal exposure, fire & suffocation')
+            : '') +
+          desc(
+            'Blackouts require stale air. Open the cabin door or the vent for fresh air. Close the stove door to contain sparks.',
+          ) +
+          title('Performance presets') +
           choose('quality', ['Eco', 'Balanced', 'High']) +
+          range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
+          title('Steam detail') +
+          choose('steamQuality', ['Light', 'Standard', 'Full']) +
+          title('Forest, water & weather') +
+          choose('outsideQuality', ['Light', 'Standard', 'Full']) +
+          sw('showFPS', 'Show frame rate') +
+          desc(
+            'Eco cuts resolution and effects detail. Steam still builds just as thickly. High uses full particles and device resolution up to 175%.',
+          ) +
           action('home', 'Reset view', RotateCcw) +
           action('hide', 'Hide interface', EyeOff) +
           action('reset', 'New session', Flame) +
@@ -345,7 +407,17 @@ function contents(kind: string): [string, string] {
     case 'timer':
       return [
         'Session',
-        line('Elapsed', live('elapsed')) +
+        modes() +
+          title('Scenario') +
+          choose(
+            'scenario',
+            scenarios.map((x) => x.name),
+          ) +
+          desc(
+            s.goal?.label ??
+              (s.scenario ? 'All goals complete' : 'Explore at your own pace.'),
+          ) +
+          line('Elapsed', live('elapsed')) +
           line('Perfect pours', live('streak')) +
           action(
             'pause',
@@ -361,7 +433,12 @@ function contents(kind: string): [string, string] {
     case 'design':
       return [
         'Customize sauna',
-        '<div id="floor">' +
+        title('Location') +
+          choose(
+            'level',
+            levels.map((l) => l.name),
+          ) +
+          '<div id="floor">' +
           plan() +
           '</div>' +
           chooseSize() +
@@ -376,7 +453,14 @@ function contents(kind: string): [string, string] {
               (w, i) => `<span class="sample s${i}"></span>${w}`,
             ),
           ) +
-          range('lamps', 'Warm lighting', 0, 1, 0.01) +
+          title('Indoor lights') +
+          range('lamps', 'Power', 0, 2, 0.01) +
+          `<label class="lightPicker">Light color <input aria-label="Light color" type="color" data-key="lampColor" value="#${c.lampColor.toString(16).padStart(6, '0')}"></label>` +
+          choose(
+            'lampColor',
+            ['Amber', 'Rose', 'Glacier', 'Forest'],
+            [0xff943e, 0xff6497, 0x68b4ff, 0x61e5b3],
+          ) +
           sw('window', 'Panorama window') +
           sw('towels', 'Towels') +
           sw('greenery', 'Birch branches') +
@@ -387,9 +471,7 @@ function contents(kind: string): [string, string] {
       return [
         'Seating',
         plan() +
-          desc(
-            'Choose a numbered seat to sit down. Drag to turn your head, or walk to stand up.',
-          ) +
+          desc('Blue seats are on the cooler lower tier. Walk to stand up.') +
           action('nextseat', 'Next seat', Armchair, true) +
           (view.seat >= 0 ? action('stand', 'Stand up', LogIn) : ''),
       ]
@@ -417,13 +499,18 @@ function contents(kind: string): [string, string] {
       return [
         'Controls',
         desc(
-          'Add a birch log, then light the stove. Add more wood as it burns down. Once the stones are hot, pour water for a wave of steam.',
+          'Explore with E. Turn around and open the cabin door. Outside, aim at the chopping round to take the axe. Raise it and strike in the gold zone. Use Q to put it back and gather up to four pieces.',
         ) +
           [
             ['Look around', 'Drag or arrows'],
             ['Walk', 'W A S D'],
             ['Explore / interact', 'E'],
             ['Toss or return', 'Q'],
+            ['Close firebox / spin towel', 'R'],
+            ['Kneel in Explore', 'C'],
+            ['Draw on misted glass', 'Hold & drag'],
+            ['Wipe window', 'E or towel'],
+            ['Dive / surface in creek', 'E'],
             ['Exit explore', 'X or Esc'],
             ['Light / pour', 'Space'],
             ['Add wood', 'F'],
@@ -437,6 +524,15 @@ function contents(kind: string): [string, string] {
           ]
             .map(([l, r]) => line(l, r))
             .join('') +
+          desc(
+            'Open the stove with E, then load one piece at a time. With empty hands, aim inside to strike a match. Try the fan and whisk on the wall over the long bench, or wave a towel and lay it on a seat.',
+          ) +
+          detail(
+            'timer',
+            'Scenarios',
+            Timer,
+            'Free play, Fire & ice or Aufguss',
+          ) +
           detail('world', 'Outside', SunMoon, 'Seasons, weather and time') +
           detail(
             'design',
@@ -487,7 +583,52 @@ function refresh() {
   const { weather, outdoor } = sky(c)
   set('season', seasons[c.season])
   set('clock', clock(c.hour))
-  set('temp', temp(s.air))
+  set('temp', temp(s.bathing ? s.tubWater : s.outdoors ? outdoor : s.air))
+  const notes: string[] = []
+  if (c.realistic) {
+    notes.push(
+      'Rack ' +
+        s.rack +
+        ' · Reserve ' +
+        Math.floor(s.melted) +
+        ' ml' +
+        (s.snow > 0 ? ' · Snow ' + Math.ceil(s.snow) + ' ml' : ''),
+    )
+    if (s.cold > 0.18)
+      notes.push(
+        (s.cold > 0.74 ? 'Freezing · seek warmth ' : 'Cold ') +
+          Math.round(s.cold * 100) +
+          '%',
+      )
+    if (s.injury > 0) notes.push('Danger · ' + Math.ceil(s.injury * 100) + '%')
+  }
+  if (c.showFPS) notes.push(Math.round(view.fps) + ' FPS')
+  if (s.scenario) notes.push(s.goal?.label ?? '✓ Scenario complete')
+  if (s.outdoors)
+    notes.push(
+      (s.diving ? 'Diving' : s.swimming ? 'Creek' : levels[c.level].name) +
+        ' · Tub ' +
+        temp(s.tubWater) +
+        (s.tubLit ? ' ♨' : ''),
+    )
+  if (view.hands.active)
+    notes.push(
+      'Warmth ' +
+        Math.round(s.bodyHeat * 100) +
+        '%' +
+        (s.hat ? ' · Hat on' : '') +
+        (view.hands.logs ? ' · Wood ' + view.hands.logs + '/4' : ''),
+    )
+  if (c.airRisk && !s.outdoors)
+    notes.push('Fresh air ' + Math.round(s.oxygen * 100) + '%')
+  if (s.fire > 0.15)
+    notes.push(
+      s.fire > 0.68 ? 'Fire spreading · close stove' : 'Sparks · close stove',
+    )
+  if (s.distress > 0.34) notes.push('Open the vent or go outside')
+  const info = $('condition')
+  info.hidden = !notes.length
+  set('condition', notes.join('\n'))
   set('humidity', Math.round(s.humidity) + '%')
   set('time', time(s.timer))
   if (c.season !== lastSeason) {
@@ -591,14 +732,33 @@ function change(key: Key, value: string | boolean) {
   Object.assign(c, {
     [key]: typeof value === 'boolean' ? value : Number(value),
   })
+  if (key === 'level') {
+    Object.assign(c, levels[c.level].room)
+    view.rebuild()
+  }
+  if (key === 'scenario') {
+    s.scenario = c.scenario
+    s.progress = 0
+  }
   if (buildKeys.includes(key)) view.rebuild()
-  if (key === 'quality') view.resize()
+  if (key === 'quality') {
+    c.renderScale = [0.65, 0.85, 1][c.quality]
+    c.steamQuality = c.outsideQuality = c.quality
+  }
+  if (key === 'quality' || key === 'renderScale') view.resize()
   if (current !== 'design') save()
 }
 panel.oninput = (e) => {
   const el = e.target as HTMLInputElement,
     key = el.dataset.key as Key
   if (!key) return
+  if (key === 'lampColor') {
+    change(key, String(parseInt(el.value.slice(1), 16)))
+    panel
+      .querySelectorAll('[data-a^=pick-lampColor]')
+      .forEach((button) => button.classList.remove('selected'))
+    return
+  }
   change(key, el.value)
   set(key + 'Out', format(key, el.dataset.unit || '', Number(el.dataset.scale)))
   if ($('floor')) $('floor').innerHTML = plan()
@@ -619,6 +779,35 @@ panel.onsubmit = (e) => {
 }
 function handle(a: string) {
   const [op, key, n] = a.split('-')
+  if (op === 'blend') {
+    if (s.paused || !s.water)
+      return toast(
+        s.paused ? 'Resume the session first' : 'Fill the bucket first',
+      )
+    const recipe = recipes[Number(key)]
+    recipe.oils.forEach((id, i) => {
+      s.dose(id)
+      sound.tone(748 + i * 186, 0.15, 0.043, 0.15 * i, false, 0.01, 456)
+    })
+    toast(recipe.name + ' · 3 drops')
+    refresh()
+    return
+  }
+  if (op === 'mode') {
+    const real = key === 'real'
+    if (real === c.realistic) return
+    c.realistic = c.fireRisk = c.airRisk = c.blackoutRisk = c.fatalRisk = real
+    save()
+    const previousPanel = current
+    handle('reset')
+    open(previousPanel)
+    toast(
+      real
+        ? 'Realistic · gather wood and water outside'
+        : 'Fun · unlimited firewood and water',
+    )
+    return
+  }
   if (op === 'unstuck') {
     view.keys.clear()
     view.stick.x = view.stick.z = 0
@@ -695,8 +884,10 @@ function handle(a: string) {
     return
   }
   if (op === 'reset') {
-    view.hands.reset()
-    Object.assign(s, new Sauna())
+    s.start(c)
+    view.reset()
+    $('result').hidden = true
+    view.keys.clear()
     hud.querySelector('[data-a=pause]')!.innerHTML = icon(Pause, 14)
     view.home()
     open()
@@ -734,6 +925,10 @@ document.addEventListener('click', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
+  if (s.death) {
+    if (e.code === 'Enter') handle('reset')
+    return
+  }
   if (e.code === 'Escape') {
     if (view.hands.active) {
       explore(false)
@@ -755,10 +950,23 @@ document.addEventListener('keydown', (e) => {
   view.keys.add(e.code)
   if (e.repeat) return
   if (view.hands.active) {
-    if (['KeyE', 'Space', 'KeyQ', 'KeyP', 'KeyV', 'KeyX'].includes(e.code)) {
+    if (
+      [
+        'KeyE',
+        'Space',
+        'KeyQ',
+        'KeyR',
+        'KeyC',
+        'KeyP',
+        'KeyV',
+        'KeyX',
+      ].includes(e.code)
+    ) {
       e.preventDefault()
       sound.start()
       if (e.code === 'KeyE' || e.code === 'Space') view.hands.use()
+      if (e.code === 'KeyC') view.kneel()
+      if (e.code === 'KeyR') view.hands.alternate()
       if (e.code === 'KeyQ') view.hands.toss()
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
@@ -791,7 +999,18 @@ refresh()
 view.run(
   (dt) => {
     if (view.hands.active) {
-      set('hint', view.hands.prompt())
+      set('hint', view.hands.prompt() || '…')
+      $('kneel').hidden = s.swimming || s.bathing
+      set('stance', s.kneeling ? 'Stand' : 'Kneel')
+      const alt = view.hands.altLabel()
+      $('alternate').hidden = !alt
+      set('altText', alt)
+      $('swing').hidden = view.hands.swing < 0
+      if (view.hands.swing >= 0)
+        $('swing').style.setProperty(
+          '--force',
+          (100 * splitImpact(view.hands.swing, 0)) / 25.43 + '%',
+        )
       $('walkDrop').hidden = !view.hands.holding
       set(
         'throwLabel',
@@ -799,9 +1018,44 @@ view.run(
           ? 'Toss log'
           : view.hands.holding === 'water'
             ? 'Return water'
-            : 'Put bottle back',
+            : view.hands.holding.startsWith('oil:')
+              ? 'Put bottle back'
+              : 'Put back',
       )
     }
+    if (s.death && $('result').hidden) {
+      if (view.hands.active) explore(false)
+      open()
+      set('cause', s.death + ' · ' + time(s.timer))
+      $('result').hidden = false
+    }
+    const dark = s.incapacitated ? 1 : 0
+    const stress = s.distress * (0.78 + 0.12 * Math.sin(s.time * 4))
+    $('room').style.filter = dark
+      ? 'brightness(0)'
+      : stress > 0.02
+        ? 'blur(' +
+          stress * 3 +
+          'px) saturate(' +
+          (1 - stress * 0.8) +
+          ') brightness(' +
+          (1 - stress * 0.59) +
+          ')'
+        : s.diving
+          ? 'saturate(1.34) blur(.72px)'
+          : ''
+    $('frost').style.opacity = String(Math.max(0, (s.cold - 0.25) * 1.22))
+    $('veil').style.opacity = String(
+      Math.max(
+        stress,
+        s.diving ? 0.47 : 0,
+        s.fire * 0.48 * Number(!s.outdoors),
+      ),
+    )
+    $('veil').style.setProperty(
+      '--rim',
+      s.diving ? '#064f6f' : s.fire > 0.2 ? '#a82e05' : '#050306',
+    )
     sound.update(c, s, dt)
     acc += dt
     if (acc > 0.13) {
@@ -817,12 +1071,18 @@ view.run(
 )
 
 const walkUI = document.createElement('div')
-walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="leave">Exit ${icon(X, 15)}</button></div>
+walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
+<div id="swing" hidden><i></i></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
+<button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>
 <button id="walkDrop" class="glass" hidden><kbd>Q</kbd><span id="throwLabel">Toss log</span></button></div>
 <div id="joystick"><div></div></div>`
 walkUI.hidden = true
 document.body.appendChild(walkUI)
+document.body.insertAdjacentHTML(
+  'beforeend',
+  '<div id="veil"></div><div id="frost"></div><div id="result" hidden><section class="glass"><h2>You died</h2><p id="cause"></p><button class="wide gold" data-a="reset">New session</button></section></div>',
+)
 view.hands.wire(toast, view.sit, () => view.seat)
 let locked = false
 function explore(on: boolean) {
@@ -843,9 +1103,15 @@ function explore(on: boolean) {
         req?.catch(() => set('look', 'Drag · Look'))
       } catch {}
     }
-    toast('Walk up to the stove, then aim and interact')
+    toast(
+      c.realistic
+        ? 'Turn around · gather water on the porch and split wood outside'
+        : 'E to interact · turn around for the cabin door',
+    )
   } else if (document.pointerLockElement) document.exitPointerLock()
 }
+$('kneel').onclick = () => view.kneel()
+$('alternate').onclick = () => view.hands.alternate()
 $('use').onclick = () => view.hands.use()
 $('walkDrop').onclick = () => view.hands.toss()
 $('leave').onclick = () => explore(false)

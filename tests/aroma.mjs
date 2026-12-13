@@ -2,7 +2,7 @@
 // Start the dev server on port 5173 first.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ args: process.platform === 'win32' ? ['--use-angle=d3d11'] : ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 960, height: 620 } })
 const errors = []
 page.on('pageerror', (e) => {
