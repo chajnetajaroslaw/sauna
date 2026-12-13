@@ -62,6 +62,7 @@ import {
   type Action,
 } from './model'
 import { levels } from './levels'
+import { GAME_NAME, GAME_TITLE } from './brand'
 import { beerBrands } from './beers'
 import { speakerFinishes, speakerSpot } from './speaker'
 import { scenarios } from './scenarios'
@@ -120,8 +121,10 @@ function toast(t: string) {
 const logo = `<svg viewBox="0 0 42 40" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round"><path d="M10 28C1 18 18 15 11 6M20 28C9 17 30 13 22 2M30 28C22 20 38 16 32 8M3 32Q20 39 38 32"/></svg>`
 const toolbar = (key: string, i: IconNode, label: string) =>
   btn(key, icon(i, 23) + '<span>' + label + '</span>', 'tool')
+document.title = GAME_TITLE
+if ($('loading')) $('loading').textContent = GAME_NAME
 hud.innerHTML = `<header>
-<div id="brand"><div class="word">${logo}Löyly</div><i></i>
+<div id="brand"><div class="word">${logo}${GAME_NAME}</div><i></i>
 ${btn('world', '<span id="seasonIcon"></span><span id="season"></span><small>·</small><span id="clock"></span>' + icon(ChevronDown, 14), 'world', 'Time, seasons and weather')}</div>
 <div class="stats glass">
 ${btn('stove', icon(Thermometer, 21) + '<b id="temp"></b>', '', 'Air temperature')}
