@@ -10,7 +10,7 @@ export type RGB = [number, number, number]
 export type Ingredient = {
   id: string
   name: string
-  kind: 'oil'
+  kind: 'oil' | 'roast'
   /** Glass and liquid colour, 0..1 */
   color: RGB
   /** Tint carried by the steam it perfumes */
@@ -28,7 +28,13 @@ export const ingredients: Ingredient[] = [
   { id: 'pine', name: 'Pine', kind: 'oil', color: hex('#3f7f34'), steam: hex('#c6dfbd'), potency: 1.1 },
 ]
 export const pureSteam = hex('#fff0dd')
-export const ingredient = (id: string) => ingredients.find((i) => i.id === id)
+// Air-only aromas never appear as bottles or bucket presets.
+const roast: Ingredient[] = [
+  { id: 'steak', name: 'Sizzling steak', kind: 'roast', color: hex('#dd7c38'), steam: hex('#ffc67f'), potency: 1 },
+  { id: 'sausage', name: 'Smoked sausage', kind: 'roast', color: hex('#dc925c'), steam: hex('#ffc67f'), potency: 1 },
+  { id: 'char', name: 'Burnt meat', kind: 'roast', color: hex('#77625a'), steam: hex('#b6a993'), potency: 1 },
+]
+export const ingredient = (id: string) => ingredients.find((i) => i.id === id) ?? roast.find(i=>i.id===id)
 /** Scent index (1-based, 0 = pure water) for an ingredient id. */
 export const scentIndex = (id: string) => ingredients.findIndex((i) => i.id === id) + 1
 

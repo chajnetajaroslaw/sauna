@@ -263,7 +263,7 @@ function modes() {
     '</div>' +
     desc(
       c.realistic
-        ? 'Split wood and gather water at the porch pail. Melt snow with stove heat. Wet skin cools faster. Switching modes starts a new session.'
+        ? 'Split wood and gather water at the porch pail. Melt snow with stove heat. Cook both sides on a stove to stay fed. Wet skin cools faster. Switching modes starts a new session.'
         : 'Unlimited rack wood and tap water. Realistic starts a new survival session with an empty rack and bucket, freezing and lethal hazards.',
     )
   )
@@ -525,6 +525,9 @@ function contents(kind: string): [string, string] {
             .map(([l, r]) => line(l, r))
             .join('') +
           desc(
+            'Food is on the outside table. E starts a three-cut challenge, R takes it straight away. Aim at either stove grate and press E to toss or flip. R takes the food. Cook both sides until Ready. Aim away to bite or sip. Try R for smoke rings.',
+          ) +
+          desc(
             'Open the stove with E, then load one piece at a time. With empty hands, aim inside to strike a match. Try the fan and whisk on the wall over the long bench, or wave a towel and lay it on a seat.',
           ) +
           detail(
@@ -594,6 +597,13 @@ function refresh() {
         ' ml' +
         (s.snow > 0 ? ' · Snow ' + Math.ceil(s.snow) + ' ml' : ''),
     )
+    const { fullness, poison } = s.appetite
+    notes.push(
+      (fullness < 0.18 ? 'Hungry · eat soon · ' : 'Fullness ') +
+        Math.ceil(fullness * 100) +
+        '%',
+    )
+    if (poison) notes.push('Food poisoning · ' + Math.ceil(poison) + 's')
     if (s.cold > 0.18)
       notes.push(
         (s.cold > 0.74 ? 'Freezing · seek warmth ' : 'Cold ') +
@@ -602,6 +612,12 @@ function refresh() {
       )
     if (s.injury > 0) notes.push('Danger · ' + Math.ceil(s.injury * 100) + '%')
   }
+  if (
+    !s.outdoors &&
+    (s.aromas.steak || s.aromas.sausage || s.aromas.char) &&
+    s.scent > 0.04
+  )
+    notes.push('Aroma · ' + describe(s.aromas))
   if (c.showFPS) notes.push(Math.round(view.fps) + ' FPS')
   if (s.scenario) notes.push(s.goal?.label ?? '✓ Scenario complete')
   if (s.outdoors)
@@ -677,7 +693,7 @@ function refresh() {
   set('streak', s.streak >= 3 ? '✓ ' + s.streak + ' pours' : s.streak + ' / 3')
   set(
     'infusion',
-    s.scent > 0.04 && s.scentId
+    s.scent > 0.04
       ? (describe(s.aromas) || scents[s.scentId]) +
           ' · ' +
           Math.ceil(s.scent * 100) +
@@ -1005,22 +1021,37 @@ view.run(
       const alt = view.hands.altLabel()
       $('alternate').hidden = !alt
       set('altText', alt)
-      $('swing').hidden = view.hands.swing < 0
+      const prep = view.hands.prep
+      $('swing').hidden = view.hands.swing < 0 && !prep
+      $('swing').classList.toggle('cutting', !!prep)
+      if (prep) {
+        $('swing').style.setProperty('--force', 100 * prep.aim + '%')
+        $('swing').style.setProperty(
+          '--mark',
+          100 * Math.min(0.75, prep.mark) + '%',
+        )
+      }
       if (view.hands.swing >= 0)
         $('swing').style.setProperty(
           '--force',
           (100 * splitImpact(view.hands.swing, 0)) / 25.43 + '%',
         )
-      $('walkDrop').hidden = !view.hands.holding
+      $('walkDrop').hidden = !view.hands.holding && !prep
       set(
         'throwLabel',
-        view.hands.holding === 'log'
-          ? 'Toss log'
-          : view.hands.holding === 'water'
-            ? 'Return water'
-            : view.hands.holding.startsWith('oil:')
-              ? 'Put bottle back'
-              : 'Put back',
+        prep
+          ? 'Cancel'
+          : view.hands.holding === 'beer'
+            ? 'Throw bottle'
+            : ['steak', 'sausage'].includes(view.hands.holding)
+              ? 'Toss food'
+              : view.hands.holding === 'log'
+                ? 'Toss log'
+                : view.hands.holding === 'water'
+                  ? 'Return water'
+                  : view.hands.holding.startsWith('oil:')
+                    ? 'Put bottle back'
+                    : 'Put back',
       )
     }
     if (s.death && $('result').hidden) {
@@ -1030,7 +1061,10 @@ view.run(
       $('result').hidden = false
     }
     const dark = s.incapacitated ? 1 : 0
-    const stress = s.distress * (0.78 + 0.12 * Math.sin(s.time * 4))
+    const stress = Math.max(
+      s.distress * (0.78 + 0.12 * Math.sin(s.time * 4)),
+      s.appetite.poison ? 0.12 + 0.07 * Math.sin(s.time * 3) : 0,
+    )
     $('room').style.filter = dark
       ? 'brightness(0)'
       : stress > 0.02

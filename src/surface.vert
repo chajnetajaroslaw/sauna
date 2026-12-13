@@ -26,10 +26,6 @@ void main(){
    p.x+=color.z*.042*sin(p.y*1.2+sim.x*1.64+p.x*.72);
    p.y+=color.z*.022*sin(p.z*2.+sim.x*1.53);
  }
- if(color.x>29.5&&color.x<30.5){
-   p.z+=uv.y*(.036+.126*airflow.w)*sin(uv.y*8.-sim.x*(3.+airflow.w*12.)+uv.x*.34);
-   p.y-=.22*uv.y*uv.y*(1.-airflow.w);
- }
  P=(world*vec4(p,1.)).xyz;
  N=mat3(world)*normal;id=color;st=uv;
  gl_Position=worldViewProjection*vec4(p,1.);

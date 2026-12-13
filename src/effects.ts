@@ -4,6 +4,7 @@ import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial'
 import type { Scene } from '@babylonjs/core/scene'
 import type { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { V } from './geometry'
+import { grate } from './barbecue'
 import { yard } from './levels'
 import {
   lampRGB,
@@ -85,6 +86,15 @@ export class Effects {
   mesh: Mesh
   material: ShaderMaterial
   cloud: Puff[] = []
+  breaths: { origin: V; direction: V; age: number; ring: boolean }[] = []
+  exhale(eye: V, direction: V, ring: boolean) {
+    this.breaths.push({
+      origin: eye.add(new V(0, -0.063, 0)),
+      direction,
+      age: 0,
+      ring,
+    })
+  }
   emit = 0
   transferId = -1
   transferStart = V.Zero()
@@ -276,7 +286,64 @@ export class Effects {
       this.material.setVector3('drop', new V(...d.color))
     }
     this.material.setVector3('lampColor', new V(...lampRGB(c)))
-    const { stove, tub } = yard(c.level)
+    const land = yard(c.level)
+    const { stove, tub } = land
+    // Store the release direction in world space so you can walk around a ring.
+    this.breaths = this.breaths.filter((b) => b.age < 3.2)
+    for (const b of this.breaths) {
+      b.age += dt
+      const u = b.age / 3.2,
+        axis = b.direction
+      const right = V.Cross(axis, V.Up()).normalize(),
+        up = V.Cross(right, axis)
+      const center = b.origin.add(
+        axis.scale(0.19 + 1.94 * (1 - Math.exp(-1.6 * b.age))),
+      )
+      center.y += 0.53 * u * u
+      center.x += 0.23 * u * u
+      const count = b.ring ? 52 : 24
+      for (let j = 0; j < count; j++) {
+        const a = (j * 2 * Math.PI) / count
+        const radius = b.ring ? 0.035 + 0.29 * Math.sqrt(u) : 0.018 + u * 0.17
+        const p = center
+          .add(right.scale(Math.cos(a) * radius))
+          .addInPlace(up.scale(Math.sin(a) * radius))
+        p.addInPlace(
+          axis.scale(
+            b.ring
+              ? 0.044 * u * Math.sin(5 * a + 3 * t)
+              : -j * (0.002 + 0.045 * u),
+          ),
+        )
+        p.y += u * u * 0.12 * Math.cos(j * 2.7 + t)
+        const r = b.ring ? 0.016 + u * 0.13 : 0.039 + u * 0.34
+        add(p.x, p.y, p.z, r, r, -6, (b.ring ? 0.69 : 0.24) * (1 - u) ** 1.35)
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const food = s.grill[i],
+        p = grate(c, i)
+      if (!s.cookingPower(i)) continue
+      if (!food || food.flight) continue
+      const burnt = food.state === 'Burnt'
+      for (let j = 0; j < 16; j++) {
+        const u = (j / 16 + t * 0.63) % 1
+        const x = p.x + 0.104 * Math.sin(j * 3.8) + u * u * 0.18
+        const z = p.z + 0.057 * Math.cos(j * 7.9)
+        const r = 0.034 + 0.134 * u
+        add(
+          x,
+          p.y + 0.015 + u * (burnt ? 1.03 : 0.64),
+          z,
+          r,
+          r * 1.45,
+          -6,
+          (1 - u) * (burnt ? 0.62 : 0.23),
+        )
+        if (j < 5)
+          add(x, p.y + 0.026 + u * 0.23, z, 0.003, 0.009, -7, 0.93 * (1 - u))
+      }
+    }
     for (let i = 0; i < 34; i++) {
       const u = (i / 34 + t * 0.28) % 1,
         a = i * 13.97
@@ -330,18 +397,6 @@ export class Effects {
           0.41,
           -6,
           s.fire * (1 - u) * 0.55,
-        )
-      }
-      if (s.smoke > 0) {
-        const dist = 0.14 + u * 0.96
-        add(
-          eye.x + forward.x * dist + 0.056 * Math.sin(a + u),
-          eye.y + forward.y * dist - 0.11 + u * u * 0.38,
-          eye.z + forward.z * dist + 0.047 * Math.cos(a),
-          0.048 + 0.21 * u,
-          0.062 + 0.19 * u,
-          -6,
-          (1 - u) * s.smoke * 0.35,
         )
       }
       if (s.doorOpen && s.ceilingSteam + s.mist > 0.02) {

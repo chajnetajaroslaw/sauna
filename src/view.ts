@@ -109,7 +109,7 @@ export function createView(
     spikes = 0,
     wasLocked = false
   const keys = new Set<string>(),
-    hands = createHands(cam, m, s, c, sound, glass),
+    hands = createHands(cam, m, s, c, sound, glass, effects),
     stick = { x: 0, z: 0 }
   const resize = () => {
     const aspect = innerWidth / innerHeight
@@ -161,6 +161,7 @@ export function createView(
       o.dispose()
     props = furnish(c, m)
     effects.cloud = []
+    effects.breaths = []
     home()
   }
   window.addEventListener('resize', resize)
@@ -386,6 +387,7 @@ export function createView(
       const stride =
         ((s.swimming ? 0.62 : s.kneeling ? 0.46 : 1) *
           (1 - hands.logs * 0.065) *
+          s.pace *
           ((keys.has('ShiftLeft') ? 1.98 : 1.24) * dt)) /
         Math.max(1, Math.hypot(x, z))
       if ((x || z) && !s.paused) move(x * stride, z * stride)
@@ -571,6 +573,7 @@ export function createView(
       hands.reset()
       prints.clear()
       effects.cloud = []
+      effects.breaths = []
       effects.emit = 0
       effects.transferId = -1
       home()

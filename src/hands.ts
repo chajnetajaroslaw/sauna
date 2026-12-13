@@ -1,3 +1,7 @@
+import { Prep, Meal, foods, flipTime } from './cooking'
+import { board, cooktop, serving, grate } from './barbecue'
+import type { Effects } from './effects'
+import { Matrix } from '@babylonjs/core/Maths/math.vector'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import type { Material } from '@babylonjs/core/Materials/material'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
@@ -30,22 +34,31 @@ function rig(m: Material, cam: FreeCamera) {
   grip.parent = cam
   const hand = new Batch(),
     skin = S.Skin
-  hand.rod(
-    new V(0.224, -0.255, -0.38),
-    new V(0.053, -0.048, -0.04),
-    0.079,
-    S.Fabric,
-    0.36,
-    0.056,
-  )
-  hand.rod(
-    new V(0.084, -0.085, -0.102),
-    new V(0.056, -0.054, -0.057),
-    0.061,
-    S.Fabric,
-    0.56,
-    0.056,
-  )
+  const sleeve = new Batch()
+  sleeve.rod(V.Zero(), V.Forward(), 0.054, S.Fabric, 0.36, 0.088)
+  sleeve.rod(V.Zero(), new V(0, 0, 0.107), 0.056, S.Fabric, 0.59, 0.063)
+  const armSleeve = sleeve.build('forearm', m)
+  armSleeve.parent = cam
+  armSleeve.setEnabled(false)
+  function anchorSleeve() {
+    // The wrist follows the hand, the elbow always stays below the frame.
+    const wrist = V.TransformNormal(
+      new V(0.056, -0.05, -0.054),
+      Matrix.RotationYawPitchRoll(
+        grip.rotation.y,
+        grip.rotation.x,
+        grip.rotation.z,
+      ),
+    ).addInPlace(grip.position)
+    armSleeve.position.copyFrom(wrist)
+    const elbow = new V(0.34, -0.49, -0.13).subtract(wrist)
+    armSleeve.scaling.z = elbow.length()
+    armSleeve.rotation.set(
+      -Math.asin(elbow.y / elbow.length()),
+      Math.atan2(elbow.x, elbow.z),
+      0,
+    )
+  }
   hand.rod(
     new V(0.063, -0.059, -0.07),
     new V(0.022, -0.007, 0.003),
@@ -136,9 +149,17 @@ function rig(m: Material, cam: FreeCamera) {
   const stick = match.build('match', m)
   stick.parent = grip
   grip.setEnabled(false)
-  return { grip, bowl, surface, log, bundle, stick }
+  return { grip, bowl, surface, log, bundle, stick, armSleeve, anchorSleeve }
 }
-type Dropped = { mesh: Mesh; velocity: V; spin: number; rest: boolean }
+type Dropped = {
+  mesh: Mesh
+  velocity: V
+  spin: number
+  rest: boolean
+  meal?: Meal
+  beer?: boolean
+  debris?: number
+}
 export function createHands(
   cam: FreeCamera,
   m: Material,
@@ -146,13 +167,70 @@ export function createHands(
   c: Config,
   sound: Sound,
   glass: Glass,
+  effects: Effects,
 ) {
-  const { grip, bowl, surface, log, bundle, stick } = rig(m, cam)
+  const { grip, bowl, surface, log, bundle, stick, armSleeve, anchorSleeve } =
+    rig(m, cam)
   let wipe: V | undefined,
     strokeAt = -1,
     strokePoint: V | undefined
   const dropped: Dropped[] = []
   const drops: Drop[] = []
+  const kitchen = cooktop(m)
+  let meal: Meal | undefined, snack: Mesh | undefined, prep: Prep | undefined
+  let opened = false,
+    sizzle = 0
+  function displayFood() {
+    snack?.dispose()
+    snack = undefined
+    if (!meal?.bites) return
+    snack = serving(meal, m).mesh
+    snack.parent = grip
+    snack.position.set(-0.141, 0.038, 0)
+    snack.rotation.set(meal.down * Math.PI, 0, 0)
+  }
+  function takeFood(item: Meal) {
+    prep = undefined
+    meal = item
+    pickup(item.kind)
+    displayFood()
+    announce(
+      item.state === 'Raw'
+        ? 'Aim at the grate on either stove'
+        : item.state + ' · ' + item.kind,
+    )
+  }
+  function placeFood(index: number, item: Meal, start?: V) {
+    item.flight = start ? flipTime : 0
+    s.grill[index] = item
+    kitchen.place(item, index, start)
+    if (!s.cookingPower(index)) announce('Cold grate · light the stove')
+    else announce('Listen for the sizzle · E to flip')
+  }
+  function cut() {
+    if (!prep) return
+    const hit = prep.cut()
+    if (hit === undefined) return
+    sound.burst(hit ? 1760 : 520, 0.18, 0.29, 0.09)
+    sound.tone(
+      hit ? 420 : 167,
+      0.24,
+      0.085,
+      0.11,
+      false,
+      0.005,
+      hit ? 184 : 476,
+    )
+    if (hit) sound.tone(441 * 1.25 ** prep.streak, 0.27, 0.064, 0.17)
+    announce(
+      !hit
+        ? 'Boing! · try again'
+        : prep.meal.cuts === 3
+          ? (prep.streak === 3 ? 'Perfect trio!' : 'Scored!') +
+            ' · 27% faster cooking'
+          : 'Slice ×' + prep.streak,
+    )
+  }
   const reach = new V(0, 0, 0)
   let dosing = -1,
     released = 0,
@@ -189,6 +267,9 @@ export function createHands(
     getSeat = which
   }
   function release() {
+    meal = undefined
+    prep = undefined
+    displayFood()
     s.unscoop()
     holding = ''
     swing = -1
@@ -196,6 +277,7 @@ export function createHands(
     gestureAge = 10
     match = false
     dosing = -1
+    armSleeve.setEnabled(false)
     grip.setEnabled(false)
   }
   function reset() {
@@ -206,6 +288,7 @@ export function createHands(
     roundReady = true
     strikeAge = 5
     impact = undefined
+    kitchen.clear()
     drops.length = 0
     reach.setAll(0)
     dropped.splice(0).forEach((o) => o.mesh.dispose())
@@ -215,8 +298,16 @@ export function createHands(
   function setMode(on: boolean) {
     active = on
     lastYaw = cam.rotation.y
-    if (!on && holding !== 'log') release()
+    if (
+      !on &&
+      holding !== 'log' &&
+      !meal &&
+      holding !== 'beer' &&
+      holding !== 'cigarette'
+    )
+      release()
     if (!on) {
+      armSleeve.setEnabled(false)
       grip.setEnabled(false)
       glass.end()
       wipe = strokePoint = undefined
@@ -250,7 +341,11 @@ export function createHands(
       if (s.carried >= 4) return announce('Arms full · four logs')
       s.carried++
     }
-    if (item === 'beer') servings = 4
+    if (item === 'towel') props?.gear.cloth?.reset()
+    if (item === 'beer') {
+      servings = 4
+      opened = false
+    }
     if (item === 'cigarette') servings = 6
     holding = item
     match = false
@@ -294,22 +389,20 @@ export function createHands(
     if (gestureAge < 1.12) return
     gesture = kind
     gestureAge = 0
-    if (kind === 'beer' || kind === 'cigarette') {
-      if (!servings) return
-      servings--
-      if (kind === 'beer') {
-        sound.burst(1200, 0.35, 0.2, 0.26)
-        for (let i = 0; i < 3; i++)
-          sound.tone(261, 0.16, 0.063, 0.49 + i * 0.13, false, 0.02, 118)
-        s.bodyHeat = Math.max(0, s.bodyHeat - 0.042)
-      } else {
-        sound.burst(1760, 0.94, 0.13)
-      }
-      announce(
-        servings
-          ? servings + (kind === 'beer' ? ' sips left' : ' pulls left')
-          : 'Finished',
-      )
+    if (kind === 'uncap') {
+      sound.tone(760, 0.146, 0.12, 0.34, false, 0.003, 1390)
+      sound.burst(3400, 0.68, 0.24, 0.35)
+    } else if (kind === 'bite') {
+      sound.burst(meal?.state === 'Burnt' ? 2750 : 1450, 0.21, 0.28, 0.46)
+      for (let j = 0; j < 3; j++)
+        sound.tone(147, 0.093, 0.048, 0.52 + j * 0.154, false, 0.008, 63)
+    } else if (kind === 'beer') {
+      sound.burst(1200, 0.35, 0.2, 0.26)
+      for (let i = 0; i < 3; i++)
+        sound.tone(261, 0.16, 0.063, 0.49 + i * 0.13, false, 0.02, 118)
+    } else if (kind === 'cigarette' || kind === 'ring') {
+      sound.burst(1760, 0.94, 0.13)
+      if (kind === 'ring') sound.tone(194, 0.13, 0.034, 0.8, false, 0.02, 106)
     } else {
       const power = kind === 'spin' ? 1.5 : kind === 'whisk' ? 0.65 : 1
       s.fan(power)
@@ -330,7 +423,11 @@ export function createHands(
     mesh.setEnabled(true)
     mesh.position.copyFrom(position)
     mesh.rotation.set(0.26, yaw, 0)
-    if (dropped.length >= 36) dropped.shift()!.mesh.dispose()
+    const logs = dropped.filter((b) => !b.debris && !b.meal && !b.beer)
+    if (logs.length >= 36) {
+      logs[0].mesh.dispose()
+      dropped.splice(dropped.indexOf(logs[0]), 1)
+    }
     dropped.push({ mesh, velocity, spin, rest: false })
   }
   function chop() {
@@ -426,6 +523,8 @@ export function createHands(
       go: () => void
       score: number
       adjust?: (sign: number) => void
+      alt?: string
+      other?: () => void
     }
     let selected: Hit | undefined
     const add = (
@@ -485,7 +584,29 @@ export function createHands(
           sound.burst(1124, 0.67, 0.23, 0, 0.24)
         },
       )
-    if (s.bathing) return offer('Step out of the tub', leaveTub)
+    const portable = !!meal || holding === 'beer' || holding === 'cigarette'
+    const consume = meal
+      ? offer(
+          'Bite · ' + meal.state + ' ' + meal.kind + ' · ' + meal.bites,
+          () => activity('bite'),
+        )
+      : holding === 'beer'
+        ? offer(
+            !opened
+              ? 'Pop bottle cap'
+              : servings
+                ? 'Sip beer · ' + servings
+                : 'Empty · Q to throw',
+            () => {
+              if (!opened) activity('uncap')
+              else if (servings) activity('beer')
+              else toss()
+            },
+          )
+        : holding === 'cigarette'
+          ? offer('Take a puff · ' + servings, () => activity('cigarette'))
+          : undefined
+    if (s.bathing) return consume ?? offer('Step out of the tub', leaveTub)
     if (s.swimming)
       return offer(s.diving ? 'Surface' : 'Dive under the ice water', () => {
         s.diving = !s.diving
@@ -496,6 +617,83 @@ export function createHands(
         'Strike · ' + Math.round((splitImpact(swing, 0) / 25.43) * 100) + '%',
         chop,
       )
+    if (seat >= 0 && consume) return consume
+    if (prep) {
+      return {
+        ...offer('Cut in gold · ' + prep.meal.cuts + '/3', cut),
+        alt: 'Take now',
+        other: () => {
+          if (prep) takeFood(prep.meal)
+        },
+      }
+    }
+    const land = yard(c.level)
+    if (s.outdoors && !holding) {
+      for (const kind of foods) {
+        const p = board(land, kind)
+        add(
+          p.x,
+          p.y,
+          p.z,
+          0.134,
+          'Prepare ' + kind,
+          () => {
+            prep = new Prep(kind)
+            announce('Time three cuts in the gold zone')
+          },
+          1.95,
+        )
+        if (selected && selected.text === 'Prepare ' + kind) {
+          selected.alt = 'Take ' + kind
+          selected.other = () => takeFood(new Meal(kind))
+        }
+      }
+    }
+    const slot = s.outdoors ? 1 : 0
+    const hot = grate(c, slot),
+      onTop = s.grill[slot]
+    const d = hot.subtract(eye)
+    if (
+      (!holding || meal) &&
+      d.length() < 2.17 &&
+      V.Dot(d, dir) > 0 &&
+      V.Cross(d, dir).length() < (s.outdoors ? 0.235 : 0.283)
+    ) {
+      const cold = !s.cookingPower(slot)
+      if (meal?.bites === 0) return offer('Last bite', () => {})
+      if (meal)
+        return offer(
+          onTop
+            ? 'Grate occupied'
+            : 'Toss onto ' + (cold ? 'cold ' : '') + 'grate',
+          () => {
+            if (!meal || onTop) return
+            placeFood(
+              slot,
+              meal,
+              eye.add(cam.getDirection(new V(0.083, -0.15, 0.42))),
+            )
+            release()
+            sound.burst(622, 0.3, 0.19)
+          },
+        )
+      if (onTop) {
+        if (onTop.flight) return offer('Airborne!', () => {})
+        return {
+          ...offer(
+            'Flip · ' + onTop.state + ' · ' + (cold ? 'cold' : onTop.side),
+            () => {
+              if (onTop.flip()) sound.burst(937, 0.32, 0.21)
+            },
+          ),
+          alt: 'Take ' + onTop.kind,
+          other: () => {
+            s.grill[slot] = null
+            takeFood(onTop)
+          },
+        }
+      }
+    }
     if (seat >= 0 && !gear()) return offer('Stand up', () => sit(-1))
     if (seat < 0) {
       if (s.doorOpen) {
@@ -533,6 +731,7 @@ export function createHands(
     }
     if (!holding || s.carried) {
       for (const body of dropped) {
+        if (body.debris || body.beer || (body.meal && holding)) continue
         const p = body.mesh.position
         if ((p.z < rear || Math.abs(p.x) > w || p.z > 2) !== s.outdoors)
           continue
@@ -541,12 +740,17 @@ export function createHands(
           p.y,
           p.z,
           0.32,
-          s.carried >= 4 ? 'Arms full' : 'Pick up split wood',
+          body.meal
+            ? 'Pick up ' + body.meal.kind
+            : s.carried >= 4
+              ? 'Arms full'
+              : 'Pick up split wood',
           () => {
             if (s.carried >= 4) return
             body.mesh.dispose()
             dropped.splice(dropped.indexOf(body), 1)
-            pickup('log')
+            if (body.meal) takeFood(body.meal)
+            else pickup('log')
           },
           2.24,
         )
@@ -581,18 +785,15 @@ export function createHands(
     }
     const tool = gear()
     const fallback =
-      tool && tool.key !== 'axe'
+      consume ??
+      (tool && tool.key !== 'axe'
         ? offer(
-            tool.key === 'beer'
-              ? 'Sip beer'
-              : tool.key === 'cigarette'
-                ? 'Take a puff'
-                : tool.key === 'whisk'
-                  ? 'Whisk'
-                  : 'Wave ' + names[tool.key].toLowerCase(),
+            tool.key === 'whisk'
+              ? 'Whisk'
+              : 'Wave ' + names[tool.key].toLowerCase(),
             () => activity(tool.key),
           )
-        : undefined
+        : undefined)
     if (seat >= 0) return fallback
     if (s.outdoors) {
       if (c.realistic && !holding)
@@ -718,7 +919,7 @@ export function createHands(
     const shelf = shelfSpot(c)
     // Resolve the actual board under the reticle, including the space
     // between adjacent seat centres. Upper boards occlude the lower tier.
-    if ((!holding || holding === 'towel') && dir.y < -0.01) {
+    if ((!holding || portable || holding === 'towel') && dir.y < -0.01) {
       for (const height of [0.79, 0.397]) {
         const distance = (height - eye.y) / dir.y
         if (distance > 2.17) continue
@@ -913,7 +1114,18 @@ export function createHands(
       : selected
   }
   function altLabel() {
-    if (s.swimming || s.transfer) return ''
+    if (s.swimming || s.transfer || s.paused || s.incapacitated) return ''
+    if (s.bathing) return holding ? 'Step out of tub' : ''
+    if (
+      getSeat() >= 0 &&
+      (meal || holding === 'beer' || holding === 'cigarette')
+    )
+      return 'Stand up'
+    if (holding === 'cigarette') return 'Blow smoke ring'
+    if (!holding) {
+      const option = target()?.alt
+      if (option) return option
+    }
     if (!holding && s.towelSeat >= 0) {
       const q = dimensions(c).seats[s.towelSeat]
       const d = new V(q.x, q.height, q.z).subtract(cam.position)
@@ -937,6 +1149,7 @@ export function createHands(
         return 'Return wood to rack'
     }
     if (holding === 'towel') return 'Spin towel'
+    if (holding === 'fan') return 'Spin fan'
     if (s.bathing || getSeat() >= 0) return ''
     if (s.outdoors && s.tubOpen) {
       const o = yard(c.level).stove
@@ -956,6 +1169,10 @@ export function createHands(
     if (!active || s.paused || s.incapacitated || recent() || match) return
     const action = altLabel()
     if (!action) return
+    if (action === 'Step out of tub') return leaveTub()
+    if (action === 'Stand up') return sit(-1)
+    if (action === 'Blow smoke ring') return activity('ring')
+    if (action.startsWith('Take ')) return target()?.other?.()
     if (action === 'Lift towel') {
       s.towelSeat = -1
       pickup('towel')
@@ -966,7 +1183,7 @@ export function createHands(
       if (!s.carried) holding = ''
       sound.burst(325, 0.28, 0.41)
       announce(count ? 'Stacked ' + count + ' on rack' : 'Rack full')
-    } else if (holding === 'towel') activity('spin')
+    } else if (holding === 'towel' || holding === 'fan') activity('spin')
     else hinge(s.outdoors ? 'tubOpen' : 'hatchOpen')
   }
   function use() {
@@ -1035,7 +1252,45 @@ export function createHands(
     }
   }
   function toss() {
-    if (s.paused || s.transfer || s.incapacitated || !holding || wipe) return
+    if (s.paused || s.transfer || s.incapacitated || wipe) return
+    if (prep) {
+      prep = undefined
+      return
+    }
+    if (!holding) return
+    if (holding === 'beer' || meal) {
+      if (!meal?.bites && holding !== 'beer') return
+      const beer = holding === 'beer'
+      const mesh = beer ? gear()!.mesh.clone('flying bottle', null) : snack
+      if (!mesh) return
+      mesh.parent = null
+      mesh.setEnabled(true)
+      mesh.position.copyFrom(
+        cam.position.add(cam.getDirection(new V(0.094, -0.086, 0.223))),
+      )
+      mesh.rotation.set(0, cam.rotation.y, 0)
+      const velocity = cam
+        .getDirection(V.Forward())
+        .scale(beer ? 5.4 : 3.74)
+        .addInPlaceFromFloats(0, 1.53, 0)
+      const old = dropped.filter((b) => b.meal)
+      if (old.length >= 16) {
+        old[0].mesh.dispose()
+        dropped.splice(dropped.indexOf(old[0]), 1)
+      }
+      dropped.push({
+        mesh,
+        velocity,
+        meal,
+        beer,
+        spin: beer ? -10 : 8,
+        rest: false,
+      })
+      snack = undefined
+      release()
+      sound.burst(580, 0.27, 0.26)
+      return
+    }
     if (gear()) {
       release()
       sound.burst(417, 0.22, 0.15)
@@ -1061,17 +1316,68 @@ export function createHands(
     consumeLog()
     sound.burst(430, 0.163, 0.16)
   }
+  function shatter(body: Dropped, water: boolean) {
+    const p = body.mesh.position.clone()
+    body.mesh.dispose()
+    dropped.splice(dropped.indexOf(body), 1)
+    sound.burst(water ? 790 : 4100, 0.51, 0.59)
+    if (water) return
+    for (let i = 0; i < 8; i++)
+      sound.tone(
+        1380 + Math.random() * 2400,
+        0.22,
+        0.046,
+        0.032 * i,
+        false,
+        0.002,
+        920 + Math.random() * 1100,
+      )
+    for (let j = 0; j < 18; j++) {
+      const g = new Batch()
+      const liquid = j > 10
+      const r = 0.012 + Math.random() * 0.023
+      if (liquid) g.oval(0, 0, 0, 0.007, r * 0.52, 0.007, S.Tint, 1, 0, 0, 0, 6)
+      else g.box(0, 0, 0, 0.016, 0.004, r, S.Tint, 1, 0.001)
+      g.paint(0, liquid ? [1, 0.65, 0.09] : [0.63, 0.27, 0.077])
+      const mesh = g.build(liquid ? 'splash' : 'amber shard', m)
+      mesh.position.copyFrom(p)
+      mesh.rotation.y = j
+      dropped.push({
+        mesh,
+        velocity: new V(
+          Math.sin(j * 4) * 1.48,
+          0.44 + Math.random() * 2,
+          Math.cos(j * 4) * 1.48,
+        ),
+        spin: 12 + j,
+        rest: false,
+        debris: liquid ? 0.48 : 4.7,
+      })
+    }
+  }
   function physics(dt: number) {
     if (!dropped.length) return
     const { w, rear, door, southLength, sx, sz, bx, bz } = dimensions(c)
     const land = yard(c.level)
     for (const body of dropped.slice()) {
+      if (body.debris !== undefined) {
+        body.debris -= dt
+        if (body.debris <= 0) {
+          body.mesh.dispose()
+          dropped.splice(dropped.indexOf(body), 1)
+          continue
+        }
+        body.mesh.scaling.setAll(Math.min(1, body.debris * 3))
+      }
       if (body.rest) continue
       const p = body.mesh.position,
         v = body.velocity
       v.y -= 9.81 * dt
       p.addInPlace(v.scale(dt))
       if (
+        !body.meal &&
+        !body.beer &&
+        !body.debris &&
         Math.abs(p.x - sx) < 0.31 &&
         Math.abs(p.y - 0.52) < 0.24 &&
         Math.abs(p.z - sz + 0.476) < 0.15 &&
@@ -1100,6 +1406,7 @@ export function createHands(
         p.z = clamp(p.z, -12.43, 3.1)
         v.z *= -0.39
       }
+      let collision = false
       const solid = (
         cx: number,
         cz: number,
@@ -1114,6 +1421,7 @@ export function createHands(
           floor = Math.max(floor, top)
           return
         }
+        collision = true
         if (hx - Math.abs(dx) < hz - Math.abs(dz)) {
           p.x = cx + Math.sign(dx) * hx
           v.x *= -0.39
@@ -1133,7 +1441,10 @@ export function createHands(
         solid(stump.x, stump.z, 0.32, 0.32, 0.57)
         solid(stack.x, stack.z, 1.08, 0.46, 1.44)
         solid(table.x, table.z, 0.81, 0.41, 0.88)
-        solid(tub.x, tub.z, 1.1, 1.1, 0.98)
+        solid(land.stove.x, land.stove.z, 0.317, 0.318, 0.946)
+        const dist = Math.hypot(p.x - tub.x, p.z - tub.z)
+        if (dist < 0.92) floor = 0.85
+        else if (dist < 1.09) floor = 1.02
       } else {
         solid(sx, sz, 0.57, 0.53, 1.12)
         solid(bx, bz, 0.3, 0.3, 0.82)
@@ -1152,13 +1463,34 @@ export function createHands(
           floor = Math.max(floor, 0.408)
       }
       body.mesh.rotation.x += dt * body.spin
-      if (p.y < floor + 0.056) {
-        p.y = floor + 0.056
-        if (v.y < -1.08) {
+      const radius = body.meal
+        ? 0.03
+        : body.debris
+          ? 0.005
+          : body.beer
+            ? 0.079
+            : 0.056
+      if (body.beer && (collision || p.y < floor + radius)) {
+        shatter(body, !collision && (floor === 0.85 || floor === waterline))
+        continue
+      }
+      if (body.meal && v.y < 0) {
+        const index = outside ? 1 : 0
+        if (!s.grill[index] && V.Distance(p, grate(c, index)) < 0.19) {
+          placeFood(index, body.meal)
+          body.mesh.dispose()
+          dropped.splice(dropped.indexOf(body), 1)
+          announce('Trick shot! · straight onto the grate')
+          continue
+        }
+      }
+      if (p.y < floor + radius) {
+        p.y = floor + radius
+        if (!body.debris && v.y < -1.08) {
           sound.burst(420, 0.193, Math.min(0.36, -v.y * 0.061))
           sound.tone(129, 0.11, 0.056, 0, false, 0.01, 68)
         }
-        v.y *= -0.31
+        v.y *= body.meal?.kind === 'sausage' ? -0.58 : -0.31
         v.x *= 0.8
         v.z *= 0.8
         body.spin *= 0.52
@@ -1180,6 +1512,28 @@ export function createHands(
       physics(Math.min(left, 0.01))
       drip(Math.min(left, 0.01))
     }
+    if (prep) {
+      if (V.Distance(board(yard(c.level), prep.meal.kind), cam.position) > 2.24)
+        prep = undefined
+      else {
+        prep.step(dt)
+        if (prep.meal.cuts === 3 && prep.stroke > 0.34) takeFood(prep.meal)
+      }
+    }
+    current.gear.prepare(prep)
+    kitchen.update(c, s.grill, dt, () => sound.burst(557, 0.21, 0.24))
+    sizzle -= dt
+    if (dt && sizzle <= 0) {
+      sizzle = 0.12 + Math.random() * 0.18
+      s.grill.forEach((food, index) => {
+        if (!food || food.flight) return
+        const dist = V.Distance(cam.position, grate(c, index))
+        const vol = s.cookingPower(index) * clamp(1 - dist / 5) * 0.27
+        if (!vol) return
+        sound.burst(4200, 0.52, vol, 0, 0.075)
+        sound.burst(1750 + Math.random() * 1300, 0.079, vol * 1.4, 0.084)
+      })
+    }
     if (holding === 'log' && !s.carried) holding = ''
     if (s.transfer && lastTransfer !== s.transferId) {
       lastTransfer = s.transferId
@@ -1198,7 +1552,15 @@ export function createHands(
         b.mesh.rotation.setAll(0)
       }
     }
-    const { mat, items } = current.gear
+    const { mat, items, cap, liquid, foam } = current.gear
+    const inHand = holding === 'beer'
+    cap.setEnabled(!inHand || !opened)
+    const fill = inHand ? servings / 4 : 1
+    liquid.setEnabled(fill > 0)
+    liquid.scaling.y = fill
+    foam.setEnabled(fill > 0)
+    foam.position.y = 0.18 * fill - 0.093
+    foam.rotation.z = inHand ? clamp(tilt, -0.17, 0.17) : 0
     const pad = dimensions(c).seats[s.towelSeat]
     mat.setEnabled(!!pad)
     if (pad) {
@@ -1212,10 +1574,16 @@ export function createHands(
     }
     current.exterior.round.setEnabled(roundReady)
     for (const { key, mesh, home, rotation } of items) {
-      if (holding === key && active) {
+      if (key === 'cigarette')
+        mesh.scaling.z = holding === key ? 0.43 + (0.57 * servings) / 6 : 1
+      if (holding === key) {
         mesh.setEnabled(true)
         mesh.parent = grip
-        mesh.position.set(-0.018, 0, 0)
+        mesh.position.set(
+          key === 'beer' ? -0.042 : -0.018,
+          key === 'cigarette' ? 0.031 : 0,
+          key === 'cigarette' ? 0.042 : 0,
+        )
         mesh.rotation.set(0, 0, 0)
       } else {
         mesh.parent = null
@@ -1231,12 +1599,51 @@ export function createHands(
     }
     const lastGesture = gestureAge
     gestureAge += dt
-    if (gesture === 'cigarette' && lastGesture < 0.8 && gestureAge >= 0.8)
+    const crossed = (at: number) => lastGesture < at && gestureAge >= at
+    if (gesture === 'uncap' && crossed(0.35)) {
+      opened = true
+      const mesh = cap.clone('popped cap', null)
+      mesh.parent = null
+      mesh.position.copyFrom(cap.getAbsolutePosition())
+      cap.setEnabled(false)
+      dropped.push({
+        mesh,
+        velocity: cam.getDirection(new V(-0.88, 1.96, 1.43)),
+        spin: 22,
+        rest: false,
+        debris: 6,
+      })
+      announce('Pop! · four sips')
+    }
+    if (gesture === 'beer' && crossed(0.54)) {
+      servings--
+      s.bodyHeat = Math.max(0, s.bodyHeat - 0.042)
+      announce(servings ? servings + ' sips left' : 'Empty · Q to throw')
+    }
+    if (gesture === 'bite' && meal && crossed(0.54)) {
+      s.bite(meal, c)
+      displayFood()
+      announce(
+        c.realistic && meal.state !== 'Ready'
+          ? 'Food poisoning · ' + meal.state
+          : meal.bites
+            ? meal.bites + ' bites left'
+            : 'Last bite!',
+      )
+    }
+    if ((gesture === 'cigarette' || gesture === 'ring') && crossed(0.8)) {
+      servings--
       s.smoke = 1
+      effects.exhale(
+        cam.position,
+        cam.getDirection(V.Forward()),
+        gesture === 'ring',
+      )
+      announce(servings ? servings + ' pulls left' : 'Finished')
+    }
     if (
-      (holding === 'beer' || holding === 'cigarette') &&
-      servings === 0 &&
-      gestureAge > 1.13
+      gestureAge >= 1.12 &&
+      ((holding === 'cigarette' && !servings) || meal?.bites === 0)
     )
       release()
     age += dt
@@ -1262,6 +1669,7 @@ export function createHands(
     const touching = !!strokePoint && s.time - strokeAt < 0.15
     const paddling = s.swimming && !holding && moving
     const enabled = !!holding || match || touching || paddling
+    armSleeve.setEnabled(enabled)
     grip.setEnabled(enabled)
     if (!enabled) return
     bowl.setEnabled(water)
@@ -1340,21 +1748,54 @@ export function createHands(
         0.21 * hit,
       )
       grip.rotation.x += 0.43 - 1.25 * lift + 1.18 * hit
+    } else if (meal) {
+      grip.position.addInPlaceFromFloats(
+        0.079 + (0.049 * meal.bites - 0.239) * pulse,
+        0.085 + 0.071 * pulse,
+        -0.205 * pulse,
+      )
+      grip.rotation.z = -0.335 + 0.246 * pulse
+      grip.rotation.y = -0.23 - 0.27 * pulse
+      grip.rotation.x += 0.1 * Math.sin(gestureAge * 33) * pulse
     } else if (gear()) {
-      if (holding === 'beer' || holding === 'cigarette') {
+      if (holding === 'beer' && gesture === 'uncap' && gestureAge < 1.12) {
+        const kick = Math.exp(-Math.abs(gestureAge - 0.35) * 19)
         grip.position.addInPlaceFromFloats(
-          -0.161 * pulse,
-          0.132 * pulse,
-          -0.327 * pulse,
+          -0.037 * pulse,
+          0.077 * pulse - 0.065 * kick,
+          0,
         )
-        grip.rotation.x -= holding === 'beer' ? 1.53 * pulse : 0
+        grip.rotation.z += 0.18 * pulse - 0.32 * kick
+      } else if (holding === 'beer' || holding === 'cigarette') {
+        grip.position.addInPlaceFromFloats(
+          -0.131 * pulse,
+          0.056 + 0.085 * pulse,
+          -(holding === 'beer' ? 0.182 : 0.277) * pulse,
+        )
+        grip.rotation.x -= holding === 'beer' ? 1.81 * pulse : 0
       } else {
-        grip.position.addInPlaceFromFloats(-0.22 * pulse, 0.18 * pulse, 0.09)
-        grip.rotation.z +=
-          gesture === 'spin'
-            ? Math.PI * 4 * smooth(gestureAge / 1.12)
-            : pulse * 1.14 * Math.sin(gestureAge * 14)
-        grip.rotation.x += 0.35 + 0.7 * pulse * Math.sin(gestureAge * 11)
+        const towel = holding === 'towel'
+        const spin = gesture === 'spin'
+        const arc = 4 * Math.PI * smooth(gestureAge / 1.12)
+        grip.position.addInPlaceFromFloats(
+          (towel ? 0.043 : 0.082) -
+            0.123 * pulse +
+            (spin ? 0.084 * pulse * Math.cos(arc) : 0),
+          (towel ? 0.104 : 0.009) +
+            0.102 * pulse +
+            (spin ? 0.071 * pulse * Math.sin(arc) : 0),
+          0.1 + 0.047 * pulse,
+        )
+        grip.rotation.z =
+          clamp(-tilt * 0.27, -0.29, 0.29) +
+          pulse * 0.32 * Math.sin(gestureAge * 14)
+        grip.rotation.x += 0.17 + 0.23 * pulse * Math.sin(gestureAge * 11)
+        const prop = gear()!.mesh
+        if (!towel) {
+          prop.rotation.z =
+            -0.31 + (spin ? arc : 0.89 * pulse * Math.sin(gestureAge * 14))
+          prop.rotation.x = 0.19 + 0.57 * pulse * Math.sin(gestureAge * 11)
+        }
       }
     } else if (s.carried) {
       grip.position.addInPlaceFromFloats(0.018, -0.015, 0.104)
@@ -1378,6 +1819,15 @@ export function createHands(
       )
       grip.rotation.set(0.05, 0.16, -0.28)
     }
+    if (holding === 'towel')
+      current.gear.cloth?.drape(
+        dt,
+        gestureAge,
+        gesture === 'spin',
+        tilt + bob * 7,
+        touching,
+      )
+    anchorSleeve()
     surface.position.set(-0.165, 0.111 + (0.009 * s.loaded) / 350, 0.392)
     surface.rotation.set(-0.34 + bob * 2.7, 0, clamp(tilt * 1.4, -0.17, 0.17))
   }
@@ -1408,6 +1858,9 @@ export function createHands(
     alternate,
     altLabel,
     draw,
+    get prep() {
+      return prep
+    },
     get logs() {
       return s.carried
     },

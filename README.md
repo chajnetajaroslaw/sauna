@@ -22,6 +22,13 @@ Press **E**, turn around and open the rear door. Walk straight through to the po
 5. The long bench has rolled towels, a hand fan, a whisk and a hat. Take a towel and use **E** in open air to wave, **R** to spin, or **E** over a bench to lay it out. Sit with **E**, or use **R** to lift the towel. Blue seats on the floor plan are the lower tier.
 6. Build steam with successive hot pours. Fans and towels mix the ceiling layer down. Get near the misted window, hold the mouse button and move to draw, or drag on touch. A towel makes a wider stroke. **E** wipes an arc. Cleared patches slowly mist over again.
 
+## Cook on either stove
+
+- Aim at the board on the outdoor table. **E** starts three timed cuts. Press **E** as the marker crosses gold. A miss bounces the meat and breaks your streak. Each cut adds 9% cooking speed. **R** takes the meat immediately, even mid-challenge.
+- Heat the sauna or tub stove with wood. Aim at the small grate on top and press **E** to toss the meat on. Wait for **seared**, flip with **E**, then take with **R** once **Ready**. Both sides brown independently. The indoor stove adds roast or burnt aromas to the air until ventilation clears them.
+- Aim away and press **E** per bite. **Q** throws food. Recover misses or try landing a shot on a grate. In Realistic, hunger slows movement and starvation can end a session with fatalities enabled. Raw, undercooked and burnt bites cause temporary food poisoning. These are fictional game rules.
+- With beer, **E** pops the cap, then takes a sip. **Q** throws the bottle. With a cigarette, **E** puffs and **R** blows a ring. You can sit or enter the tub with food or beer. Use **E** to eat or sip and **R** to get up. **R** also spins a held fan.
+
 ## Quick controls and aromas
 
 1. Start with **Add wood**, then choose **Light stove** once the log is inside. Hover over the stove or aim at it in Explore for live status.
@@ -76,4 +83,4 @@ Start with **Settings → Performance presets → Eco** on slower hardware. Tune
 
 ## Verification
 
-Run **npm test** for deterministic simulation tests and **npm run build** for type checking and production output in **dist**. Run **npm run preview** to serve that build. For browser tests start the dev server on port 5173, install Playwright Chromium with **npx playwright install chromium** if needed, then run **node tests/smoke.mjs**, **node tests/explore.mjs** **node tests/aroma.mjs**, **node tests/walking.mjs** and **node tests/activities.mjs**. The browser harness accelerates warm-up and positions the camera for repeatable interaction checks. It saves frames in **checks**.
+Run **npm test** for deterministic simulation tests and **npm run build** for type checking and production output in **dist**. Run **npm run preview** to serve that build. For browser tests start the dev server on port 5173, install Playwright Chromium with **npx playwright install chromium** if needed, then run **node tests/smoke.mjs**, **node tests/explore.mjs** **node tests/aroma.mjs**, **node tests/walking.mjs** **node tests/activities.mjs** and **node tests/kitchen.mjs**. The browser harness accelerates warm-up and positions the camera for repeatable interaction checks. It saves frames in **checks**.

@@ -317,7 +317,26 @@ vec3 shade(){
  vec3 col=vec3(.1);
  vec2 uv=(abs(n.y)>.67?p.xz:abs(n.x)>.67?p.zy:p.xy);
  float gr=noise(uv*660.);
- if(k==20){
+ if(k==33){
+   float heat=id.y;
+   float steak=mod(floor(id.z+.5),2.);
+   float cuts=floor((id.z+.5)*.5);
+   float groove=0.;
+   for(int i=0;i<3;i++){
+     float line=(float(i)-1.)*.075;
+     if(cuts>float(i)+.5) groove=max(groove,1.-smoothstep(.002,.006,abs(st.x+.29*st.y-line)));
+   }
+   float fat=fbm(st*vec2(39.,92.)+steak*25.);
+   float marks=smoothstep(.57,.93,cos(174.53*st.x+.52*fat))*smoothstep(.36,1.,heat);
+   vec3 meat=mix(vec3(.93,.31,.16),vec3(.86,.14,.133),steak);
+   meat=mix(meat,vec3(1.,.76,.55),smoothstep(.59,.77,fat)*(.25+.7*steak));
+   meat=mix(meat,vec3(.68,.27,.078)*(.71+.67*fat),smoothstep(.08,1.1,heat));
+   meat*=1.-marks*.68;
+   meat=mix(meat,vec3(.23,.043,.018),groove*.89);
+   meat=mix(meat,vec3(.082,.064,.052),smoothstep(1.48,2.1,heat+fat*.14));
+   col=meat*(light+vec3(.38,.28,.22))*(.84+.28*noise(st*380.));
+   col+=vec3(.34,.24,.14)*pow(sat(dot(refl,normalize(vec3(.2,.8,-.4)))),16.)*(1.-marks);
+ }else if(k==20){
    float bark=fbm(st*vec2(12.,68.))+.11*noise(st*231.);
    col=mix(vec3(.094,.06,.042),vec3(.45,.32,.21),smoothstep(.28,.78,bark))*light;
  }else if(k==22){
@@ -364,7 +383,12 @@ vec3 shade(){
      col=mix(col,oily,sat(oil.w*bloom));
      col+=oil.rgb*.12*fbm(o*90.+T*.5)*oil.w*(1.-airflow.z*.5);
    }
- }else if(k==7||k==30){
+ }else if(k==30){
+   float hem=min(st.y,1.-st.y);
+   float stripe=step(.041,hem)-step(.069,hem)+step(.081,hem)-step(.094,hem);
+   vec3 cotton=mix(vec3(.99,.936,.852),vec3(.11,.35,.37),stripe);
+   col=cotton*(light+.085)*(.8+.24*noise(st*vec2(215.,390.)))*(.66+.34*abs(n.z));
+ }else if(k==7){
    col=vec3(.99,.936,.852)*light*id.y*(.88+.23*gr)*(.58+.42*sat(n.y+.39));
  }else if(k==8){col=vec3(.26,.36,.117)*light*id.y*(.56+.57*sat(n.y));
  }else if(k==9){col=eye.y<-.42?atmosphere(vec3(0.)):exterior(normalize(P-eye));

@@ -1,3 +1,5 @@
+import { towel } from './towel'
+import { kitchen } from './barbecue'
 import { Batch, Surface as S, V, pi } from './geometry'
 import { dimensions, type Config } from './model'
 import type { yard } from './levels'
@@ -84,34 +86,14 @@ function shape(item: Item) {
       cyl(0, 0.025, 0, 0.175, 0.038, cloth, 0.52)
       cyl(0, 0.229, 0, 0.011, 0.049, cloth)
       break
-    case 'towel':
-      for (let j = 0; j < 26; j++) {
-        const start = g.vertices
-        for (const y of [j / 26, (j + 1) / 26])
-          for (const sign of [-1, 1]) {
-            const p = new V(
-              sign * (0.028 + 0.179 * Math.min(1, y * 3)),
-              y * 0.58,
-              0.017 * Math.sin(16 * y + sign),
-            )
-            g.vertex(
-              p,
-              new V(0, 0.16, -1),
-              sign,
-              y,
-              S.Cloth,
-              [3, 21, 23].includes(j) ? 0.47 : 1,
-            )
-          }
-        g.quad(start, 2)
-      }
-      break
     case 'beer':
       cyl(0, 0, 0, 0.041, 0.19, S.Tint)
       cyl(0, 0.114, 0, 0.041, 0.046, S.Tint, 1, 0.017)
       cyl(0, 0.166, 0, 0.017, 0.065, S.Tint)
       g.paint(0, [0.48, 0.21, 0.045])
-      cyl(0, 0.2, 0, 0.019, 0.012, S.Brass)
+      cyl(0, 0.2, 0, 0.019, 0.009, S.Tint)
+      g.paint(0, [0.47, 0.22, 0.061])
+      cyl(0, 0.205, 0, 0.014, 0.002, S.Steel, 0.25)
       cyl(0, 0, 0, 0.0415, 0.081, cloth)
       for (const y of [-0.034, 0.034]) cyl(0, y, 0, 0.042, 0.006, S.Brass)
       g.oval(0, 0, -0.041, 0.019, 0.023, 0.003, S.Leaf)
@@ -153,6 +135,7 @@ export function equipment(
     hat: new V(-w + 0.21, 1.53, rear + 2.55),
     towel: new V(-w + 0.4, 0.93, 0.14),
   }
+  const grill = kitchen(c, land, m)
   const rack = new Batch()
   rack.box(-w + 0.075, 1.53, rear + 1.81, 0.085, 0.106, 1.93, S.Wood)
   for (const name of ['fan', 'hat', 'whisk'] as const) {
@@ -175,10 +158,11 @@ export function equipment(
     S.Brass,
   )
   const mounts = rack.build('pegs and pack', m)
+  const cloth = c.towels ? towel(m) : undefined
   const items = (Object.keys(homes) as Item[])
     .filter((key) => key !== 'towel' || c.towels)
     .map((key) => {
-      const mesh = shape(key).build(key, m)
+      const mesh = key === 'towel' ? cloth!.mesh : shape(key).build(key, m)
       const home = homes[key]
       mesh.position.copyFrom(home)
       const rotation = new V(
@@ -190,6 +174,50 @@ export function equipment(
       if (key === 'towel') mesh.setEnabled(false)
       return { key, home, mesh, rotation }
     })
+  const lid = new Batch()
+  lid.cyl(0, 0, 0, 0.021, 0.012, S.Brass, 1.5)
+  for (let i = 0; i < 18; i++)
+    lid.cyl(
+      0.021 * Math.sin((i * pi) / 9),
+      -0.002,
+      0.021 * Math.cos((i * pi) / 9),
+      0.002,
+      0.01,
+      S.Brass,
+      1,
+      0.002,
+      true,
+      5,
+    )
+  const cap = lid.build('crown cap', m)
+  const beer = items.find((i) => i.key === 'beer')!.mesh
+  cap.parent = beer
+  cap.position.y = 0.21
+  const brew = new Batch()
+  brew.cyl(0, 0.09, 0, 0.0413, 0.18, S.Tint)
+  brew.paint(0, [0.886, 0.361, 0.038])
+  const liquid = brew.build('amber lager', m)
+  liquid.position.y = -0.093
+  liquid.parent = beer
+  const bubbles = new Batch()
+  bubbles.cyl(0, 0, 0, 0.0416, 0.008, S.Fabric)
+  for (let i = 0; i < 46; i++)
+    bubbles.oval(
+      0.04 * Math.sin(i),
+      bubbles.rnd() * 0.008,
+      0.04 * Math.cos(i),
+      0.003,
+      0.004,
+      0.003,
+      S.Fabric,
+      1,
+      0,
+      0,
+      0,
+      6,
+    )
+  const foam = bubbles.build('foam', m)
+  foam.parent = beer
   const pad = new Batch()
   pad.box(0, 0, 0, 0.517, 0.021, 0.372, S.Fabric)
   for (const i of [-1, 1])
@@ -199,10 +227,16 @@ export function equipment(
   mat.setEnabled(false)
   return {
     mat,
+    prepare: grill.prepare,
+    cloth,
+    cap,
+    liquid,
+    foam,
     items,
     dispose() {
       items.forEach((item) => item.mesh.dispose())
       mat.dispose()
+      grill.dispose()
       mounts.dispose()
     },
   }

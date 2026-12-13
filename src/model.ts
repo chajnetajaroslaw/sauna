@@ -1,3 +1,4 @@
+import { type Meal } from './cooking.ts'
 import {
   ingredients,
   ingredient,
@@ -372,7 +373,33 @@ export class Sauna {
   fire = 0
   breeze = 0
   smoke = 0
+  appetite = { fullness: 1, poison: 0 }
+  get pace() {
+    return (
+      (this.appetite.poison ? 0.68 : 1) *
+      (this.appetite.fullness < 0.18 ? 0.75 : 1)
+    )
+  }
+  bite(meal: Meal, c: Config) {
+    if (this.paused || !meal.bites) return
+    meal.bites--
+    if (!c.realistic) return
+    const a = this.appetite
+    if (meal.state !== 'Ready')
+      a.poison = Math.max(a.poison, meal.state === 'Burnt' ? 20 : 36)
+    else
+      a.fullness = Math.min(
+        1,
+        a.fullness + (meal.kind === 'steak' ? 0.16 : 0.13),
+      )
+  }
+  grill: (Meal | null)[] = [null, null]
   towelSeat = -1
+  cookingPower(i: number) {
+    return i === 0
+      ? clamp((this.stones - 64) / 104, 0, 1.45)
+      : clamp((this.tubHeat - 0.12) * 1.32)
+  }
   get incapacitated() {
     return this.blackout > 0 || !!this.death
   }
@@ -473,6 +500,23 @@ export class Sauna {
       : 1
     this.distress =
       c.airRisk && !this.outdoors ? clamp((0.81 - this.oxygen) * 1.26) : 0
+    this.grill.forEach((meal, i) => {
+      if (!meal) return
+      const power = this.cookingPower(i)
+      meal.cook(dt, power)
+      if (!i && !meal.flight && power) {
+        const id = meal.state === 'Burnt' ? 'char' : meal.kind
+        this.aromas[id] = Math.min(
+          1,
+          (this.aromas[id] || 0) + dt * power * 0.078,
+        )
+      }
+    })
+    if (c.realistic) {
+      const a = this.appetite
+      a.fullness = Math.max(0, a.fullness - (dt / 390) * (a.poison ? 2 : 1))
+      a.poison = Math.max(0, a.poison - dt)
+    }
     const danger =
       this.cold > 0.96
         ? 'Exposure'
@@ -480,12 +524,21 @@ export class Sauna {
           ? 'Cabin fire'
           : this.distress > 0.93
             ? 'Suffocation'
-            : ''
+            : !this.appetite.fullness
+              ? 'Starvation'
+              : ''
     this.injury =
       c.realistic && c.fatalRisk
         ? clamp(
             this.injury +
-              dt * (danger ? (danger === 'Suffocation' ? 0.34 : 0.145) : -0.22),
+              dt *
+                (danger
+                  ? danger === 'Suffocation'
+                    ? 0.34
+                    : danger === 'Starvation'
+                      ? 0.016
+                      : 0.145
+                  : -0.22),
           )
         : 0
     if (this.injury >= 1 && danger) {
@@ -686,7 +739,7 @@ export class Sauna {
   /** Add one unit (a drop) of an additive to the bucket. */
   dose(id: string, amount = 1) {
     const item = ingredient(id)
-    if (!item || this.paused) return false
+    if (!item || item.kind !== 'oil' || this.paused) return false
     if (this.water <= 0) return false
     switch (item.kind) {
       case 'oil':

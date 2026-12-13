@@ -1258,3 +1258,13 @@ iframe {
     max-width: 92vw;
   }
 }
+
+#swing.cutting{
+ z-index:6;
+  top:calc(50% - 112px);
+  width:min(240px,66vw);
+  background:linear-gradient(to right,#281909d9 calc(var(--mark) - 10.5%),#ffb654 calc(var(--mark) - 10.5%) calc(var(--mark) + 10.5%),#281909d9 calc(var(--mark) + 10.5%));
+}
+@media (max-width:680px){
+  .walkButtons button {max-width:52vw; white-space: normal}
+}

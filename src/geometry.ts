@@ -39,6 +39,7 @@ export enum Surface {
   Cloth,
   Ember,
   Ice,
+  Meat,
 }
 export class Batch {
   pos: number[] = []
@@ -322,7 +323,7 @@ export class Batch {
   get vertices() {
     return this.pos.length / 3
   }
-  build(name: string, m: Material) {
+  build(name: string, m: Material, dynamic = false) {
     const mesh = new Mesh(name, m.getScene()),
       data = new VertexData()
     data.positions = this.pos
@@ -330,7 +331,7 @@ export class Batch {
     data.indices = this.idx
     data.uvs = this.uv
     data.colors = this.color
-    data.applyToMesh(mesh)
+    data.applyToMesh(mesh, dynamic)
     mesh.material = m
     mesh.isPickable = false
     return mesh

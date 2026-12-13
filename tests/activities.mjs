@@ -150,7 +150,7 @@ try {
   await use()
   await aim([4, -5.15], [3.97, 0.97, -6.38], /Take Beer/)
   await use()
-  await aim([4, -5.15], [4, 2, -5.7], /Sip beer/)
+  await aim([4, -5.15], [4, 2, -5.7], /Pop bottle cap/)
   await use()
   await key('q')
   await aim([4, -5.15], [4.445, 0.903, -6.38], /Take Cigarette/)
