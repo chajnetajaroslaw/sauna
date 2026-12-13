@@ -1,0 +1,7 @@
+node_modules/
+dist/
+checks/
+*.log
+*.jpg
+!preview.jpg
+.claude/

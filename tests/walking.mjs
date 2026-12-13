@@ -1,0 +1,72 @@
+import {chromium} from 'playwright'
+import assert from 'node:assert/strict'
+const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']})
+const page=await browser.newPage({viewport:{width:980,height:636}})
+const errors=[]
+page.on('pageerror',e=>{errors.push(e);console.log(e.message)})
+page.on('console',m=>{if(m.type()==='error')console.log(m.text().slice(-800))})
+try{
+  await page.route('**/src/main.ts*',async route=>{
+    const response=await route.fetch()
+    await route.fulfill({response,body:(await response.text())+'\nwindow.qa={c,s,view};'})
+  })
+  await page.route('**/src/view.ts*',async route=>{
+    const response=await route.fetch()
+    const body=(await response.text()).replace('cam.minZ =','window.cam=cam;cam.minZ =')
+      .replace('Math.min(0.12,','Math.min(1/60,')
+    await route.fulfill({response,body})
+  })
+  await page.goto('http://localhost:5173/')
+  await page.waitForSelector('#loading',{state:'detached',timeout:60000})
+  const snap=async(name)=>{
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+    await page.screenshot({path:'checks/'+name+'.jpg',quality:94,timeout:60000})
+    console.log(name)
+  }
+  await snap('entry')
+  const get=()=>page.evaluate(()=>[cam.position.x,cam.position.z,qa.view.seat])
+  const origin=await get()
+  console.log(origin)
+  for(const [key,axis,delta] of [['w',1,1],['s',1,-1],['a',0,-1],['d',0,1]]){
+    await page.keyboard.press('v')
+    await page.keyboard.down(key)
+    await page.waitForFunction(([axis,delta,start])=>delta*((axis?cam.position.z:cam.position.x)-start)>.01,[axis,delta,origin[axis]],{timeout:30000})
+    await page.keyboard.up(key)
+    console.log(key,await get())
+  }
+  await page.keyboard.press('c')
+  assert.ok((await get())[2]>=0)
+  await page.keyboard.down('w')
+  await page.waitForFunction(()=>qa.view.seat<0)
+  await page.keyboard.up('w')
+  console.log('stood up',await get())
+  await page.evaluate(()=>cam.position.set(1.09,1.44,.76))
+  await page.waitForFunction(()=>cam.position.z<0)
+  assert.deepEqual(await get(),origin)
+  await page.keyboard.press('c')
+  await page.locator('footer [data-a=unstuck]').click()
+  assert.deepEqual(await get(),origin)
+  await page.keyboard.press('c')
+  await page.keyboard.press('u')
+  assert.deepEqual(await get(),origin)
+  console.log('Recovery passed')
+  await page.evaluate(()=>{qa.c.hour=15.45;qa.c.speed=0;cam.position.set(-.58,1.44,.66);cam.rotation.set(-.12,0,0)})
+  await snap('window')
+  await page.evaluate(()=>{
+    cam.position.set(.55,1.44,-.64)
+    cam.setTarget(cam.position.clone().set(1.09,.61,.41))
+    const {s,c}=qa
+    s.act('wood',c)
+    for(let i=0;i<100;i++)s.step(1/60,c)
+    s.act('light',c)
+    for(let i=0;i<2600;i++)s.step(1/60,c)
+  })
+  await page.mouse.move(490,318)
+  await page.waitForSelector('#stoveInfo',{state:'visible',timeout:50000})
+  await snap('overview')
+  await page.mouse.move(150,90)
+  await page.waitForSelector('#stoveInfo',{state:'hidden',timeout:50000})
+  await snap('interior')
+  assert.equal(errors.length,0)
+  console.log('Movement, bench exits, Unstuck and hover passed')
+}finally{await browser.close()}
