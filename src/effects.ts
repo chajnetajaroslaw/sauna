@@ -424,8 +424,10 @@ export class Effects {
         d.pos.x,
         d.pos.y,
         d.pos.z,
-        0.0055,
-        0.0075 + Math.abs(d.vel.y) * 0.004,
+        d.id === 'beer' ? 0.011 : 0.0055,
+        d.id === 'beer'
+          ? 0.015 + Math.abs(d.vel.y) * 0.0065
+          : 0.0075 + Math.abs(d.vel.y) * 0.004,
         -4,
         0.95,
       )

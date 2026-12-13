@@ -135,7 +135,10 @@ export function createView(
     smokeCamPitch = 0,
     smokeCamRoll = 0
   const keys = new Set<string>(),
-    hands = createHands(cam, m, s, c, sound, glass, effects),
+    hands = createHands(cam, m, s, c, sound, glass, effects, (x, z, p, r) => {
+      prints.paintPee(x, z, p, r)
+      prints.flushDirty()
+    }),
     pee = new PeeSystem(),
     stick = { x: 0, z: 0 }
   let lastPee: PeeStepResult = {
@@ -1028,15 +1031,13 @@ export function createView(
   }
   return {
     kneel() {
-      if (
-        s.bathing ||
-        s.swimming ||
-        s.incapacitated ||
-        s.paused ||
-        !hands.active
-      )
+      if (s.swimming || s.incapacitated || s.paused || !hands.active) return
+      // C doubles as "get up": climb out of the tub, or stand up off a bench.
+      if (s.bathing) return hands.leaveTub()
+      if (seat >= 0) {
+        sit(-1)
         return
-      if (seat >= 0) sit(-1)
+      }
       s.kneeling = !s.kneeling
       sound.burst(640, 0.32, 0.115)
     },

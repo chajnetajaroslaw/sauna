@@ -190,6 +190,8 @@ type Dropped = {
   rest: boolean
   meal?: Meal
   beer?: boolean
+  /** Liquid left in a thrown bottle (0..1) — spills as stains, steam or aroma when it shatters. */
+  beerLevel?: number
   debris?: number
   cigarette?: {
     burn: number
@@ -209,6 +211,7 @@ export function createHands(
   sound: Sound,
   glass: Glass,
   effects: Effects,
+  paintSnow?: (x: number, z: number, power?: number, radius?: number) => void,
 ) {
   const {
     grip,
@@ -231,17 +234,18 @@ export function createHands(
   const kitchen = cooktop(m)
   const smoking = new Smoking()
   let meal: Meal | undefined, snack: Mesh | undefined, prep: Prep | undefined
-  let opened = false,
-    sizzle = 0,
-    beerPlaced:
-      | {
-          pos: V
-          yaw: number
-          opened: boolean
-          level: number
-          outdoors: boolean
-        }
-      | undefined
+  let sizzle = 0
+  /** Per-hand bottle state: 'right' is the `holding` slot, 'left' the `offhand` slot. */
+  type BeerHand = { opened: boolean; level: number; emptyNotified: boolean }
+  const freshBeer = (): BeerHand => ({
+    opened: false,
+    level: 1,
+    emptyNotified: false,
+  })
+  let rightBeer = freshBeer(),
+    leftBeer = freshBeer()
+  const beerOf = (hand: 'right' | 'left') =>
+    hand === 'right' ? rightBeer : leftBeer
   function displayFood() {
     snack?.dispose()
     snack = undefined
@@ -341,14 +345,18 @@ export function createHands(
     beerSloshX = 0,
     beerSloshZ = 0,
     beerFoam = 0.25,
-    beerLevel = 1,
     beerDrinkHeld = false,
     beerDrinkSide: 'right' | 'left' | '' = '',
     beerQuickSip = 0,
     beerPose = 0,
     beerGlugAcc = 0,
     beerPullAmount = 0,
-    beerEmptyNotified = false,
+    beerSpilling = false,
+    beerSpillHeld = false,
+    beerSpillTap = 0,
+    beerSpillPose = 0,
+    beerSpillAcc = 0,
+    lastSpillNote = -10,
     lastAlcoholStage = '',
     lastTransfer = 0,
     swing = -1,
@@ -390,8 +398,9 @@ export function createHands(
             : ''
   const hasCat = (cat: 'beer' | 'cigarette' | 'matches' | 'meat') =>
     categoryOf(holding) === cat || categoryOf(offhand) === cat
+  // A second beer may join the first (double-fisting); other categories stay one per pair.
   const canPairWith = (cat: 'beer' | 'cigarette' | 'matches' | 'meat') =>
-    isConsumable(holding) && !offhand && !hasCat(cat)
+    isConsumable(holding) && !offhand && (cat === 'beer' || !hasCat(cat))
   const hasBeer = () => holding === 'beer' || offhand === 'beer'
   const hasMatches = () => holding === 'matches' || offhand === 'matches'
   let announce = (msg: string) => {},
@@ -426,6 +435,10 @@ export function createHands(
   }
   function promoteOffhand() {
     if (holding || !offhand) return
+    if (offhand === 'beer') {
+      rightBeer = leftBeer
+      leftBeer = freshBeer()
+    }
     holding = offhand
     offhand = ''
     age = 0.22
@@ -445,6 +458,10 @@ export function createHands(
       meal = undefined
       displayFood()
     }
+    if (holding === 'beer') {
+      rightBeer = freshBeer()
+      beerSpilling = false
+    }
     holding = ''
     gesture = ''
     gestureAge = 10
@@ -461,6 +478,7 @@ export function createHands(
       meal = undefined
       displayFood()
     }
+    if (offhand === 'beer') leftBeer = freshBeer()
     offhand = ''
     leftGesture = ''
     leftGestureAge = 10
@@ -477,6 +495,9 @@ export function createHands(
     s.unscoop()
     holding = ''
     offhand = ''
+    rightBeer = freshBeer()
+    leftBeer = freshBeer()
+    beerSpilling = false
     swing = -1
     gesture = ''
     gestureAge = 10
@@ -497,8 +518,9 @@ export function createHands(
     roundReady = true
     strikeAge = 5
     impact = undefined
-    beerPlaced = undefined
-    beerLevel = 1
+    s.clearBeers()
+    rightBeer = freshBeer()
+    leftBeer = freshBeer()
     beerFill = 1
     beerDrinkHeld = false
     beerDrinkSide = ''
@@ -506,7 +528,9 @@ export function createHands(
     beerPose = 0
     beerGlugAcc = 0
     beerPullAmount = 0
-    beerEmptyNotified = false
+    beerSpilling = false
+    beerSpillPose = 0
+    beerSpillAcc = 0
     lastAlcoholStage = ''
     doorPass = undefined
     kitchen.clear()
@@ -559,35 +583,31 @@ export function createHands(
     }
     if (!s.carried) holding = ''
   }
-  function pickup(item: string) {
+  function pickup(item: string, beer?: BeerHand) {
     const adding = holding === 'log' && item === 'log'
     if (item === 'log') {
       if (s.carried >= 4) return announce('Arms full · four logs')
       s.carried++
     }
     if (item === 'towel') props?.gear.cloth?.reset()
-    if (item === 'beer') {
+    const incoming = item === 'beer' ? { ...(beer ?? freshBeer()) } : undefined
+    if (incoming) {
+      incoming.emptyNotified = incoming.level <= 0.004
       beerDrinkHeld = false
       beerQuickSip = 0
       beerPose = 0
       beerPullAmount = 0
-      if (beerPlaced) {
-        beerLevel = beerPlaced.level
-        opened = beerPlaced.opened
-        beerEmptyNotified = beerLevel <= 0.004
-        beerPlaced = undefined
-      } else {
-        beerLevel = 1
-        opened = false
-        beerEmptyNotified = false
-      }
-      beerFill = beerLevel
+      beerSpilling = false
     }
     const cat = categoryOf(item)
     if (cat && canPairWith(cat)) {
       // Dual-wielding two consumables! Cigarette always takes right hand so
       // LMB/RMB smoke controls stay unified; the paired beer/meat/matches moves to left hand.
       if (item === 'cigarette') {
+        if (holding === 'beer') {
+          leftBeer = rightBeer
+          rightBeer = freshBeer()
+        }
         offhand = holding
         holding = 'cigarette'
         smoking.pickup()
@@ -604,6 +624,7 @@ export function createHands(
       } else {
         offhand = item
         leftAge = 0
+        if (incoming) leftBeer = incoming
         if (holding === 'cigarette') {
           announce(
             item === 'matches'
@@ -632,6 +653,10 @@ export function createHands(
     }
     if (item === 'matches') {
       announce('Matches · Light stoves or cigarettes · Q put back')
+    }
+    if (incoming) {
+      rightBeer = incoming
+      beerFill = incoming.level
     }
     holding = item
     match = false
@@ -817,6 +842,8 @@ export function createHands(
     }
   }
   function leaveTub() {
+    if (!s.bathing) return
+    beerSpilling = false
     s.bathing = false
     cam.position.copyFrom(tubExit)
     sound.burst(775, 0.84, 0.42)
@@ -937,16 +964,16 @@ export function createHands(
         )
       : holding === 'beer'
         ? offer(
-            !opened
+            !rightBeer.opened
               ? 'Pop bottle cap'
-              : beerLevel > 0.004
+              : rightBeer.level > 0.004
                 ? beerDrinkHeld || beerQuickSip > 0
-                  ? 'Drinking · ' + Math.round(beerLevel * 100) + '%'
-                  : 'Hold LMB / E to drink · ' + Math.round(beerLevel * 100) + '%'
+                  ? 'Drinking · ' + pct(rightBeer.level)
+                  : 'Hold LMB / E to drink · ' + pct(rightBeer.level)
                 : 'Empty · G set down · Q throw',
             () => {
-              if (!opened) activity('uncap')
-              else if (beerLevel > 0.004) beerQuickDrink('right')
+              if (!rightBeer.opened) activity('uncap')
+              else if (rightBeer.level > 0.004) beerQuickDrink('right')
               else toss()
             },
           )
@@ -979,23 +1006,32 @@ export function createHands(
           : holding === 'matches'
             ? offer('Strike a match', () => strikeMatchVisual())
             : undefined
-    if (s.bathing) {
-      if (beerPlaced && (!holding || canPairWith('beer'))) {
-        add(
-          beerPlaced.pos.x,
-          beerPlaced.pos.y + 0.05,
-          beerPlaced.pos.z,
-          0.28,
-          beerPlaced.opened
-            ? beerPlaced.level > 0.004
-              ? 'Take Beer · ' + Math.round(beerPlaced.level * 100) + '%'
-              : 'Take empty bottle'
-            : 'Take Beer',
-          () => pickup('beer'),
-          2.6,
-        )
-        if (selected) return selected
+    const beerLabel = (b: { opened: boolean; level: number }) =>
+      b.opened
+        ? b.level > 0.004
+          ? 'Take Beer · ' + pct(b.level)
+          : 'Take empty bottle'
+        : 'Take Beer'
+    // Every placed bottle on this side of the cabin wall can be picked back up.
+    const offerPlacedBeers = (r: number, range: number, lift: number) => {
+      if (holding && !canPairWith('beer')) return
+      for (const b of s.placedBeers) {
+        if (b.outdoors !== s.outdoors) continue
+        add(b.x, b.y + lift, b.z, r, beerLabel(b), () => {
+          const i = s.placedBeers.indexOf(b)
+          const taken = s.takePlacedBeer(i)
+          if (taken)
+            pickup('beer', {
+              opened: taken.opened,
+              level: taken.level,
+              emptyNotified: false,
+            })
+        }, range)
       }
+    }
+    if (s.bathing) {
+      offerPlacedBeers(0.28, 2.6, 0.05)
+      if (selected) return selected
       if (hasBeer() && dir.y < -0.16) {
         return offer('Set beer on tub rim', () => putBeerDown())
       }
@@ -1247,18 +1283,28 @@ export function createHands(
       }
     }
     if (!holding || (isConsumable(holding) && !offhand)) {
+      offerPlacedBeers(0.209, 2.27, 0)
+      // Endless crate on the outside table, plus the optional indoor shelf bottle.
+      if (!holding || canPairWith('beer')) {
+        const source = s.outdoors
+          ? props?.gear.tableBeer.mesh.position
+          : c.saunaBeer
+            ? props?.gear.beerIndoor
+            : undefined
+        if (source)
+          add(source.x, source.y, source.z, 0.209, 'Take Beer', () =>
+            pickup('beer'),
+          2.27)
+      }
       for (const item of props?.gear.items ?? []) {
+        if (item.key === 'beer') continue
         const pairable =
-          (item.key === 'beer' && canPairWith('beer')) ||
           (item.key === 'cigarette' && canPairWith('cigarette')) ||
           (item.key === 'matches' && canPairWith('matches'))
         if (holding && !pairable) continue
-        const outside =
-          item.key === 'beer' && beerPlaced
-            ? beerPlaced.outdoors
-            : ['axe', 'beer', 'cigarette', 'matches'].includes(item.key)
+        const outside = ['axe', 'cigarette', 'matches'].includes(item.key)
         if (outside !== s.outdoors || item.key === 'towel') continue
-        const p = item.key === 'beer' && beerPlaced ? beerPlaced.pos : item.home
+        const p = item.home
         const hanging = item.key === 'fan' || item.key === 'whisk'
         const lightDirectly =
           item.key === 'matches' &&
@@ -1280,11 +1326,7 @@ export function createHands(
               ? s.hat
                 ? 'Hang up hat'
                 : 'Wear sauna hat'
-              : item.key === 'beer' && beerPlaced?.opened
-                ? beerPlaced.level > 0.004
-                  ? 'Take Beer · ' + Math.round(beerPlaced.level * 100) + '%'
-                  : 'Take empty bottle'
-                : 'Take ' + names[item.key],
+              : 'Take ' + names[item.key],
           () => {
             if (lightDirectly) {
               lightCigarette('matches')
@@ -1772,14 +1814,13 @@ export function createHands(
   }
   function altLabel() {
     if (s.swimming || s.transfer || s.paused || s.incapacitated) return ''
-    if (s.bathing) return holding ? 'Step out of tub' : ''
-    if (
-      getSeat() >= 0 &&
-      (meal || holding === 'beer' || holding === 'cigarette')
-    )
-      return 'Stand up'
+    // Rings and spills work anywhere — standing, seated on a bench or soaking in the tub.
     if (holding === 'cigarette')
       return smoking.lung >= 0.12 ? 'Smoke ring' : 'Blow smoke ring'
+    if (canSpill()) return 'Spill beer'
+    if (s.bathing) return holding ? 'Step out of tub' : ''
+    if (getSeat() >= 0 && (meal || holding === 'beer')) return 'Stand up'
+    if (holding === 'beer') return 'Put it down'
     if (!holding) {
       const option = target()?.alt
       if (option) return option
@@ -1820,7 +1861,13 @@ export function createHands(
     if (action === 'Step out of tub') return leaveTub()
     if (action === 'Stand up') return sit(-1)
     if (action === 'Blow smoke ring' || action === 'Smoke ring') {
-      smoking.blowRing()
+      smokeRing()
+      return
+    }
+    if (action === 'Spill beer') {
+      // A tap pours a short splash; holding R (beerSpill) keeps pouring.
+      beerSpilling = true
+      beerSpillTap = Math.max(beerSpillTap, 0.45)
       return
     }
     if (action === 'Put it down') {
@@ -1894,6 +1941,10 @@ export function createHands(
     for (const d of drops.slice()) {
       d.vel.y -= 9.81 * dt
       d.pos.addInPlace(d.vel.scale(dt))
+      if (d.id === 'beer') {
+        if (beerDropLands(d) || d.pos.y < -2) drops.splice(drops.indexOf(d), 1)
+        continue
+      }
       const r = Math.hypot(d.pos.x - bx, d.pos.z - bz)
       if (d.pos.y <= level && r < 0.19 && s.water > 0) {
         drops.splice(drops.indexOf(d), 1)
@@ -1944,10 +1995,10 @@ export function createHands(
         : 'Strike match'
     }
     if (offhand === 'beer') {
-      return !opened
+      return !leftBeer.opened
         ? 'Pop bottle cap'
-        : beerLevel > 0.004
-          ? 'Drink beer · ' + Math.round(beerLevel * 100) + '%'
+        : leftBeer.level > 0.004
+          ? 'Drink beer · ' + pct(leftBeer.level)
           : 'Put empty down'
     }
     if (meal && offhand === meal.kind) {
@@ -1965,7 +2016,8 @@ export function createHands(
     if (!down) {
       if (beerDrinkHeld && (!side || beerDrinkSide === side)) {
         beerDrinkHeld = false
-        if (beerPullAmount > 0.16 && beerLevel > 0.005) {
+        const level = beerDrinkSide ? beerOf(beerDrinkSide).level : 0
+        if (beerPullAmount > 0.16 && level > 0.005) {
           sound.burst(720, 0.24, 0.085)
           if (beerPullAmount > 0.32 && s.alcohol > 0.24) {
             sound.tone(118, 0.22, 0.042, 0.14, false, 0.04, 82)
@@ -1976,15 +2028,16 @@ export function createHands(
       return
     }
     if (!active || s.paused || s.incapacitated || !hand) return
-    if (!opened) {
+    if (!beerOf(hand).opened) {
       if (hand === 'right') activity('uncap')
       else leftActivity('uncap')
       return
     }
-    if (beerLevel <= 0.004) {
+    if (beerOf(hand).level <= 0.004) {
       announce('Empty · G set down · Q throw')
       return
     }
+    beerSpilling = false
     beerDrinkHeld = true
     beerDrinkSide = hand
     beerPullAmount = 0
@@ -1993,16 +2046,17 @@ export function createHands(
   function beerQuickDrink(side?: 'right' | 'left') {
     const hand = beerHandOf(side)
     if (!active || s.paused || s.incapacitated || !hand) return
-    if (!opened) {
+    if (!beerOf(hand).opened) {
       if (hand === 'right') activity('uncap')
       else leftActivity('uncap')
       return
     }
-    if (beerLevel <= 0.004) {
-      if (hand === 'left') putBeerDown()
+    if (beerOf(hand).level <= 0.004) {
+      if (hand === 'left') putBeerDown('left')
       else announce('Empty · G set down · Q throw')
       return
     }
+    beerSpilling = false
     beerDrinkSide = hand
     beerQuickSip = Math.max(beerQuickSip, 0.42)
     beerGlugAcc = Math.max(beerGlugAcc, 0.26)
@@ -2018,52 +2072,186 @@ export function createHands(
       return
     }
     if (offhand === 'beer') {
-      if (!opened) leftActivity('uncap')
-      else if (beerLevel > 0.004) beerQuickDrink('left')
-      else putBeerDown()
+      if (!leftBeer.opened) leftActivity('uncap')
+      else if (leftBeer.level > 0.004) beerQuickDrink('left')
+      else putBeerDown('left')
     } else if (meal && offhand === meal.kind) {
       leftActivity('bite')
     }
   }
-  function putBeerDown() {
-    if (!active || s.paused || s.incapacitated || !hasBeer()) return
-    const { w, rear, southLength, seats } = dimensions(c)
+  /** Right-hand bottle is open and still has beer to pour out. */
+  function canSpill() {
+    return (
+      holding === 'beer' &&
+      rightBeer.opened &&
+      rightBeer.level > 0.004 &&
+      !s.swimming &&
+      !s.paused &&
+      !s.incapacitated
+    )
+  }
+  /** Hold R: tip the right-hand bottle forward and pour beer out (onto stones, snow, bucket…). */
+  function beerSpill(down: boolean) {
+    if (!down) {
+      beerSpillHeld = false
+      return
+    }
+    if (!active || !canSpill()) return
+    beerDrinkHeld = false
+    beerQuickSip = 0
+    beerSpillHeld = true
+    beerSpilling = true
+    beerSpillTap = Math.max(beerSpillTap, 0.3)
+  }
+  /** Throttled one-line toast for spill impacts (drops arrive ~20 per second). */
+  let lastSpillMsg = ''
+  function spillNote(msg: string) {
+    // Repeat the same line rarely; a new surface (e.g. stones after boards) takes over quickly.
+    const wait = msg === lastSpillMsg ? 2.6 : 0.9
+    if (s.time - lastSpillNote < wait) return
+    lastSpillNote = s.time
+    lastSpillMsg = msg
+    announce(msg)
+  }
+  let beerSfxAt = -10
+  function beerSfx(kind: 'sizzle' | 'splash' | 'patter') {
+    if (s.time - beerSfxAt < (kind === 'sizzle' ? 0.3 : 0.12)) return
+    beerSfxAt = s.time
+    if (kind === 'sizzle') sound.cigSizzle()
+    else if (kind === 'splash') {
+      const hz = 1100 + Math.random() * 500
+      sound.tone(hz, 0.09, 0.04, 0, false, 0.002, hz * 0.55)
+      sound.burst(3000, 0.05, 0.04)
+    } else sound.burst(2300 + Math.random() * 900, 0.04, 0.035)
+  }
+  /** Resolve one beer drop against the world; returns true when it landed (and is consumed). */
+  function beerDropLands(d: Drop) {
+    const p = d.pos
+    if (d.vel.y > 0) return false
+    const { sx, sz, bx, bz } = dimensions(c)
+    const land = yard(c.level)
+    const surf = surfaceAt(p.x, p.z)
+    if (!surf.outside) {
+      const r = Math.hypot(p.x - bx, p.z - bz)
+      if (r < 0.2 && p.y <= waterLevel() + 0.01 && p.y > 0.3) {
+        s.spillBeerInBucket(0.03)
+        beerSfx('splash')
+        spillNote('Beer in the bucket · malty löyly water')
+        return true
+      }
+      if (Math.abs(p.x - sx) < 0.5 && Math.abs(p.z - sz) < 0.46 && p.y <= 1.12) {
+        const hot = s.spillBeerOnStones(0.032, c)
+        if (hot > 0.04) {
+          effects.emitSmokePuff(
+            p.clone(),
+            new V((Math.random() - 0.5) * 0.2, 0.55 + hot * 0.4, (Math.random() - 0.5) * 0.2),
+            0.026,
+            0.2,
+            1.5,
+            0.36,
+            0.3,
+          )
+          beerSfx('sizzle')
+          spillNote('Tsssh! · Beer löyly · Steamed beer')
+        } else {
+          beerSfx('patter')
+          spillNote('Beer on cold stones')
+        }
+        return true
+      }
+      if (p.y > surf.y) return false
+      s.spillBeerIndoors(0.028, c)
+      beerSfx('patter')
+      spillNote('Beer soaks the boards · malty aroma')
+      return true
+    }
+    const { stove } = land
+    if (
+      Math.abs(p.x - stove.x) < 0.317 &&
+      Math.abs(p.z - stove.z) < 0.318 &&
+      p.y <= 0.946
+    ) {
+      const hot = s.tubLit || s.tubHeat > 0.3
+      beerSfx(hot ? 'sizzle' : 'patter')
+      if (hot)
+        effects.emitSmokePuff(p.clone(), new V(0, 0.5, 0), 0.022, 0.16, 1.2, 0.3, 0.3)
+      return true
+    }
+    if (p.y > surf.y) return false
+    if (surf.kind === 'tub' || surf.kind === 'lake') beerSfx('splash')
+    else {
+      beerSfx('patter')
+      if (surf.kind === 'ground' && paintSnow) {
+        paintSnow(p.x, p.z, 1.35, 0.135)
+        if (c.season === 0 || c.weather === 2)
+          spillNote('Golden beer stain in the snow')
+      }
+    }
+    return true
+  }
+  type SurfaceKind =
+    | 'table'
+    | 'rim'
+    | 'stump'
+    | 'tub'
+    | 'porch'
+    | 'ground'
+    | 'lake'
+    | 'bench'
+    | 'step'
+    | 'shelf'
+    | 'floor'
+  /** Top of whatever horizontal surface lies under (x, z): tables, rims, benches, snow. */
+  function surfaceAt(
+    x: number,
+    z: number,
+  ): { y: number; outside: boolean; kind: SurfaceKind } {
+    const { w, rear, southLength } = dimensions(c)
     const land = yard(c.level)
     const { table, tub, stump } = land
+    const outside = z < rear || z > 2 || Math.abs(x) > w
+    const porch = z < rear && z >= rear - 1.98 && Math.abs(x) < w + 0.21
+    if (outside) {
+      if (Math.abs(x - table.x) <= 0.74 && Math.abs(z - table.z) <= 0.31)
+        return { y: 0.8735, outside: true, kind: 'table' }
+      const distTub = Math.hypot(x - tub.x, z - tub.z)
+      if (distTub >= 0.88 && distTub <= 1.12)
+        return { y: 1.02, outside: true, kind: 'rim' }
+      if (distTub < 0.88) return { y: 0.85, outside: true, kind: 'tub' }
+      if (!roundReady && Math.hypot(x - stump.x, z - stump.z) < 0.25)
+        return { y: 0.57, outside: true, kind: 'stump' }
+      if (porch) return { y: 0, outside: true, kind: 'porch' }
+      const h = ground(land, x, z)
+      return h > waterline
+        ? { y: h, outside: true, kind: 'ground' }
+        : { y: waterline + 0.02, outside: true, kind: 'lake' }
+    }
+    // Front ledge of the indoor log rack, where the matches (and optional beer) live.
+    if (Math.abs(x - (w - 0.29)) <= 0.3 && Math.abs(z - (rear + 0.556)) <= 0.408)
+      return { y: 0.872, outside: false, kind: 'shelf' }
+    // Indoor sauna benches & floor
+    if (
+      x < -w + 0.76 ||
+      (c.layout > 0 && x < w - 1.7 && z > 1.24) ||
+      (c.layout > 1 &&
+        x > -w + 0.73 &&
+        x < -w + 0.73 + southLength &&
+        z < rear + 0.76)
+    )
+      return { y: 0.79, outside: false, kind: 'bench' }
+    if (x < -w + 1.14 || (c.layout > 0 && x < w - 1.7 && z > 0.81))
+      return { y: 0.397, outside: false, kind: 'step' }
+    return { y: 0, outside: false, kind: 'floor' }
+  }
+  function putBeerDown(side?: 'right' | 'left') {
+    if (!active || s.paused || s.incapacitated || !hasBeer()) return
+    const hand: 'right' | 'left' =
+      side && beerHandOf(side) ? side : offhand === 'beer' ? 'left' : 'right'
+    const placing = beerOf(hand)
+    const { seats } = dimensions(c)
+    const { tub } = yard(c.level)
     const eye = cam.position
     const dir = cam.getDirection(V.Forward())
-    const surfaceAt = (x: number, z: number) => {
-      const outside = z < rear || z > 2 || Math.abs(x) > w
-      const porch = z < rear && z >= rear - 1.98 && Math.abs(x) < w + 0.21
-      if (outside) {
-        if (
-          Math.abs(x - table.x) <= 0.74 &&
-          Math.abs(z - table.z) <= 0.31
-        )
-          return { y: 0.8735, outside: true }
-        const distTub = Math.hypot(x - tub.x, z - tub.z)
-        if (distTub >= 0.88 && distTub <= 1.12) return { y: 1.02, outside: true }
-        if (!roundReady && Math.hypot(x - stump.x, z - stump.z) < 0.25)
-          return { y: 0.57, outside: true }
-        return {
-          y: porch ? 0 : Math.max(waterline + 0.02, ground(land, x, z)),
-          outside: true,
-        }
-      }
-      // Indoor sauna benches & floor
-      if (
-        x < -w + 0.76 ||
-        (c.layout > 0 && x < w - 1.7 && z > 1.24) ||
-        (c.layout > 1 &&
-          x > -w + 0.73 &&
-          x < -w + 0.73 + southLength &&
-          z < rear + 0.76)
-      )
-        return { y: 0.79, outside: false }
-      if (x < -w + 1.14 || (c.layout > 0 && x < w - 1.7 && z > 0.81))
-        return { y: 0.397, outside: false }
-      return { y: 0, outside: false }
-    }
     let px = eye.x,
       pz = eye.z,
       py = 0,
@@ -2091,7 +2279,7 @@ export function createHands(
       let found = false
       const planes = s.outdoors
         ? [1.02, 0.8735, 0.57, 0]
-        : [0.79, 0.397, 0]
+        : [0.872, 0.79, 0.397, 0]
       if (dir.y < -0.05) {
         for (const h of planes) {
           const dist = (h - eye.y) / dir.y
@@ -2099,7 +2287,7 @@ export function createHands(
           const hx = eye.x + dir.x * dist
           const hz = eye.z + dir.z * dist
           const surf = surfaceAt(hx, hz)
-          if (Math.abs(surf.y - h) < 0.06) {
+          if (surf.kind !== 'tub' && Math.abs(surf.y - h) < 0.06) {
             px = hx
             pz = hz
             py = surf.y
@@ -2115,7 +2303,16 @@ export function createHands(
         else flat.normalize()
         px = eye.x + flat.x * 0.78
         pz = eye.z + flat.z * 0.78
-        const surf = surfaceAt(px, pz)
+        let surf = surfaceAt(px, pz)
+        if (surf.kind === 'tub') {
+          // Never sink a bottle in the tub: stand it on the nearest rim instead.
+          const out = new V(px - tub.x, 0, pz - tub.z)
+          if (out.length() < 0.01) out.set(0, 0, 1)
+          out.normalize().scaleInPlace(1.01)
+          px = tub.x + out.x
+          pz = tub.z + out.z
+          surf = surfaceAt(px, pz)
+        }
         py = surf.y
         isOutside = surf.outside
       }
@@ -2124,18 +2321,24 @@ export function createHands(
     beerQuickSip = 0
     beerPose = 0
     beerPullAmount = 0
-    beerPlaced = {
-      pos: new V(px, py + 0.095, pz),
+    if (hand === 'right') beerSpilling = false
+    const placed = s.placeBeer({
+      x: px,
+      y: py + 0.095,
+      z: pz,
       yaw: cam.rotation.y,
-      opened,
-      level: beerLevel,
+      opened: placing.opened,
+      level: placing.level,
       outdoors: isOutside,
-    }
-    if (offhand === 'beer') clearOffhandOnly()
+    })
+    if (hand === 'left') clearOffhandOnly()
     else clearRightOnly()
     sound.tone(1160, 0.09, 0.032, 0, false, 0.003, 880)
     sound.burst(540, 0.085, 0.14)
-    announce(s.bathing ? 'Set beer on tub rim' : 'Put beer down')
+    announce(
+      (s.bathing ? 'Set beer on tub rim' : 'Put beer down') +
+        (placed === 'evicted' ? ' · oldest bottle cleared' : ''),
+    )
   }
   function snapCigarette(charge: number) {
     if (holding !== 'cigarette') return
@@ -2339,6 +2542,7 @@ export function createHands(
         velocity,
         meal: rightFood,
         beer,
+        beerLevel: beer ? rightBeer.level : undefined,
         spin: beer ? -10 : 8,
         rest: false,
       })
@@ -2378,6 +2582,24 @@ export function createHands(
     dropped.splice(dropped.indexOf(body), 1)
     sound.burst(water ? 790 : 4100, 0.51, 0.59)
     if (water) return
+    // Whatever beer was left splashes out: snow stain, stone löyly or indoor aroma.
+    const spilt = clamp(body.beerLevel ?? 0)
+    if (spilt > 0.01) {
+      const surf = surfaceAt(p.x, p.z)
+      if (surf.outside) {
+        if (surf.kind === 'ground')
+          paintSnow?.(p.x, p.z, 1.1 + 0.9 * spilt, 0.12 + 0.14 * spilt)
+      } else {
+        const { sx, sz } = dimensions(c)
+        if (Math.abs(p.x - sx) < 0.56 && Math.abs(p.z - sz) < 0.52 && p.y > 0.9) {
+          if (s.spillBeerOnStones(0.32 * spilt, c) > 0.04) {
+            sound.cigSizzle()
+            effects.emitSmokePuff(p.clone(), new V(0, 0.7, 0), 0.04, 0.3, 1.8, 0.45, 0.3)
+            announce('Smashed on the stones! · Beer löyly')
+          }
+        } else s.spillBeerIndoors(0.26 * spilt, c)
+      }
+    }
     for (let i = 0; i < 8; i++)
       sound.tone(
         1380 + Math.random() * 2400,
@@ -2775,27 +2997,97 @@ export function createHands(
       beerQuickSip = 0
       beerPullAmount = 0
     }
-    const beerOpen = inHand ? opened : !!beerPlaced?.opened
-    const currentBeerLevel = inHand ? beerLevel : (beerPlaced?.level ?? 1)
+    // The shared 'bottle' mesh sits in the right hand when it holds beer, else the left.
+    const primaryHand: 'right' | 'left' = holding === 'beer' ? 'right' : 'left'
+    const primary = beerOf(primaryHand)
+    const doubleBeer = holding === 'beer' && offhand === 'beer'
+    const beerOpen = inHand && primary.opened
     cap.setEnabled(!beerOpen)
     liquid.setEnabled(false)
     foam.setEnabled(false)
+    // Placed bottles (oldest first) each keep their own static fill and cap.
+    current.gear.placedBottles.forEach((bottle, i) => {
+      const b = s.placedBeers[i]
+      bottle.mesh.setEnabled(!!b)
+      if (!b) return
+      bottle.mesh.position.set(b.x, b.y, b.z)
+      bottle.mesh.rotation.set(0, b.yaw, 0)
+      bottle.setFill(b.level)
+      bottle.cap.setEnabled(!b.opened)
+    })
+    const leftBottle = current.gear.leftBeerBottle
+    leftBottle.mesh.setEnabled(doubleBeer && active)
+    if (doubleBeer) {
+      if (leftBottle.mesh.parent !== leftGrip) leftBottle.mesh.parent = leftGrip
+      leftBottle.mesh.position.set(0.042, 0, 0)
+      leftBottle.mesh.rotation.set(0, 0, 0)
+      leftBottle.setFill(leftBeer.level)
+      leftBottle.cap.setEnabled(!leftBeer.opened)
+    }
     if (beerQuickSip > 0 && !s.paused) beerQuickSip = Math.max(0, beerQuickSip - dt)
-    const activeHand = beerHandOf()
+    // Spilling (Hold R) keeps pouring while held, or for a short tap after a click.
+    if (beerSpillTap > 0 && !s.paused) beerSpillTap = Math.max(0, beerSpillTap - dt)
+    if (beerSpilling && (!canSpill() || (!beerSpillHeld && beerSpillTap <= 0)))
+      beerSpilling = false
+    const drinkHand: 'right' | 'left' | '' =
+      beerDrinkSide && beerHandOf(beerDrinkSide) ? beerDrinkSide : beerHandOf()
+    const drinking = drinkHand ? beerOf(drinkHand) : undefined
     const activelyDrinking =
-      inHand &&
-      opened &&
-      beerLevel > 0.004 &&
+      !!drinking &&
+      drinking.opened &&
+      drinking.level > 0.004 &&
+      !beerSpilling &&
       !s.paused &&
       !s.incapacitated &&
-      (beerDrinkHeld || beerQuickSip > 0) &&
-      (beerDrinkSide === '' || beerDrinkSide === activeHand)
+      (beerDrinkHeld || beerQuickSip > 0)
     beerPose +=
       ((activelyDrinking ? 1 : 0) - beerPose) *
       (1 - Math.exp(-dt * (activelyDrinking ? 9.5 : 7.5)))
-    if (activelyDrinking && beerPose > 0.42) {
-      const drain = Math.min(beerLevel, dt * 0.235)
-      beerLevel = Math.max(0, beerLevel - drain)
+    beerSpillPose +=
+      ((beerSpilling ? 1 : 0) - beerSpillPose) *
+      (1 - Math.exp(-dt * (beerSpilling ? 8 : 6)))
+    if (beerSpilling && beerSpillPose > 0.55 && dt > 0) {
+      const pourRate = 0.3 * clamp((beerSpillPose - 0.55) / 0.3)
+      rightBeer.level = Math.max(0, rightBeer.level - dt * pourRate)
+      beerSpillAcc += dt
+      const mesh = gear()?.mesh
+      if (mesh && beerSpillAcc >= 0.05) {
+        beerSpillAcc = 0
+        if (drops.length < 140) {
+          mesh.computeWorldMatrix(true)
+          const world = mesh.getWorldMatrix()
+          const mouth = V.TransformCoordinates(new V(0, 0.21, 0), world)
+          const neck = V.TransformNormal(new V(0, 1, 0), world).normalize()
+          const fwd = cam.getDirection(V.Forward())
+          drops.push({
+            pos: mouth,
+            // Splashed out like a löyly throw: the stream follows where you look, so
+            // aiming at the stones, bucket or snow from arm's length actually lands there.
+            vel: fwd
+              .scale(2.2 + Math.random() * 0.5)
+              .addInPlace(neck.scale(0.25))
+              .addInPlaceFromFloats(0, 0.55, 0)
+              .addInPlaceFromFloats(
+                (Math.random() - 0.5) * 0.12,
+                0,
+                (Math.random() - 0.5) * 0.12,
+              ),
+            id: 'beer',
+            color: [0.92, 0.62, 0.1],
+          })
+        }
+        if (Math.random() < 0.35) sound.burst(900 + Math.random() * 500, 0.07, 0.03)
+      }
+      if (rightBeer.level <= 0.004) {
+        rightBeer.level = 0
+        rightBeer.emptyNotified = true
+        beerSpilling = false
+        announce('Poured it all out · G set down · Q throw')
+      }
+    }
+    if (activelyDrinking && drinking && beerPose > 0.42) {
+      const drain = Math.min(drinking.level, dt * 0.235)
+      drinking.level = Math.max(0, drinking.level - drain)
       beerPullAmount += drain
       const abv = parseFloat(getBeerBrand(c.beerBrand).abv) || 5.5
       s.drinkBeer(drain, abv, c.peeEnabled)
@@ -2820,9 +3112,9 @@ export function createHands(
         else if (stage === 'Tipsy') announce('Getting nicely tipsy')
         else if (stage === 'Drunk') announce('Whoa, that hits the spot!')
       }
-      if (beerLevel <= 0.004 && !beerEmptyNotified) {
-        beerLevel = 0
-        beerEmptyNotified = true
+      if (drinking.level <= 0.004 && !drinking.emptyNotified) {
+        drinking.level = 0
+        drinking.emptyNotified = true
         beerDrinkHeld = false
         beerQuickSip = 0
         sound.burst(780, 0.28, 0.095)
@@ -2831,17 +3123,23 @@ export function createHands(
     } else if (!activelyDrinking && s.alcohol < 0.08) {
       lastAlcoholStage = ''
     }
-    const targetFill = inHand ? beerLevel : currentBeerLevel
+    // Live slosh/foam uniform follows the primary bottle; poses only move the hand that acts.
+    const primaryPose = drinkHand === primaryHand ? beerPose : 0
+    const primarySpill = primaryHand === 'right' ? beerSpillPose : 0
+    const targetFill = inHand ? primary.level : 1
     beerFill += (targetFill - beerFill) * (1 - Math.exp(-dt * 12))
     const targetSloshX = inHand
       ? clamp(tilt * 1.45 + Math.sin(handTime * 6.2) * walking * 0.12, -0.85, 0.85)
       : 0
     const uncappingNow =
-      (holding === 'beer' && gesture === 'uncap' && gestureAge < 1.12) ||
-      (offhand === 'beer' && leftGesture === 'uncap' && leftGestureAge < 1.12)
+      primaryHand === 'right'
+        ? holding === 'beer' && gesture === 'uncap' && gestureAge < 1.12
+        : offhand === 'beer' && leftGesture === 'uncap' && leftGestureAge < 1.12
     const targetSloshZ = inHand
       ? clamp(
-          beerPose * 0.85 + Math.cos(handTime * 4.8) * walking * 0.08,
+          primaryPose * 0.85 -
+            primarySpill * 0.85 +
+            Math.cos(handTime * 4.8) * walking * 0.08,
           -0.85,
           0.85,
         )
@@ -2853,7 +3151,7 @@ export function createHands(
         ? 0
         : uncappingNow
           ? 1
-          : beerPose > 0.2
+          : primaryPose > 0.2 || primarySpill > 0.2
             ? 0.85
             : beerOpen
               ? 0.42
@@ -2903,14 +3201,12 @@ export function createHands(
         }
       } else {
         mesh.parent = null
-        mesh.setEnabled(key !== 'towel' && (key !== 'hat' || !s.hat))
-        if (key === 'beer' && beerPlaced) {
-          mesh.position.copyFrom(beerPlaced.pos)
-          mesh.rotation.set(0, beerPlaced.yaw, 0)
-        } else {
-          mesh.position.copyFrom(home)
-          mesh.rotation.copyFrom(rotation)
-        }
+        // The held bottle only exists in a hand; placed/table bottles have their own meshes.
+        mesh.setEnabled(
+          key !== 'towel' && key !== 'beer' && (key !== 'hat' || !s.hat),
+        )
+        mesh.position.copyFrom(home)
+        mesh.rotation.copyFrom(rotation)
       }
     }
     // Step live smoking simulation (works smoothly indoors, outdoors, seated & in hot tub).
@@ -3062,12 +3358,18 @@ export function createHands(
     leftGestureAge += dt
     const leftCrossed = (at: number) =>
       lastLeftGesture < at && leftGestureAge >= at
-    const finishUncap = () => {
-      opened = true
-      const mesh = cap.clone('popped cap', null)
+    const finishUncap = (side: 'right' | 'left') => {
+      if (!beerHandOf(side)) return
+      beerOf(side).opened = true
+      // In double-fisting the left bottle is its own mesh with its own cap.
+      const capMesh =
+        side === 'left' && holding === 'beer'
+          ? current.gear.leftBeerBottle.cap
+          : cap
+      const mesh = capMesh.clone('popped cap', null)
       mesh.parent = null
-      mesh.position.copyFrom(cap.getAbsolutePosition())
-      cap.setEnabled(false)
+      mesh.position.copyFrom(capMesh.getAbsolutePosition())
+      capMesh.setEnabled(false)
       dropped.push({
         mesh,
         velocity: cam.getDirection(new V(-0.88, 1.96, 1.43)),
@@ -3089,9 +3391,9 @@ export function createHands(
             : 'Last bite!',
       )
     }
-    if (gesture === 'uncap' && crossed(0.35)) finishUncap()
+    if (gesture === 'uncap' && crossed(0.35)) finishUncap('right')
     if (gesture === 'bite' && meal && crossed(0.54)) finishBite()
-    if (leftGesture === 'uncap' && leftCrossed(0.35)) finishUncap()
+    if (leftGesture === 'uncap' && leftCrossed(0.35)) finishUncap('left')
     if (leftGesture === 'bite' && meal && leftCrossed(0.54)) finishBite()
     if (gestureAge >= 1.12 && meal?.bites === 0 && holding === meal.kind)
       clearRightOnly()
@@ -3287,18 +3589,22 @@ export function createHands(
           0.28 * charge +
           0.24 * cough
       } else if (holding === 'beer') {
-        const dp = smooth(beerPose)
+        const dp = smooth(drinkHand === 'right' ? beerPose : 0)
+        const sp = smooth(beerSpillPose)
         const glugBob =
           activelyDrinking && dp > 0.4 ? Math.sin(handTime * 19) * 0.012 * dp : 0
         const drunkSway = smooth((s.alcohol - 0.25) / 0.75) * (1 - dp * 0.7)
-        const extraTilt = (1 - beerLevel) * 0.44
+        const extraTilt = (1 - rightBeer.level) * 0.44
+        // Pouring: reach forward and tip the neck down, wobbling slightly as it glugs out.
+        const pourWobble = sp > 0.5 ? Math.sin(handTime * 23) * 0.025 * sp : 0
         grip.position.addInPlaceFromFloats(
-          -0.132 * dp + Math.sin(handTime * 1.7) * 0.012 * drunkSway,
-          0.056 + 0.088 * dp + glugBob + Math.cos(handTime * 1.3) * 0.008 * drunkSway,
-          -0.184 * dp,
+          -0.132 * dp - 0.04 * sp + Math.sin(handTime * 1.7) * 0.012 * drunkSway,
+          0.056 + 0.088 * dp + 0.05 * sp + glugBob + Math.cos(handTime * 1.3) * 0.008 * drunkSway,
+          -0.184 * dp + 0.11 * sp,
         )
         grip.rotation.x -= (1.58 + extraTilt) * dp + glugBob * 2.2
-        grip.rotation.z += Math.sin(handTime * 1.5) * 0.04 * drunkSway
+        grip.rotation.x += (1.75 + extraTilt * 0.6) * sp + pourWobble
+        grip.rotation.z += Math.sin(handTime * 1.5) * 0.04 * drunkSway - 0.22 * sp
       } else {
         const towel = holding === 'towel'
         const spin = gesture === 'spin'
@@ -3392,11 +3698,11 @@ export function createHands(
           )
           leftGrip.rotation.z -= 0.18 * leftPulse - 0.32 * kick
         } else {
-          const dp = smooth(beerPose)
+          const dp = smooth(drinkHand === 'left' ? beerPose : 0)
           const glugBob =
             activelyDrinking && dp > 0.4 ? Math.sin(handTime * 19) * 0.012 * dp : 0
           const drunkSway = smooth((s.alcohol - 0.25) / 0.75) * (1 - dp * 0.7)
-          const extraTilt = (1 - beerLevel) * 0.44
+          const extraTilt = (1 - leftBeer.level) * 0.44
           leftGrip.position.addInPlaceFromFloats(
             0.132 * dp + Math.cos(handTime * 1.6) * 0.012 * drunkSway,
             0.056 + 0.088 * dp + glugBob + Math.sin(handTime * 1.2) * 0.008 * drunkSway,
@@ -3508,16 +3814,23 @@ export function createHands(
       doorPass = undefined
     },
     smokeState,
+    leaveTub,
+    beerSpill,
+    canSpill,
     beerState() {
+      const primary = beerOf(holding === 'beer' ? 'right' : 'left')
       return {
         active: hasBeer(),
         fill: beerFill,
-        level: beerLevel,
-        opened,
+        level: primary.level,
+        opened: primary.opened,
+        count: (holding === 'beer' ? 1 : 0) + (offhand === 'beer' ? 1 : 0),
+        leftLevel: holding === 'beer' && offhand === 'beer' ? leftBeer.level : -1,
+        spilling: beerSpilling,
         drinking:
           hasBeer() &&
-          opened &&
-          beerLevel > 0.004 &&
+          primary.opened &&
+          primary.level > 0.004 &&
           (beerDrinkHeld || beerQuickSip > 0),
         pose: beerPose,
         sloshX: beerSloshX,

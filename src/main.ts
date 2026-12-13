@@ -47,6 +47,9 @@ import {
   UtensilsCrossed,
   Square,
   Sparkles,
+  Star,
+  ListMusic,
+  Beer,
   type IconNode,
 } from 'lucide'
 import {
@@ -70,6 +73,16 @@ import { splitImpact } from './model'
 import { createView } from './view'
 import { describe } from './infusions'
 import { Sound, tracks, youtubeSource } from './audio'
+import {
+  YT_STORE,
+  forget,
+  isFavourite,
+  readHistory,
+  remember,
+  toggleFavourite,
+  ytInfo,
+  ytLabel,
+} from './ythistory'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T
 const icon = (i: IconNode, size = 20) =>
@@ -97,6 +110,18 @@ const save = () => {
   } catch {}
 }
 const view = createView($<HTMLCanvasElement>('room'), c, s, sound)
+let ytHistory = (() => {
+  try {
+    return readHistory(localStorage.getItem(YT_STORE))
+  } catch {
+    return readHistory(null)
+  }
+})()
+const saveYt = () => {
+  try {
+    localStorage.setItem(YT_STORE, JSON.stringify(ytHistory))
+  } catch {}
+}
 const hud = $('hud'),
   panel = $('panel'),
   video = $('video')
@@ -461,6 +486,7 @@ function contents(kind: string): [string, string] {
           sw('motion', 'Breathing motion') +
           sw('saunaGrate', 'Sauna stove cooking grate (ruszt)') +
           sw('saunaCigarettes', 'Cigarette pack inside sauna') +
+          sw('saunaBeer', 'Beer inside sauna') +
           sw('peeEnabled', 'Bladder & peeing') +
           sw('speaker', 'JBL-inspired sauna speaker') +
           sw('requireMatches', 'Require matches in hand to light ovens') +
@@ -532,39 +558,34 @@ function contents(kind: string): [string, string] {
       ) =>
         btn(
           'switch-' + key,
-          `<div class="fitTop">${icon(i, 18)}<span class="fitPill">${c[key] ? 'On' : 'Off'}</span></div><b>${label}</b><small>${sub}</small>`,
+          `<div class="fitIcon">${icon(i, 17)}</div><div class="fitText"><b>${label}</b><small>${sub}</small></div><div class="fitDot" aria-hidden="true"></div>`,
           'fittingCard ' + (c[key] ? 'on' : ''),
+          label + (c[key] ? ' · on' : ' · off'),
         )
+      const lampPresets: [string, number][] = [
+        ['Amber', 0xff943e],
+        ['Rose', 0xff6497],
+        ['Glacier', 0x68b4ff],
+        ['Forest', 0x61e5b3],
+      ]
+      const hex = (n: number) => '#' + n.toString(16).padStart(6, '0')
       return [
         'Sauna configurator',
-        title('Sauna fittings & gear') +
+        '<div class="designPanel">' +
+          title('Fittings & gear') +
           '<div class="fittingsGrid">' +
-          fitting('speaker', 'JBL Speaker', 'Lower bench audio', Speaker) +
-          fitting(
-            'saunaGrate',
-            'Oven Grate (Ruszt)',
-            'Indoor stove grill',
-            UtensilsCrossed,
-          ) +
-          fitting(
-            'saunaCigarettes',
-            'Cigarette Pack',
-            'Indoor rack shelf',
-            Wind,
-          ) +
-          fitting('window', 'Panorama Window', 'Lakeside glass', Square) +
-          fitting('towels', 'Rolled Towels', 'Bench linen', LayoutGrid) +
-          fitting('greenery', 'Birch Branches', 'Fresh greenery', TreePine) +
-          fitting(
-            'requireMatches',
-            'Match Lighting',
-            'Need matches for fire',
-            Sparkles,
-          ) +
+          fitting('speaker', 'JBL Speaker', 'Lower bench', Speaker) +
+          fitting('saunaGrate', 'Oven Grate', 'Stove grill', UtensilsCrossed) +
+          fitting('saunaCigarettes', 'Cigarettes', 'Rack shelf', Wind) +
+          fitting('saunaBeer', 'Beer Inside', 'Indoor rack shelf', Beer) +
+          fitting('window', 'Panorama', 'Lakeside glass', Square) +
+          fitting('towels', 'Towels', 'Bench linen', LayoutGrid) +
+          fitting('greenery', 'Birch', 'Fresh branches', TreePine) +
+          fitting('requireMatches', 'Matches', 'Needed for fire', Sparkles) +
           '</div>' +
           (c.speaker
             ? title('Speaker finish') +
-              '<div class="choices" style="--cols:4">' +
+              '<div class="choices compact" style="--cols:4">' +
               speakerFinishes
                 .map((f, i) =>
                   btn(
@@ -574,8 +595,7 @@ function contents(kind: string): [string, string] {
                   ),
                 )
                 .join('') +
-              '</div>' +
-              action('music', 'Open Music & YouTube', Music2)
+              '</div>'
             : '') +
           title('Location & floor plan') +
           choose(
@@ -586,11 +606,12 @@ function contents(kind: string): [string, string] {
           plan() +
           '</div>' +
           chooseSize() +
+          '<div class="pairRow">' +
           range('width', 'Width', 3.4, 6.4, 0.1, ' m', 1) +
           range('depth', 'Depth', 3.6, 6, 0.1, ' m', 1) +
-          title('Benches') +
+          '</div>' +
+          title('Benches & timber') +
           choose('layout', ['Straight', 'L-shape', 'U-shape']) +
-          title('Timber') +
           choose(
             'wood',
             ['Cedar', 'Aspen', 'Walnut'].map(
@@ -599,19 +620,30 @@ function contents(kind: string): [string, string] {
           ) +
           title('Indoor lights') +
           range('lamps', 'Power', 0, 2, 0.01) +
-          `<label class="lightPicker">Light color <input aria-label="Light color" type="color" data-key="lampColor" value="#${c.lampColor.toString(16).padStart(6, '0')}"></label>` +
-          choose(
-            'lampColor',
-            ['Amber', 'Rose', 'Glacier', 'Forest'],
-            [0xff943e, 0xff6497, 0x68b4ff, 0x61e5b3],
-          ) +
+          '<div class="lightRow">' +
+          lampPresets
+            .map(([name, v]) =>
+              btn(
+                'pick-lampColor-' + v,
+                `<span class="lampSwatch" style="background:${hex(v)}"></span>`,
+                'lampChip' + (c.lampColor === v ? ' selected' : ''),
+                name,
+              ),
+            )
+            .join('') +
+          `<label class="lampCustom" title="Custom light color"><input aria-label="Custom light color" type="color" data-key="lampColor" value="${hex(c.lampColor)}"></label>` +
+          '</div>' +
           title('Beer brand') +
           choose(
             'beerBrand',
             beerBrands.map((b) => b.name),
           ) +
+          '<div class="designFooter">' +
+          action('undo', 'Discard', RotateCcw) +
           action('done', 'Save design', Check, true) +
-          action('undo', 'Discard edits', RotateCcw),
+          '</div>' +
+          (c.speaker ? action('music', 'Open Music & YouTube', Music2) : '') +
+          '</div>',
       ]
     }
     case 'seats':
@@ -638,6 +670,12 @@ function contents(kind: string): [string, string] {
           range('music', 'Track volume', 0, 1, 0.01) +
           title('YouTube') +
           `<form id="yt"><input placeholder="Paste video or playlist link" type="url" aria-label="YouTube URL" value="${lastYtUrl.replace(/"/g, '&quot;')}" required><button>Play</button></form>` +
+          (ytHistory.recent.length
+            ? '<h3 class="ytHead">Recently played</h3>' + ytRows('recent')
+            : '') +
+          (ytHistory.favourites.length
+            ? '<h3 class="ytHead">Favourites</h3>' + ytRows('favourites')
+            : '') +
           sw('compactPlayer', 'Compact audio-only player (hide video)') +
           (!video.hidden
             ? '<div class="choices" style="--cols:3">' +
@@ -723,6 +761,49 @@ function chooseSize() {
     '<div class="choices" style="--cols:3">' +
     ['Compact', 'Classic', 'Lodge']
       .map((l, i) => btn('size-' + i, l))
+      .join('') +
+    '</div>'
+  )
+}
+/** One compact row per remembered link: play · star (recent only) · delete. */
+function ytRows(list: 'recent' | 'favourites') {
+  const tag = list === 'recent' ? 'r' : 'f'
+  return (
+    '<div class="ytList">' +
+    ytHistory[list]
+      .map((url, i) => {
+        const info = ytInfo(url)
+        if (!info) return ''
+        const fav = isFavourite(ytHistory, url)
+        const thumb =
+          info.kind === 'video'
+            ? `<img alt="" loading="lazy" src="https://i.ytimg.com/vi/${info.id}/mqdefault.jpg">`
+            : icon(ListMusic, 16)
+        return (
+          '<div class="ytRow">' +
+          btn(
+            'ytplay-' + tag + '-' + i,
+            `<span class="ytThumb">${thumb}</span><span class="ytLabel">${ytLabel(url)}</span>${icon(Play, 14)}`,
+            'ytPlay',
+            'Play ' + ytLabel(url),
+          ) +
+          (list === 'recent'
+            ? btn(
+                'ytfav-' + tag + '-' + i,
+                icon(Star, 15),
+                'ytIcon' + (fav ? ' faved' : ''),
+                fav ? 'Remove from favourites' : 'Save to favourites',
+              )
+            : '') +
+          btn(
+            'ytdel-' + tag + '-' + i,
+            icon(X, 15),
+            'ytIcon',
+            list === 'recent' ? 'Delete from history' : 'Remove favourite',
+          ) +
+          '</div>'
+        )
+      })
       .join('') +
     '</div>'
   )
@@ -860,10 +941,17 @@ function refresh() {
       s.aromas.sausage ||
       s.aromas.char ||
       s.aromas.smoke ||
-      s.aromas.pee) &&
+      s.aromas.pee ||
+      s.aromas.beer) &&
     s.scent > 0.04
   ) {
-    const aromaCls = s.aromas.pee ? 'vPeeTag' : s.aromas.smoke ? 'vSmokeTag' : ''
+    const aromaCls = s.aromas.pee
+      ? 'vPeeTag'
+      : s.aromas.beer
+        ? 'vBeerTag'
+        : s.aromas.smoke
+          ? 'vSmokeTag'
+          : ''
     badges.push(
       `<span class="vTag ${aromaCls}">${icon(Leaf, 12)}Aroma · ${describe(s.aromas)}</span>`,
     )
@@ -1010,6 +1098,7 @@ const buildKeys = [
   'window',
   'saunaGrate',
   'saunaCigarettes',
+  'saunaBeer',
   'beerBrand',
 ]
 function change(key: Key, value: string | boolean) {
@@ -1133,15 +1222,15 @@ panel.oninput = (e) => {
   set(key + 'Out', format(key, el.dataset.unit || '', Number(el.dataset.scale)))
   if ($('floor')) $('floor').innerHTML = plan()
 }
-panel.onsubmit = (e) => {
-  e.preventDefault()
-  const raw = panel.querySelector<HTMLInputElement>('input[type=url]')!.value
+function playYouTube(raw: string) {
   const src = youtubeSource(raw)
   if (!src) {
     toast('Enter a YouTube video or playlist link')
     return
   }
   lastYtUrl = raw
+  ytHistory = remember(ytHistory, raw)
+  saveYt()
   openYouTubePlayer(src)
   open()
   toast(
@@ -1149,6 +1238,10 @@ panel.onsubmit = (e) => {
       ? 'YouTube playing in compact audio mode'
       : 'YouTube playing · Drag bar to move',
   )
+}
+panel.onsubmit = (e) => {
+  e.preventDefault()
+  playYouTube(panel.querySelector<HTMLInputElement>('input[type=url]')!.value)
 }
 function handle(a: string) {
   const [op, key, n] = a.split('-')
@@ -1215,6 +1308,22 @@ function handle(a: string) {
   if (op === 'resetvideo') {
     resetVideoPosition()
     toast('Player position reset')
+    return
+  }
+  if (op === 'ytplay' || op === 'ytfav' || op === 'ytdel') {
+    const list = key === 'f' ? 'favourites' : 'recent'
+    const url = ytHistory[list][+n]
+    if (!url) return
+    if (op === 'ytplay') return playYouTube(url)
+    if (op === 'ytfav') {
+      ytHistory = toggleFavourite(ytHistory, url)
+      toast(isFavourite(ytHistory, url) ? 'Saved to favourites' : 'Removed from favourites')
+    } else {
+      ytHistory = forget(ytHistory, list, +n)
+      toast(list === 'recent' ? 'Removed from history' : 'Favourite removed')
+    }
+    saveYt()
+    renderPanel(true)
     return
   }
   if (op === 'track' || op === 'stopvideo') {
@@ -1319,6 +1428,7 @@ let smokeKeyDown = false,
   beerKeyAt = 0,
   beerOffKeyDown = false,
   beerOffKeyAt = 0,
+  spillKeyDown = false,
   doorHoldDown = false,
   doorHoldConsumed = false,
   doorHoldStart = 0,
@@ -1454,7 +1564,12 @@ document.addEventListener('keydown', (e) => {
         } else view.hands.use()
       }
       if (e.code === 'KeyC') view.kneel()
-      if (e.code === 'KeyR') view.hands.alternate()
+      if (e.code === 'KeyR') {
+        if (view.hands.altLabel() === 'Spill beer') {
+          spillKeyDown = true
+          view.hands.beerSpill(true)
+        } else view.hands.alternate()
+      }
       if (e.code === 'KeyO') view.hands.smokeRing()
       if (e.code === 'KeyG' && view.hands.hasBeer()) view.hands.putBeerDown()
       if (e.code === 'KeyF') {
@@ -1529,6 +1644,10 @@ document.addEventListener('keyup', (e) => {
     if (performance.now() - beerOffKeyAt < 180) view.hands.beerQuickDrink('left')
   }
   if (e.code === 'KeyQ') view.hands.releaseThrow()
+  if (e.code === 'KeyR' && spillKeyDown) {
+    spillKeyDown = false
+    view.hands.beerSpill(false)
+  }
 })
 let acc = 0,
   peeStoneToastCd = 0,
@@ -1539,9 +1658,21 @@ view.run(
   (dt) => {
     if (view.hands.active) {
       set('hint', view.hands.prompt() || '…')
-      $('kneel').hidden = s.swimming || s.bathing
-      set('stance', s.kneeling ? 'Stand' : 'Kneel')
+      $('kneel').hidden = s.swimming
+      set(
+        'stance',
+        s.bathing
+          ? 'Step out'
+          : view.seat >= 0 || s.kneeling
+            ? 'Stand'
+            : 'Kneel',
+      )
       const alt = view.hands.altLabel()
+      // R is busy with rings / spilling in the tub, so offer a dedicated way out.
+      $('exitTubBtn').hidden = !(
+        s.bathing &&
+        (view.hands.holding === 'cigarette' || alt === 'Spill beer')
+      )
       $('alternate').hidden = !alt
       set('altText', alt)
       const prep = view.hands.prep
@@ -1612,15 +1743,25 @@ view.run(
               ? 'Hold F'
               : 'Hold RMB / F'
             : 'Hold LMB / E'
+        $('beerHud').classList.toggle('spilling', bs.spilling)
+        const second =
+          bs.leftLevel >= 0 ? ' · 2nd ' + Math.round(bs.leftLevel * 100) + '%' : ''
         set(
           'beerHint',
-          !bs.opened
+          (!bs.opened
             ? beerBrands[c.beerBrand].name + ' · Tap to pop cap'
             : bs.level <= 0.004
               ? 'Empty · G set down · Q throw'
-              : bs.drinking
-                ? 'Drinking… · ' + pctBeer + '%'
-                : beerBrands[c.beerBrand].name + ' · ' + pctBeer + '% · ' + drinkKey,
+              : bs.spilling
+                ? 'Spilling beer… · ' + pctBeer + '%'
+                : bs.drinking
+                  ? 'Drinking… · ' + pctBeer + '%'
+                  : beerBrands[c.beerBrand].name +
+                    ' · ' +
+                    pctBeer +
+                    '% · ' +
+                    drinkKey +
+                    (bs.side === 'right' ? ' · Hold R spill' : '')) + second,
         )
       }
       const ps = view.peeState()
@@ -1821,6 +1962,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
 <button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>
+<button id="exitTubBtn" class="glass" hidden><kbd>C</kbd><span>Step out of tub</span></button>
 <button id="ashBtn" class="glass" hidden><kbd id="ashKey">F</kbd><span id="ashLabel">Flick ash</span></button>
 <button id="putBeerBtn" class="glass" hidden><kbd>G</kbd><span id="putBeerLabel">Set beer down</span></button>
 <button id="peeBtn" class="glass" hidden><kbd>Z</kbd><span id="peeBtnLabel">Pee</span></button>
@@ -1881,7 +2023,21 @@ function explore(on: boolean) {
 }
 $('walkMusic').onclick = () => openMusicInExplore()
 $('kneel').onclick = () => view.kneel()
-$('alternate').onclick = () => view.hands.alternate()
+$('alternate').onpointerdown = () => {
+  if (view.hands.altLabel() !== 'Spill beer') return
+  sound.start()
+  spillKeyDown = true
+  view.hands.beerSpill(true)
+}
+$('alternate').onpointerup = $('alternate').onpointercancel = () => {
+  if (!spillKeyDown) return
+  spillKeyDown = false
+  view.hands.beerSpill(false)
+}
+$('alternate').onclick = () => {
+  if (view.hands.altLabel() !== 'Spill beer') view.hands.alternate()
+}
+$('exitTubBtn').onclick = () => view.hands.leaveTub()
 $('use').onpointerdown = () => {
   if (view.hands.aimingClosedDoor()) {
     sound.start()

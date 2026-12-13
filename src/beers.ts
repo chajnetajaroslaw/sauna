@@ -233,7 +233,12 @@ function addLabelStrip(
 }
 
 /** Smooth curved 500ml Polish amber beer bottle with Mocny Full body & V-neck labels. */
-export function buildBeerBottle(m: Material, brandIndex = 0) {
+export function buildBeerBottle(
+  m: Material,
+  brandIndex = 0,
+  name = 'beer',
+  initialFill = -1,
+) {
   const b = getBeerBrand(brandIndex)
   const g = new Batch()
 
@@ -290,7 +295,7 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
     )
     if (i >= 2) g.idx.push(baseStart, baseStart + i - 1, baseStart + i)
   }
-  g.paint(0, b.glass)
+  g.paint(0, [b.glass[0], b.glass[1], initialFill])
 
   // Main wrap-around body label (y: -0.072 .. +0.044, v: 0.0 .. 0.62)
   addLabelStrip(g, [
@@ -309,7 +314,19 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
   // Dark mouth opening rim
   g.cyl(0, 0.209, 0, 0.013, 0.002, S.Steel, 0.2)
 
-  const mesh = g.build('beer', m)
+  const mesh = g.build(name, m, true)
+  const glassVertCount = (profile.length - 1) * (seg + 1) * 2 + (seg + 1)
+  const colorData = new Float32Array(g.color)
+  let lastFill = initialFill
+  const setFill = (fill: number) => {
+    const v = fill < 0 ? -1 : Math.max(0, Math.min(1, fill))
+    if (Math.abs(v - lastFill) < 0.002) return
+    lastFill = v
+    for (let i = 0; i < glassVertCount; i++) {
+      colorData[i * 4 + 3] = v
+    }
+    mesh.updateVerticesData('color', colorData)
+  }
 
   // Brand-tinted crown cap with 18 crimped flutes
   const lid = new Batch()
@@ -346,5 +363,5 @@ export function buildBeerBottle(m: Material, brandIndex = 0) {
   foam.parent = mesh
   foam.setEnabled(false)
 
-  return { mesh, cap, liquid, foam }
+  return { mesh, cap, liquid, foam, setFill }
 }

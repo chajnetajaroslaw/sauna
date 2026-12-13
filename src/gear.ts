@@ -3,7 +3,7 @@ import { kitchen } from './barbecue'
 import { CigaretteVisual } from './cigarette'
 import { buildBeerBottle } from './beers'
 import { Batch, Surface as S, V, pi } from './geometry'
-import { dimensions, MAX_BENCH_TOWELS, type Config } from './model'
+import { dimensions, MAX_BEERS, MAX_BENCH_TOWELS, type Config } from './model'
 import type { yard } from './levels'
 import type { Material } from '@babylonjs/core/Materials/material'
 
@@ -168,6 +168,9 @@ export function equipment(
   const cigIndoor = c.saunaCigarettes
     ? new V(w - 0.442, 0.887, rear + 0.4)
     : undefined
+  const beerIndoor = c.saunaBeer
+    ? new V(w - 0.445, 0.967, rear + 0.585)
+    : undefined
   const matchOutdoor = new V(table.x + 0.24, 0.884, table.z - 0.16)
   const homes: Record<Item, V> = {
     axe: new V(stump.x + 0.35, 0.24, stump.z + 0.18),
@@ -215,7 +218,29 @@ export function equipment(
   indoorMatches.rotation.set(0, -0.22, 0)
   const cloth = c.towels ? towel(m) : undefined
   const cig = new CigaretteVisual('cigarette', m)
-  const bottle = buildBeerBottle(m, c.beerBrand)
+  const bottle = buildBeerBottle(m, c.beerBrand, 'held beer', -1)
+  const leftBeerBottle = buildBeerBottle(m, c.beerBrand, 'left beer', -1)
+  leftBeerBottle.mesh.setEnabled(false)
+  const tableBeer = buildBeerBottle(m, c.beerBrand, 'table beer', 1)
+  tableBeer.mesh.position.copyFrom(homes.beer)
+  tableBeer.mesh.rotation.set(0, pi, 0)
+  const indoorBeer = beerIndoor
+    ? buildBeerBottle(m, c.beerBrand, 'indoor beer', 1)
+    : undefined
+  if (indoorBeer && beerIndoor) {
+    indoorBeer.mesh.position.copyFrom(beerIndoor)
+    indoorBeer.mesh.rotation.set(0, -pi * 0.42, 0)
+  }
+  const placedBottles = Array.from({ length: MAX_BEERS }, (_, i) => {
+    const b = buildBeerBottle(
+      m,
+      c.beerBrand,
+      i === 0 ? 'beer' : 'beer ' + i,
+      1,
+    )
+    b.mesh.setEnabled(false)
+    return b
+  })
   const items = (Object.keys(homes) as Item[])
     .filter((key) => key !== 'towel' || c.towels)
     .map((key) => {
@@ -235,7 +260,7 @@ export function equipment(
         key === 'axe' ? 0.73 : 0,
       )
       mesh.rotation.copyFrom(rotation)
-      if (key === 'towel') mesh.setEnabled(false)
+      if (key === 'towel' || key === 'beer') mesh.setEnabled(false)
       return { key, home, mesh, rotation }
     })
   const { cap, liquid, foam } = bottle
@@ -258,6 +283,11 @@ export function equipment(
     prepare: grill.prepare,
     cloth,
     cig,
+    bottle,
+    leftBeerBottle,
+    tableBeer,
+    indoorBeer,
+    placedBottles,
     cap,
     liquid,
     foam,
@@ -265,9 +295,14 @@ export function equipment(
     matchIndoor,
     matchOutdoor,
     cigIndoor,
+    beerIndoor,
     indoorMatches,
     dispose() {
       items.forEach((item) => item.mesh.dispose())
+      leftBeerBottle.mesh.dispose()
+      tableBeer.mesh.dispose()
+      indoorBeer?.mesh.dispose()
+      placedBottles.forEach((b) => b.mesh.dispose())
       mats.forEach((node) => node.dispose())
       grill.dispose()
       mounts.dispose()

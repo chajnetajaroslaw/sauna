@@ -1340,6 +1340,11 @@ iframe {
   color: #fff28a;
   border: 1px solid #f2d43844;
 }
+.vBeerTag {
+  background: #f2a92e26;
+  color: #ffd98a;
+  border: 1px solid #f5b43f4a;
+}
 .vSmokeTag {
   background: #8aa2bf24;
   color: #d4e3f5;
@@ -1578,6 +1583,10 @@ iframe {
   filter: brightness(1.18);
   box-shadow: 0 0 12px #f5ad2e88;
 }
+#beerHud.spilling #beerFill {
+  background: linear-gradient(90deg, #b45f10, #e89a22 70%, #ffd27a);
+  animation: smokePulse 0.32s ease-in-out infinite alternate;
+}
 #beerHud.empty #beerHint {
   color: #ffd099bb;
 }
@@ -1665,69 +1674,161 @@ iframe {
     opacity: 1;
   }
 }
+/* Sauna configurator · compact fitting tiles, paired sliders, inline light chips. */
+.designPanel h3 {
+  margin: 18px 0 8px;
+}
+.designPanel h3:first-child {
+  margin-top: 8px;
+}
 .fittingsGrid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  margin: 10px 0 6px;
+  gap: 6px;
+  margin: 0 0 4px;
 }
 .fittingCard {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: flex-start;
-  gap: 3px;
-  padding: 11px 12px;
-  border-radius: 14px;
-  background: rgba(255, 245, 232, 0.05);
+  gap: 9px;
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #ffffff07;
   border: 1px solid var(--line);
   text-align: left;
   white-space: normal;
+  color: #d9c9b8;
   transition:
     background 0.18s,
     border-color 0.18s,
-    transform 0.18s;
+    box-shadow 0.18s,
+    color 0.18s;
+}
+.fittingCard:hover {
+  background: #ffffff0f;
 }
 .fittingCard.on {
-  background: rgba(255, 188, 117, 0.13);
-  border-color: rgba(255, 195, 134, 0.58);
-}
-.fittingCard .fitTop {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  margin-bottom: 4px;
-  color: #e6d5c3;
-}
-.fittingCard.on .fitTop {
   color: var(--gold);
+  background: linear-gradient(150deg, #ffbc751f, #ffbc750a);
+  border-color: #ffc38688;
+  box-shadow:
+    0 0 0 1px #ffbf7822 inset,
+    0 4px 18px -8px #ff9d3e88;
 }
-.fitPill {
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #cbbdb0;
+.fitIcon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: #ffffff0d;
 }
-.fittingCard.on .fitPill {
-  background: var(--gold);
-  color: #2f1b0d;
+.fittingCard.on .fitIcon {
+  background: #ffbf7826;
+}
+.fitText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
 }
 .fittingCard b {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff8ee;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 .fittingCard small {
-  font-size: 10.5px;
-  color: #bcae9f;
+  font-size: 10px;
+  color: #ad9f91;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
+}
+.fitDot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff26;
+  transition:
+    background 0.18s,
+    box-shadow 0.18s;
+}
+.fittingCard.on .fitDot {
+  background: var(--gold);
+  box-shadow: 0 0 8px var(--gold);
+}
+.choices.compact button {
+  min-height: 34px;
+  font-size: 11.5px;
+}
+.pairRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.pairRow .range {
+  margin: 8px 0 10px;
+}
+.lightRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px;
+}
+.lampChip {
+  flex: 1;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #ffffff07;
+}
+.lampChip.selected {
+  border-color: #ffc386b0;
+  background: #ffbc7517;
+}
+.lampSwatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #1a1613;
+}
+.lampChip.selected .lampSwatch {
+  box-shadow:
+    0 0 0 2px #1a1613,
+    0 0 0 3.5px var(--gold);
+}
+.lampCustom {
+  flex: 1;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px dashed var(--line);
+  overflow: hidden;
+  cursor: pointer;
+}
+.lampCustom input {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+.designFooter {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 8px;
+  margin-top: 16px;
+}
+.designFooter .wide {
+  margin: 0;
+  padding: 10px;
 }
 .swatchDot {
   display: inline-block;
@@ -1782,4 +1883,83 @@ iframe {
 }
 @media (max-width:680px){
   .walkButtons button {max-width:52vw; white-space: normal}
+}
+
+#exitTubBtn kbd {
+  color: #9fd4ff;
+}
+/* YouTube · recently played & favourites */
+.ytHead {
+  margin: 16px 0 7px;
+}
+.ytList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ytRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: #ffffff07;
+  border: 1px solid var(--line);
+}
+.ytPlay {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 2px 6px 2px 2px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #eadccd;
+}
+.ytPlay:hover {
+  background: #ffffff0c;
+  color: var(--gold);
+}
+.ytPlay > svg {
+  margin-left: auto;
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+.ytThumb {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 46px;
+  height: 28px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #ffffff10;
+}
+.ytThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ytLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ytIcon {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: #b6a797;
+}
+.ytIcon:hover {
+  background: #ffffff10;
+  color: #fff3e2;
+}
+.ytIcon.faved {
+  color: var(--gold);
+}
+.ytIcon.faved svg {
+  fill: currentColor;
 }

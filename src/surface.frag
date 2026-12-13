@@ -304,12 +304,15 @@ vec3 shade(){
     float innerMask=(1.-wallMask)*(1.-baseGlass*.78);
 
     // Subtle viewing-angle parallax so the meniscus reads clearly behind the curved glass wall.
+    // id.w < -0.5 selects the live held-bottle uniform (slosh + foam); >= 0 encodes per-bottle static fill.
     float th=st.y*6.283185;
-    float fill=sat(beerData.x);
+    float liveBeer=step(id.w,-.5);
+    float fill=liveBeer>.5?sat(beerData.x):sat(id.w);
     float hasBeer=smoothstep(.005,.04,fill);
     float level=mix(-.08,.592,pow(fill,.76));
-    float sloshMag=length(beerData.yz);
-    float wave=(cos(th)*beerData.y+sin(th)*beerData.z)*.085+.0045*sin(th*2.+T*4.2)*sat(sloshMag*2.5);
+    vec2 slosh=liveBeer>.5?beerData.yz:vec2(0.);
+    float sloshMag=length(slosh);
+    float wave=(cos(th)*slosh.x+sin(th)*slosh.y)*.085+.0045*sin(th*2.+T*4.2)*sat(sloshMag*2.5);
     float parallax=-v.y*(1.-ndv*.5)*.038;
     float relH=(st.x+parallax)-(level+wave);
 
@@ -339,7 +342,7 @@ vec3 shade(){
     beerBody+=vec3(.92,.76,.44)*bubMask*(.24+.38*coreTrans);
 
     // Fine creamy foam head & crisp capillary meniscus sitting right atop the liquid inside the glass.
-    float foamThick=.018+.024*sat(beerData.w);
+    float foamThick=.018+.024*sat(liveBeer>.5?beerData.w:.22);
     float foamNoise=fbm(vec2(st.y*28.,st.x*95.-T*.06));
     float foamTop=foamThick*(.72+.52*foamNoise);
     float liquidMask=smoothstep(.005,-.006,relH)*hasBeer;

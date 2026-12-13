@@ -19,6 +19,17 @@ export const scents = ['Pure water', ...ingredients.map((i) => i.name)]
 export const DROPS = 3
 /** Maximum simultaneous towels placed on sauna benches before the oldest repositions. */
 export const MAX_BENCH_TOWELS = 6
+/** Maximum simultaneous placed beer bottles before the oldest disappears. */
+export const MAX_BEERS = 4
+export type PlacedBeer = {
+  x: number
+  y: number
+  z: number
+  yaw: number
+  opened: boolean
+  level: number
+  outdoors: boolean
+}
 export const defaults = {
   width: 4.4,
   depth: 4,
@@ -38,6 +49,7 @@ export const defaults = {
   window: true,
   saunaGrate: false,
   saunaCigarettes: false,
+  saunaBeer: false,
   peeEnabled: true,
   speaker: true,
   speakerColor: 0,
@@ -488,6 +500,57 @@ export class Sauna {
     )
     this.scent = clamp(total(this.aromas))
   }
+  /** Spilling beer on sauna oven stones boils into malty beer steam & intoxicating aroma. */
+  spillBeerOnStones(amount: number, c: Config) {
+    if (this.paused || amount <= 0) return 0
+    const hot = clamp((this.stones - 78) / 85, 0, 1.35)
+    const vol = c.width * c.depth * 2.65
+    const scale = 46 / vol
+    this.wet = clamp(this.wet + amount * 0.72)
+    this.stones = Math.max(20, this.stones - amount * hot * 11)
+    if (hot > 0.04) {
+      const boiledMl = amount * 230 * hot
+      this.vapour += (boiledMl * 3.4) / vol
+      this.lastVapor = Math.max(this.lastVapor, boiledMl * 4.5)
+      this.steam = Math.min(4.5, this.steam + amount * hot * 1.5)
+      this.ceilingSteam = Math.min(
+        5,
+        this.ceilingSteam + amount * hot * 1.1 * scale,
+      )
+      this.mist = Math.min(5, this.mist + amount * hot * 0.76 * scale)
+      this.aromas.beer = Math.min(
+        1.6,
+        (this.aromas.beer || 0) + amount * (0.55 + 1.35 * hot) * scale,
+      )
+    } else if (!this.outdoors) {
+      this.aromas.beer = Math.min(
+        1.2,
+        (this.aromas.beer || 0) + amount * 0.28 * scale,
+      )
+    }
+    this.scent = clamp(total(this.aromas))
+    return hot
+  }
+  /** Spilling beer into the sauna bucket mixes beer into the pour water. */
+  spillBeerInBucket(amount: number) {
+    if (this.paused || amount <= 0) return
+    this.water = Math.min(2000, this.water + amount * 220)
+    this.bucketMix.beer = (this.bucketMix.beer || 0) + amount * 2.8
+    this.ripple = 1
+    this.swirl = 1
+  }
+  /** Spilling beer indoors releases warm malty beer aroma and light haze. */
+  spillBeerIndoors(amount: number, c: Config) {
+    if (this.paused || this.outdoors || amount <= 0) return
+    const scale = 46 / (c.width * c.depth * 2.65)
+    this.ceilingSteam = Math.min(5, this.ceilingSteam + amount * 0.14 * scale)
+    this.mist = Math.min(5, this.mist + amount * 0.12 * scale)
+    this.aromas.beer = Math.min(
+      1.1,
+      (this.aromas.beer || 0) + amount * 0.28 * scale,
+    )
+    this.scent = clamp(total(this.aromas))
+  }
   get pace() {
     const drunkPace = 1 - smooth((this.alcohol - 0.35) / 0.65) * 0.16
     return (
@@ -550,6 +613,25 @@ export class Sauna {
   }
   clearTowels() {
     this.towelSeats = []
+  }
+  /** Ordered list (oldest first) of placed beer bottles in the world. */
+  placedBeers: PlacedBeer[] = []
+  placeBeer(beer: PlacedBeer, max = MAX_BEERS): 'placed' | 'evicted' {
+    const cap = Math.max(1, Math.floor(max))
+    let evicted = false
+    while (this.placedBeers.length >= cap) {
+      this.placedBeers.shift()
+      evicted = true
+    }
+    this.placedBeers.push({ ...beer })
+    return evicted ? 'evicted' : 'placed'
+  }
+  takePlacedBeer(index: number): PlacedBeer | undefined {
+    if (index < 0 || index >= this.placedBeers.length) return undefined
+    return this.placedBeers.splice(index, 1)[0]
+  }
+  clearBeers() {
+    this.placedBeers = []
   }
   cookingPower(i: number) {
     return i === 0
@@ -700,6 +782,11 @@ export class Sauna {
       if (c.peeEnabled && !this.peeing && this.alcohol > 0.08) {
         this.bladder = clamp(this.bladder + dt * 0.0022 * this.alcohol, 0, 1)
       }
+    }
+    // Warm beer steam aroma inside the sauna slowly raises drunkness by air concentration.
+    const beerAir = this.aromas.beer || 0
+    if (!this.outdoors && beerAir > 0.04) {
+      this.alcohol = clamp(this.alcohol + dt * beerAir * 0.015, 0, 1)
     }
     if (!c.peeEnabled) {
       this.bladder = 0

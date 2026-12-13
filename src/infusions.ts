@@ -35,6 +35,7 @@ const roast: Ingredient[] = [
   { id: 'char', name: 'Burnt meat', kind: 'roast', color: hex('#77625a'), steam: hex('#b6a993'), potency: 1 },
   { id: 'smoke', name: 'Cigarette smoke', kind: 'roast', color: hex('#96a3b5'), steam: hex('#b5c0cf'), potency: 1.1 },
   { id: 'pee', name: 'Steamed pee', kind: 'roast', color: hex('#d4b828'), steam: hex('#e8d868'), potency: 1.35 },
+  { id: 'beer', name: 'Steamed beer', kind: 'roast', color: hex('#d99626'), steam: hex('#f2cf7e'), potency: 1.25 },
 ]
 export const ingredient = (id: string) => ingredients.find((i) => i.id === id) ?? roast.find(i=>i.id===id)
 /** Scent index (1-based, 0 = pure water) for an ingredient id. */
