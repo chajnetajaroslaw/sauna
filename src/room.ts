@@ -21,15 +21,16 @@ export function shelfSpot(c: Config) {
 }
 function bottles(c: Config, m: Material, g: Batch): Bottle[] {
   const { x, y, z } = shelfSpot(c)
-  // Tray with a lip so the bottles read as placed, not floating.
-  g.box(x, y - 0.01, z, 0.25, 0.02, 0.72, S.Wood, 1.1, 0.004)
-  g.box(x - 0.118, y + 0.012, z, 0.016, 0.045, 0.72, S.Wood, 1.2, 0.004)
+  // Sleek wooden tray sized neatly to the five oil bottles, leaving the front
+  // half of the log rack top clear for matches and an optional cigarette pack.
+  g.box(x, y - 0.01, z, 0.13, 0.02, 0.68, S.Wood, 1.1, 0.004)
+  g.box(x - 0.057, y + 0.012, z, 0.016, 0.045, 0.68, S.Wood, 1.2, 0.004)
   for (const sign of [-1, 1])
     g.box(
       x,
       y + 0.012,
-      z + sign * 0.352,
-      0.25,
+      z + sign * 0.332,
+      0.13,
       0.045,
       0.016,
       S.Wood,

@@ -214,14 +214,33 @@ vec3 shade(){
     vec2 u=P.xz;
     float f=fbm(u*3.)+.15*noise(u*114.);
     float fleck=noise(u*362.);
-    vec3 n=normalize(N+vec3(.14*(f-.5),0.,.11*(fleck-.5)));
+    vec2 trUv=(u+vec2(12.,16.))/24.;
+    vec4 tr=texture2D(tracks,trUv);
+    float track=tr.r,stain=tr.g,melt=tr.b,wetness=tr.a;
+    float trX=texture2D(tracks,trUv+vec2(1./768.,0.)).r;
+    float trZ=texture2D(tracks,trUv+vec2(0.,1./768.)).r;
+    vec3 n=normalize(N+vec3(.14*(f-.5)+(track-trX)*2.5,0.,.11*(fleck-.5)+(track-trZ)*2.5));
     vec3 snow=vec3(.81,.875,.98)*(.75+.33*f+.101*fleck);
     vec3 moss=mix(vec3(.122,.108,.056),vec3(.347,.38,.16),f)*(.79+.38*fleck);
     if(climate.w>2.5)moss*=vec3(1.43,.78,.62);
-    float track=texture2D(tracks,(u+vec2(12.,16.))/24.).r;
-    snow*=1.-.44*track;
-    snow+=.17*max(0.,texture2D(tracks,(u+vec2(12.025,16.03))/24.).r-track);
-    vec3 base=mix(moss,snow,winter);
+    snow*=1.-.36*track;
+    snow+=.17*max(0.,(trX+trZ)*.5-track);
+    if(k==23&&stain>.003){
+      float halo=smoothstep(.02,.46,stain);
+      float core=smoothstep(.32,.92,stain);
+      vec3 peeHalo=vec3(.98,.94,.36)*(.85+.20*f+.08*fleck);
+      vec3 peeCore=vec3(.95,.80,.13)*(.84+.20*f+.06*fleck);
+      snow=mix(snow,mix(peeHalo,peeCore,core),sat(halo*.92));
+    }
+    float localWinter=k==23?winter*(1.-smoothstep(.52,.98,melt)*.78):winter;
+    vec3 base=mix(moss,snow,localWinter);
+    if(k==23&&melt>.12&&winter>.15){
+      float slushRim=smoothstep(.16,.58,melt)*(1.-smoothstep(.65,.98,melt))*winter;
+      vec3 slush=mix(vec3(.78,.72,.28),vec3(.88,.76,.16),sat(stain*1.2))*(.82+.24*f);
+      base=mix(base,slush,slushRim*.52);
+      float thawed=smoothstep(.72,.99,melt)*winter;
+      base=mix(base,moss*vec3(.78,.72,.38),thawed*.45);
+    }
     if(k==32)base=mix(snow,vec3(.39,.65,.76),.44);
     float ao=smoothstep(-.2,.9,max(abs(P.x)-W,max(R-P.z,P.z-2.)));
     ao*=smoothstep(.88,1.44,length(u-site.yz));
@@ -229,6 +248,12 @@ vec3 shade(){
     if(k==23)base*=.49+.51*ao;
     base*=mix(vec3(.45,.63,.695),vec3(1.),smoothstep(-.46,-.13,P.y));
     vec3 col=base*yardLight(P,n);
+    if(k==23&&wetness>.01){
+      vec3 vDir=normalize(eye-P);
+      vec3 lDir=normalize(vec3(.25,.78,.58));
+      float wetSpec=pow(sat(dot(reflect(-vDir,n),lDir)),34.)*wetness;
+      col+=vec3(.95,.88,.48)*wetSpec*(.32+.48*DAY);
+    }
     if(climate.z>2.5)col+=vec3(.081,.091,.119)*smoothstep(.46,.66,f)*DAY;
     return atmosphere(col);
  }

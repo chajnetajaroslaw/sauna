@@ -21,6 +21,7 @@ import vertexSource from './surface.vert?raw'
 import fragmentSource from './surface.frag?raw'
 import { V } from './geometry'
 import { Effects } from './effects'
+import { PeeSystem, type PeeStepResult } from './pee'
 import { furnish } from './room'
 import { blend } from './infusions'
 import {
@@ -135,7 +136,20 @@ export function createView(
     smokeCamRoll = 0
   const keys = new Set<string>(),
     hands = createHands(cam, m, s, c, sound, glass, effects),
+    pee = new PeeSystem(),
     stick = { x: 0, z: 0 }
+  let lastPee: PeeStepResult = {
+    active: false,
+    pressure: 0,
+    surface: '',
+    stoneHeat: 0,
+    snowHits: [],
+    hitStonesNow: false,
+    hitBucketNow: false,
+    hitTubStoveNow: false,
+    relieved: false,
+    emptied: false,
+  }
   const resize = () => {
     const aspect = innerWidth / innerHeight
     baseFov = aspect < 1 ? 1.42 : clamp(1.92 / aspect, 1.09, 1.32)
@@ -180,7 +194,8 @@ export function createView(
     prints.clear()
     floor = walkArea(c)
     land = yard(c.level)
-    s.towelSeat = -1
+    s.clearTowels()
+    pee.reset()
     props.entry.dispose()
     props.pot.dispose()
     props.snow.dispose()
@@ -565,6 +580,7 @@ export function createView(
     hands.smokeExhale(false)
     hands.beerDrink(false)
     hands.releaseThrow()
+    pee.setHeld(false, s)
     finishDrawing()
   }
   let last = performance.now(),
@@ -664,7 +680,15 @@ export function createView(
       const wasSwimming = s.swimming
       s.swimming = !s.bathing && terrain < waterline - 1.09
       if (!s.swimming) s.diving = false
-      if (wasSwimming !== s.swimming) sound.burst(950, 0.89, 0.52)
+      if (wasSwimming !== s.swimming) {
+        sound.burst(950, 0.89, 0.52)
+        if (s.swimming) {
+          const sobered = s.coldPlunge(c)
+          if (sobered > 0.05) {
+            sound.burst(1450, 0.48, 0.18, 0.08)
+          }
+        }
+      }
       s.lowSeat = seat >= 0 && seats[seat]?.height < 0.6
       const simDt = s.paused ? 0 : dt
       if (s.swimming || s.bathing || seat >= 0 || !hands.active)
@@ -775,12 +799,28 @@ export function createView(
         weather,
         s.outdoors && !porch && !s.bathing,
       )
+      const dir = cam.getDirection(V.Forward())
+      const pvx = simDt > 0.0001 ? (p.x - prevX) / simDt : 0
+      const pvz = simDt > 0.0001 ? (p.z - prevZ) / simDt : 0
+      if (!hands.active && pee.held) pee.setHeld(false, s)
+      lastPee = pee.step(simDt, c, s, p, dir, { x: pvx, z: pvz }, cover)
+      if (lastPee.snowHits.length) {
+        for (const h of lastPee.snowHits) prints.paintPee(h.x, h.z, h.power)
+        prints.flushDirty()
+      }
+      sound.updatePee(
+        lastPee.active,
+        lastPee.pressure,
+        lastPee.surface,
+        lastPee.surface === 'tubStove' ? s.tubHeat : lastPee.stoneHeat,
+        simDt,
+      )
+      if (lastPee.relieved) sound.peeRelief()
       const tint = blend(s.aromas, (i) => i.color, [1, 1, 1])
       const gust =
         1 + 0.39 * Math.sin(s.time * 0.46) + 0.21 * Math.sin(s.time * 1.27)
       if (drawing && document.pointerLockElement === canvas) pen(0, 0)
       glass.update(simDt, s.condensation)
-      const dir = cam.getDirection(V.Forward())
       const towardWindow =
         dir.z >
         -Math.sin(
@@ -894,8 +934,9 @@ export function createView(
         hands.drops,
         ventOpen,
         p,
-        cam.getDirection(V.Forward()),
+        dir,
         p.add(cam.getDirection(new V(0.15, -0.14, 0.55))),
+        pee,
       )
       if (!hands.active) props.ladle.setEnabled(true)
       hands.update(dt, distance > 0.0001, props)
@@ -924,12 +965,38 @@ export function createView(
     reset() {
       hands.reset()
       prints.clear()
+      pee.reset()
       effects.cloud = []
       effects.clearSmoke()
       effects.emit = 0
       effects.transferId = -1
       home()
     },
+    setPee(on: boolean) {
+      if (!c.peeEnabled) {
+        pee.reset()
+        s.peeing = false
+        s.peePressure = 0
+        return 'disabled' as const
+      }
+      if (on && seat >= 0) sit(-1)
+      return pee.setHeld(on, s)
+    },
+    peeState() {
+      return {
+        active: s.peeing,
+        held: pee.held,
+        pressure: pee.pressure,
+        surface: pee.lastSurface,
+        stoneHeat: lastPee.stoneHeat,
+        hitStonesNow: lastPee.hitStonesNow,
+        hitBucketNow: lastPee.hitBucketNow,
+        relieved: lastPee.relieved,
+        emptied: lastPee.emptied,
+      }
+    },
+    pee,
+    prints,
     get fps() {
       return engine.getFps()
     },

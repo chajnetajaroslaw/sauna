@@ -3,7 +3,7 @@ import { kitchen } from './barbecue'
 import { CigaretteVisual } from './cigarette'
 import { buildBeerBottle } from './beers'
 import { Batch, Surface as S, V, pi } from './geometry'
-import { dimensions, type Config } from './model'
+import { dimensions, MAX_BENCH_TOWELS, type Config } from './model'
 import type { yard } from './levels'
 import type { Material } from '@babylonjs/core/Materials/material'
 
@@ -163,7 +163,11 @@ export function equipment(
     { table, stump } = land
   const cigX = table.x + 0.075,
     cigZ = table.z - 0.165
-  const matchIndoor = new V(w - 0.34, 0.903, rear + 0.895)
+  // Front wooden ledge of the indoor log rack (y = 0.872), completely clear of the oil tray.
+  const matchIndoor = new V(w - 0.445, 0.881, rear + 0.74)
+  const cigIndoor = c.saunaCigarettes
+    ? new V(w - 0.442, 0.887, rear + 0.4)
+    : undefined
   const matchOutdoor = new V(table.x + 0.24, 0.884, table.z - 0.16)
   const homes: Record<Item, V> = {
     axe: new V(stump.x + 0.35, 0.24, stump.z + 0.18),
@@ -187,32 +191,28 @@ export function equipment(
       S.Brass,
     )
   }
-  rack.box(cigX, 0.888, cigZ, 0.104, 0.03, 0.14, S.Fabric)
-  rack.box(
-    cigX,
-    0.889,
-    cigZ + 0.046,
-    0.105,
-    0.032,
-    0.039,
-    S.Brass,
-  )
-  // Spare cigarettes peeking subtly from the open pack on the table.
-  for (let i = -2; i <= 2; i++) {
-    rack.rod(
-      new V(cigX + i * 0.014, 0.892, cigZ - 0.064),
-      new V(cigX + i * 0.014, 0.892, cigZ - 0.082 - (i % 2 ? 0.007 : 0)),
-      0.0046,
-      S.Brass,
-      1.05,
-      0.0046,
-      8,
-    )
+  const addCigPack = (b: Batch, px: number, py: number, pz: number) => {
+    b.box(px, py, pz, 0.104, 0.03, 0.14, S.Fabric)
+    b.box(px, py + 0.001, pz + 0.046, 0.105, 0.032, 0.039, S.Brass)
+    // Spare cigarettes peeking subtly from the open pack.
+    for (let i = -2; i <= 2; i++) {
+      b.rod(
+        new V(px + i * 0.014, py + 0.004, pz - 0.064),
+        new V(px + i * 0.014, py + 0.004, pz - 0.082 - (i % 2 ? 0.007 : 0)),
+        0.0046,
+        S.Brass,
+        1.05,
+        0.0046,
+        8,
+      )
+    }
   }
+  addCigPack(rack, cigX, 0.888, cigZ)
+  if (cigIndoor) addCigPack(rack, cigIndoor.x, cigIndoor.y, cigIndoor.z)
   const mounts = rack.build('pegs and pack', m)
   const indoorMatches = shape('matches').build('indoor matches', m)
   indoorMatches.position.copyFrom(matchIndoor)
-  indoorMatches.rotation.set(0, -0.35, 0)
+  indoorMatches.rotation.set(0, -0.22, 0)
   const cloth = c.towels ? towel(m) : undefined
   const cig = new CigaretteVisual('cigarette', m)
   const bottle = buildBeerBottle(m, c.beerBrand)
@@ -246,8 +246,15 @@ export function equipment(
       pad.box((0.211 + j) * i, 0.011, 0, 0.013, 0.003, 0.369, S.Fabric, 0.53, 0)
   const mat = pad.build('bench towel', m)
   mat.setEnabled(false)
+  const mats = [mat]
+  for (let i = 1; i < MAX_BENCH_TOWELS; i++) {
+    const clone = mat.clone('bench towel ' + i)
+    clone.setEnabled(false)
+    mats.push(clone)
+  }
   return {
     mat,
+    mats,
     prepare: grill.prepare,
     cloth,
     cig,
@@ -257,10 +264,11 @@ export function equipment(
     items,
     matchIndoor,
     matchOutdoor,
+    cigIndoor,
     indoorMatches,
     dispose() {
       items.forEach((item) => item.mesh.dispose())
-      mat.dispose()
+      mats.forEach((node) => node.dispose())
       grill.dispose()
       mounts.dispose()
       indoorMatches.dispose()

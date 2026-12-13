@@ -35,10 +35,14 @@ export class Sound {
   music!: GainNode
   fire!: GainNode
   wind!: GainNode
+  peeGain!: GainNode
+  peeFilter!: BiquadFilterNode
+  peeSizzle!: GainNode
   noise!: AudioBuffer
   track = -1
   note = 0
   cough = 0
+  peeTick = 0
   next = 0
   muted = false
   start() {
@@ -73,6 +77,29 @@ export class Sound {
     }
     this.fire = bed(330)
     this.wind = bed(680)
+    const peeSrc = a.createBufferSource()
+    this.peeFilter = a.createBiquadFilter()
+    this.peeGain = a.createGain()
+    peeSrc.buffer = this.noise
+    peeSrc.loop = true
+    this.peeFilter.type = 'bandpass'
+    this.peeFilter.frequency.value = 1850
+    this.peeFilter.Q.value = 1.6
+    this.peeGain.gain.value = 0
+    peeSrc.connect(this.peeFilter).connect(this.peeGain).connect(this.amb)
+    peeSrc.start()
+
+    const sizSrc = a.createBufferSource()
+    const sizFilter = a.createBiquadFilter()
+    this.peeSizzle = a.createGain()
+    sizSrc.buffer = this.noise
+    sizSrc.loop = true
+    sizFilter.type = 'bandpass'
+    sizFilter.frequency.value = 4150
+    sizFilter.Q.value = 0.85
+    this.peeSizzle.gain.value = 0
+    sizSrc.connect(sizFilter).connect(this.peeSizzle).connect(this.amb)
+    sizSrc.start()
   }
   burst(freq: number, dur: number, vol: number, delay = 0, attack = 0.006) {
     if (!this.ctx) return
@@ -218,6 +245,81 @@ export class Sound {
     this.start()
     this.burst(4900, 0.44, 0.27, 0, 0.015)
     this.burst(2400, 0.32, 0.14, 0.04, 0.02)
+  }
+  updatePee(
+    active: boolean,
+    pressure: number,
+    surface: string,
+    stoneHeat: number,
+    dt: number,
+  ) {
+    if (!this.ctx || !this.peeGain || !this.peeSizzle) return
+    const now = this.ctx.currentTime
+    if (!active || pressure < 0.04) {
+      this.peeGain.gain.setTargetAtTime(0, now, 0.05)
+      this.peeSizzle.gain.setTargetAtTime(0, now, 0.08)
+      return
+    }
+    const freqMap: Record<string, number> = {
+      snow: 2450,
+      stones: 3150,
+      tubStove: 3050,
+      water: 1350,
+      bucket: 1080,
+      wood: 1550,
+      ground: 1900,
+    }
+    const baseFreq = freqMap[surface] ?? 1750
+    const pitch = baseFreq * (0.82 + 0.32 * pressure)
+    this.peeFilter.frequency.setTargetAtTime(pitch, now, 0.05)
+    const vol =
+      (surface === 'snow'
+        ? 0.11
+        : surface === 'water' || surface === 'bucket'
+          ? 0.15
+          : surface === 'stones'
+            ? 0.16
+            : 0.12) * pressure
+    this.peeGain.gain.setTargetAtTime(vol, now, 0.045)
+    const sizzleVol =
+      surface === 'stones' && stoneHeat > 0.05
+        ? Math.min(0.46, 0.14 + stoneHeat * 0.34) * pressure
+        : surface === 'tubStove' && stoneHeat > 0.1
+          ? 0.26 * pressure
+          : 0
+    this.peeSizzle.gain.setTargetAtTime(sizzleVol, now, 0.06)
+
+    // Periodic playful fluid droplet/bubbling micro-textures.
+    this.peeTick -= dt
+    if (this.peeTick <= 0) {
+      this.peeTick = 0.045 + Math.random() * 0.055
+      if (surface === 'water' || surface === 'bucket') {
+        const hz = 520 + Math.random() * 680 + (surface === 'bucket' ? 140 : 0)
+        this.tone(hz, 0.065, 0.016 * pressure, 0, false, 0.008, hz * 1.45)
+      } else if (surface === 'stones' && stoneHeat > 0.08) {
+        this.burst(
+          3600 + Math.random() * 1400,
+          0.14,
+          0.11 * stoneHeat * pressure,
+          0,
+          0.012,
+        )
+      } else if (surface === 'snow') {
+        this.burst(
+          2800 + Math.random() * 900,
+          0.07,
+          0.035 * pressure,
+          0,
+          0.008,
+        )
+      }
+    }
+  }
+  peeRelief() {
+    if (!this.ctx) return
+    // Warm satisfied sigh of relief after emptying a full bladder.
+    this.burst(720, 0.62, 0.085, 0.05, 0.09)
+    this.tone(195, 0.45, 0.026, 0.06, false, 0.07, 132)
   }
   update(c: Config, s: Sauna, dt: number) {
     if (!this.ctx) return

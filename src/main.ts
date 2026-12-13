@@ -456,6 +456,8 @@ function contents(kind: string): [string, string] {
           sw('fahrenheit', 'Fahrenheit') +
           sw('motion', 'Breathing motion') +
           sw('saunaGrate', 'Sauna stove cooking grate (ruszt)') +
+          sw('saunaCigarettes', 'Cigarette pack inside sauna') +
+          sw('peeEnabled', 'Bladder & peeing') +
           sw('speaker', 'JBL-inspired sauna speaker') +
           sw('requireMatches', 'Require matches in hand to light ovens') +
           title('Beer brand') +
@@ -539,6 +541,12 @@ function contents(kind: string): [string, string] {
             'Oven Grate (Ruszt)',
             'Indoor stove grill',
             UtensilsCrossed,
+          ) +
+          fitting(
+            'saunaCigarettes',
+            'Cigarette Pack',
+            'Indoor rack shelf',
+            Wind,
           ) +
           fitting('window', 'Panorama Window', 'Lakeside glass', Square) +
           fitting('towels', 'Rolled Towels', 'Bench linen', LayoutGrid) +
@@ -662,6 +670,7 @@ function contents(kind: string): [string, string] {
             ['Smoke inhale / exhale', 'Hold LMB / RMB'],
             ['Drink beer (sip / chug)', 'Tap or hold LMB / E'],
             ['Set beer on rim / bench', 'G'],
+            ['Pee (draw in snow / stones)', 'Hold Z'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
             ['Toss or return', 'Q'],
@@ -777,7 +786,11 @@ function refresh() {
   }
   if (
     !s.outdoors &&
-    (s.aromas.steak || s.aromas.sausage || s.aromas.char || s.aromas.smoke) &&
+    (s.aromas.steak ||
+      s.aromas.sausage ||
+      s.aromas.char ||
+      s.aromas.smoke ||
+      s.aromas.pee) &&
     s.scent > 0.04
   )
     notes.push('Aroma · ' + describe(s.aromas))
@@ -797,6 +810,9 @@ function refresh() {
         '%' +
         (s.alcoholStage
           ? ' · ' + s.alcoholStage + ' ' + Math.round(s.alcohol * 100) + '%'
+          : '') +
+        (c.peeEnabled && s.bladderStage
+          ? ' · ' + s.bladderStage + ' ' + Math.round(s.bladder * 100) + '%'
           : '') +
         (s.hat ? ' · Hat on' : '') +
         (view.hands.logs ? ' · Wood ' + view.hands.logs + '/4' : ''),
@@ -917,6 +933,7 @@ const buildKeys = [
   'greenery',
   'window',
   'saunaGrate',
+  'saunaCigarettes',
   'beerBrand',
 ]
 function change(key: Key, value: string | boolean) {
@@ -924,6 +941,10 @@ function change(key: Key, value: string | boolean) {
     [key]: typeof value === 'boolean' ? value : Number(value),
   })
   if (key === 'saunaGrate' && !c.saunaGrate) s.grill[0] = null
+  if (key === 'peeEnabled' && !c.peeEnabled) {
+    view.setPee(false)
+    s.bladder = 0
+  }
   if (key === 'speaker' || key === 'speakerColor') view.syncSpeaker()
   if (key === 'compactPlayer') syncVideoLayout()
   if (key === 'level') {
@@ -1254,6 +1275,7 @@ function releaseDoorHold() {
 }
 function openMusicInExplore() {
   if (view.hands.active) {
+    view.setPee(false)
     exploreModal = true
     view.keys.clear()
     view.stick.x = view.stick.z = 0
@@ -1323,6 +1345,7 @@ document.addEventListener('keydown', (e) => {
         'KeyF',
         'KeyG',
         'KeyC',
+        'KeyZ',
         'KeyP',
         'KeyV',
         'KeyX',
@@ -1368,6 +1391,11 @@ document.addEventListener('keydown', (e) => {
         else view.hands.smokeFlickAsh()
       }
       if (e.code === 'KeyQ') view.hands.startThrow()
+      if (e.code === 'KeyZ' && c.peeEnabled) {
+        const res = view.setPee(true)
+        if (res === 'empty') toast('Bladder empty · Drink a beer first')
+        else if (res === 'blocked' && s.diving) toast('Surface first to pee')
+      }
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
       if (e.code === 'KeyX') explore(false)
@@ -1415,8 +1443,12 @@ document.addEventListener('keyup', (e) => {
     if (performance.now() - beerOffKeyAt < 180) view.hands.beerQuickDrink('left')
   }
   if (e.code === 'KeyQ') view.hands.releaseThrow()
+  if (e.code === 'KeyZ') view.setPee(false)
 })
-let acc = 0
+let acc = 0,
+  peeStoneToastCd = 0,
+  peeBucketToastCd = 0,
+  peeAromaCoughCd = 3
 refresh()
 view.run(
   (dt) => {
@@ -1505,6 +1537,65 @@ view.run(
                 ? 'Drinking… · ' + pctBeer + '%'
                 : beerBrands[c.beerBrand].name + ' · ' + pctBeer + '% · ' + drinkKey,
         )
+      }
+      const ps = view.peeState()
+      const pctBladder = Math.round(s.bladder * 100)
+      const showPeeBar = c.peeEnabled && (ps.active || s.bladder >= 0.78)
+      $('peeHud').hidden = !showPeeBar
+      if (showPeeBar) {
+        const stackLevel = Number(showSmokeBar) + Number(showBeerBar)
+        $('peeHud').classList.toggle('peeing', ps.active)
+        $('peeHud').classList.toggle('bursting', !ps.active && s.bladder >= 0.9)
+        $('peeHud').classList.toggle('sizzle', ps.active && ps.surface === 'stones' && ps.stoneHeat > 0.1)
+        $('peeHud').classList.toggle('stacked1', stackLevel === 1)
+        $('peeHud').classList.toggle('stacked2', stackLevel >= 2)
+        $('peeFill').style.width = pctBladder + '%'
+        set(
+          'peeHint',
+          ps.active
+            ? ps.surface === 'stones' && ps.stoneHeat > 0.1
+              ? 'SIZZLING ON STONES! · Steamed pee fog!'
+              : ps.surface === 'bucket'
+                ? 'Peeing in the sauna bucket… · ' + pctBladder + '%'
+                : ps.surface === 'snow'
+                  ? 'Painting & melting snow · ' + pctBladder + '%'
+                  : ps.surface === 'water'
+                    ? 'Splashing in water · ' + pctBladder + '%'
+                    : 'Peeing… · ' + pctBladder + '%'
+            : 'Bladder ' + pctBladder + '% · Hold Z to pee',
+        )
+      }
+      $('peeBtn').hidden =
+        !c.peeEnabled || s.diving || (!ps.active && s.bladder < 0.08)
+      $('peeBtn').classList.toggle('urgent', !ps.active && s.bladder >= 0.85)
+      set(
+        'peeBtnLabel',
+        ps.active
+          ? 'Peeing…'
+          : s.bladder >= 0.85
+            ? 'Pee! · ' + pctBladder + '%'
+            : 'Pee · ' + pctBladder + '%',
+      )
+      peeStoneToastCd = Math.max(0, peeStoneToastCd - dt)
+      peeBucketToastCd = Math.max(0, peeBucketToastCd - dt)
+      peeAromaCoughCd = Math.max(0, peeAromaCoughCd - dt)
+      if (ps.hitStonesNow && ps.stoneHeat > 0.12 && peeStoneToastCd <= 0) {
+        peeStoneToastCd = 6.5
+        toast('Ssshhh!! Steamed pee fog fills the sauna!')
+      } else if (ps.hitBucketNow && peeBucketToastCd <= 0) {
+        peeBucketToastCd = 6.5
+        toast('You peed in the sauna bucket…')
+      } else if (ps.relieved) {
+        toast('Ahh… sweet relief')
+      }
+      if (
+        !s.outdoors &&
+        !s.paused &&
+        (s.aromas.pee || 0) > 0.58 &&
+        peeAromaCoughCd <= 0
+      ) {
+        peeAromaCoughCd = 9
+        sound.cigCough(false)
       }
       $('exhaleBtn').hidden = !st.active || st.lung < 0.08
       $('exhaleBtn').classList.toggle('urgent', st.holdDanger > 0.4)
@@ -1621,11 +1712,13 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="doorHoldHud" hidden><div class="smokeTrack"><div id="doorHoldFill"></div></div><span>Hold E · Keep door open</span></div>
 <div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
 <div id="beerHud" hidden><div class="beerTrack"><div id="beerFill"></div></div><span id="beerHint"></span></div>
+<div id="peeHud" hidden><div class="peeTrack"><div id="peeFill"></div></div><span id="peeHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
 <button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>
 <button id="ashBtn" class="glass" hidden><kbd id="ashKey">F</kbd><span id="ashLabel">Flick ash</span></button>
 <button id="putBeerBtn" class="glass" hidden><kbd>G</kbd><span id="putBeerLabel">Set beer down</span></button>
+<button id="peeBtn" class="glass" hidden><kbd>Z</kbd><span id="peeBtnLabel">Pee</span></button>
 <button id="walkDrop" class="glass" hidden><kbd>Q</kbd><span id="throwLabel">Toss log</span></button></div>
 <div id="joystick"><div></div></div>`
 walkUI.hidden = true
@@ -1658,6 +1751,7 @@ function lockExplorePointer() {
 }
 function explore(on: boolean) {
   cancelDoorHold()
+  view.setPee(false)
   exploreModal = false
   open()
   hidden = false
@@ -1756,6 +1850,16 @@ $('ashBtn').onclick = () => {
   else view.hands.smokeFlickAsh()
 }
 $('putBeerBtn').onclick = () => view.hands.putBeerDown()
+$('peeBtn').onpointerdown = () => {
+  if (!c.peeEnabled) return
+  sound.start()
+  const res = view.setPee(true)
+  if (res === 'empty') toast('Bladder empty · Drink a beer first')
+  else if (res === 'blocked' && s.diving) toast('Surface first to pee')
+}
+$('peeBtn').onpointerup = $('peeBtn').onpointercancel = () => {
+  view.setPee(false)
+}
 $('walkDrop').onclick = () => view.hands.toss()
 $('leave').onclick = () => explore(false)
 document.addEventListener('pointerlockchange', () => {

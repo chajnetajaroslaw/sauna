@@ -17,6 +17,7 @@ import {
 import { blend, pureSteam, type RGB } from './infusions'
 import { ventSpot } from './room'
 import type { Drop } from './hands'
+import type { PeeSystem } from './pee'
 const vertexSource = `
 precision highp float;
 attribute vec3 position;
@@ -55,6 +56,19 @@ void main(){
    }
    a*=smoothstep(.0,.82,1.-d)*smoothstep(.21,.76,fog);
    c=mix(vec3(.84,.875,.91),tint,.29+fog*.4);
+ }else if(k< -10.5){
+    // Yellowish-amber steamed pee fog / sizzle plume
+    vec2 p=q*2.5+vec2(sin(time*.5)*.45,-time*.65);
+    float fog=quality<.5?nz(p*2.1):f(p*1.6+vec2(nz(p+time*.24),nz(p-time*.26))*1.2);
+    float edge=pow(1.-d,1.35);
+    c=mix(vec3(.84,.79,.38),vec3(.98,.94,.62),smoothstep(.18,.82,fog));
+    a*=edge*smoothstep(.12,.78,fog+.22);
+ }else if(k< -9.5){
+    // Glistening translucent golden pee stream & droplets
+    float spec=smoothstep(.18,.68,abs(q.x+.36*q.y));
+    float core=pow(1.-d,1.25);
+    c=mix(vec3(.92,.74,.11),vec3(1.,.98,.72),spec*.65+core*.28);
+    a*=smoothstep(1.,.15,d)*(.74+.26*core);
  }else if(k< -8.5){
     // Incandescent cigarette ember spark
     float core=pow(1.-d,2.);
@@ -231,7 +245,7 @@ export class Effects {
   transferStart = V.Zero()
   transferYaw = 0
   tint: RGB = [...pureSteam]
-  count = 1600
+  count = 2200
   pos = new Float32Array(this.count * 12)
   data = new Float32Array(this.count * 16)
   constructor(scene: Scene, grain: Texture) {
@@ -283,6 +297,7 @@ export class Effects {
     eye = V.Zero(),
     forward = V.Forward(),
     hand = V.Zero(),
+    pee?: PeeSystem,
   ) {
     let count = 0
     const add = (
@@ -730,6 +745,56 @@ export class Effects {
           0.66,
         )
       }
+    // Ballistic pee stream (smoothly sub-sampled for an unbroken glistening arc), splashes & steam wisps.
+    if (pee) {
+      const ps = pee.parcels
+      for (let i = 0; i < ps.length; i++) {
+        const cur = ps[i]
+        const prev = i > 0 ? ps[i - 1] : undefined
+        const connected =
+          prev &&
+          cur.id === prev.id + 1 &&
+          cur.age < 0.36 &&
+          Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z) < 0.28
+        const segs = connected ? 3 : 1
+        for (let sIdx = 0; sIdx < segs; sIdx++) {
+          const frac = segs > 1 ? sIdx / segs : 0
+          const x = connected ? prev.x + (cur.x - prev.x) * frac : cur.x
+          const y = connected ? prev.y + (cur.y - prev.y) * frac : cur.y
+          const z = connected ? prev.z + (cur.z - prev.z) * frac : cur.z
+          const breakup = clamp(1 - cur.age * 0.55, 0.55, 1)
+          const r = cur.radius * breakup
+          const stretch =
+            r * (1.2 + Math.min(1.6, Math.hypot(cur.vx, cur.vy, cur.vz) * 0.24))
+          add(x, y, z, r, stretch, -10, 0.78 * breakup)
+        }
+      }
+      for (const sp of pee.splashes) {
+        const u = clamp(sp.age / sp.life)
+        const r = sp.size * (1 - 0.45 * u)
+        add(sp.x, sp.y, sp.z, r, r * 1.25, -10, 0.72 * (1 - u))
+      }
+      for (const wisp of pee.wisps) {
+        const u = clamp(wisp.age / wisp.life)
+        const distCam =
+          (wisp.x - eye.x) * forward.x +
+          (wisp.y - eye.y) * forward.y +
+          (wisp.z - eye.z) * forward.z
+        if (distCam < 0.05) continue
+        const r = wisp.size + wisp.grow * Math.sqrt(u)
+        const fade =
+          smooth(wisp.age * 6.5) * Math.pow(1 - u, 1.35) * smooth(distCam / 0.14)
+        add(
+          wisp.x,
+          wisp.y,
+          wisp.z,
+          r,
+          r * (1.15 + 0.2 * u),
+          wisp.yellow ? -11 : -6,
+          wisp.density * fade,
+        )
+      }
+    }
     const plume = [0.27, 0.63, 1][c.steamQuality]
     this.material.setFloat('quality', c.steamQuality)
     this.emit +=
@@ -813,8 +878,12 @@ export class Effects {
           Math.sqrt(plume),
       )
     }
-    // Steam takes the share-weighted colour of the oils in the last pour.
-    const goal = blend(s.pourMix, (i) => i.steam, pureSteam),
+    // Steam takes the share-weighted colour of the oils in the last pour (or steamed pee!).
+    const baseGoal = blend(s.pourMix, (i) => i.steam, pureSteam),
+      goal =
+        s.aromas.pee && s.aromas.pee > 0.05
+          ? blend(s.aromas, (i) => i.steam, baseGoal)
+          : baseGoal,
       ease = 1 - Math.exp(-dt * 2)
     for (let i = 0; i < 3; i++) this.tint[i] += (goal[i] - this.tint[i]) * ease
     this.material.setFloat('time', t).setVector3('tint', new V(...this.tint))

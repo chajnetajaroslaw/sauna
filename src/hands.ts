@@ -13,6 +13,7 @@ import {
   dimensions,
   clamp,
   smooth,
+  MAX_BENCH_TOWELS,
   type Config,
   type Sauna,
   type Action,
@@ -1316,6 +1317,23 @@ export function createHands(
           )
         }
       }
+      // Optional indoor cigarette pack on the log-rack shelf (toggled in Sauna Configurator)
+      if (
+        !s.outdoors &&
+        props?.gear.cigIndoor &&
+        (!holding || canPairWith('cigarette'))
+      ) {
+        const cp = props.gear.cigIndoor
+        add(
+          cp.x,
+          cp.y + 0.015,
+          cp.z,
+          0.145,
+          'Take Cigarette',
+          () => pickup('cigarette'),
+          2.25,
+        )
+      }
     }
     // Light an unlit cigarette directly off a lit sauna stove or hot tub stove!
     if (holding === 'cigarette' && !smoking.lit && !smoking.finished) {
@@ -1530,16 +1548,31 @@ export function createHands(
         const q = seats[i],
           tier = height > 0.5 ? 'upper' : 'lower'
         if (holding === 'towel')
-          return offer('Lay towel on ' + tier + ' seat', () => {
-            s.towelSeat = i
-            release()
-            sound.burst(873, 0.385, 0.24)
-          })
-        if (!selected || selected.score > 0.66)
-          selected = offer(
-            'Sit · ' + tier + (i === s.towelSeat ? ' · on towel' : ''),
-            () => sit(i),
+          return offer(
+            s.hasTowel(i)
+              ? 'Smooth towel on ' + tier + ' seat'
+              : 'Lay towel on ' + tier + ' seat',
+            () => {
+              const res = s.placeTowel(i)
+              release()
+              sound.burst(873, 0.385, 0.24)
+              if (res === 'moved')
+                announce(
+                  'Moved oldest towel · ' +
+                    s.towelSeats.length +
+                    '/' +
+                    MAX_BENCH_TOWELS,
+                )
+            },
           )
+        if (!selected || selected.score > 0.66)
+          selected = {
+            ...offer(
+              'Sit · ' + tier + (s.hasTowel(i) ? ' · on towel' : ''),
+              () => sit(i),
+            ),
+            score: 0.45,
+          }
         break
       }
     }
@@ -1708,14 +1741,34 @@ export function createHands(
           0.305,
           'Sit · ' +
             (q.height < 0.6 ? 'lower' : 'upper') +
-            (i === s.towelSeat ? ' · on towel' : ''),
+            (s.hasTowel(i) ? ' · on towel' : ''),
           () => sit(i),
         ),
       )
     }
-    return fallback && (!selected || selected.score > 0.77)
-      ? fallback
-      : selected
+    if (selected && !selected.text.startsWith('Move closer · ')) {
+      if (consume || !fallback || selected.score <= 0.85) return selected
+    }
+    return fallback ?? selected
+  }
+  function aimedTowelSeat() {
+    if (!s.towelSeats.length) return -1
+    const seats = dimensions(c).seats
+    const dir = cam.getDirection(V.Forward())
+    let bestSeat = -1,
+      bestDist = 0.39
+    for (const seatIdx of s.towelSeats) {
+      const q = seats[seatIdx]
+      if (!q) continue
+      const d = new V(q.x, q.height, q.z).subtract(cam.position)
+      if (d.length() >= 2.25 || V.Dot(dir, d) <= 0) continue
+      const perp = V.Cross(dir, d).length()
+      if (perp < bestDist) {
+        bestDist = perp
+        bestSeat = seatIdx
+      }
+    }
+    return bestSeat
   }
   function altLabel() {
     if (s.swimming || s.transfer || s.paused || s.incapacitated) return ''
@@ -1731,17 +1784,7 @@ export function createHands(
       const option = target()?.alt
       if (option) return option
     }
-    if (!holding && s.towelSeat >= 0) {
-      const q = dimensions(c).seats[s.towelSeat]
-      const d = new V(q.x, q.height, q.z).subtract(cam.position)
-      const dir = cam.getDirection(V.Forward())
-      if (
-        d.length() < 2.25 &&
-        V.Dot(dir, d) > 0 &&
-        V.Cross(dir, d).length() < 0.39
-      )
-        return 'Lift towel'
-    }
+    if (!holding && aimedTowelSeat() >= 0) return 'Lift towel'
     if (s.carried && !s.outdoors) {
       const { w, rear } = dimensions(c)
       const d = new V(w - 0.465, 0.49, rear + 0.556).subtract(cam.position)
@@ -1788,8 +1831,11 @@ export function createHands(
     if (hit?.alt === action && hit.other) return hit.other()
     if (action.startsWith('Take ')) return hit?.other?.()
     if (action === 'Lift towel') {
-      s.towelSeat = -1
-      pickup('towel')
+      const seatIdx = aimedTowelSeat()
+      if (seatIdx >= 0) {
+        s.removeTowel(seatIdx)
+        pickup('towel')
+      }
       return
     }
     if (action === 'Return wood to rack') {
@@ -2209,9 +2255,17 @@ export function createHands(
     if (smoking.flickAsh()) announce('Flicked ash')
   }
   function aimingWorld() {
-    if (holding !== 'cigarette') return false
+    if (holding !== 'cigarette' && holding !== 'beer') return false
     const hit = target()
     if (!hit) return false
+    if (holding === 'beer') {
+      return !(
+        hit.text.startsWith('Pop bottle cap') ||
+        hit.text.startsWith('Hold LMB / E to drink') ||
+        hit.text.startsWith('Drinking ·') ||
+        hit.text.startsWith('Empty · G set down')
+      )
+    }
     return !(
       hit.text.startsWith('Take a puff') ||
       hit.text.startsWith('Inhaling') ||
@@ -2714,7 +2768,7 @@ export function createHands(
         b.mesh.rotation.setAll(0)
       }
     }
-    const { mat, items, cap, liquid, foam } = current.gear
+    const { mats, items, cap, liquid, foam } = current.gear
     const inHand = hasBeer()
     if (!inHand) {
       beerDrinkHeld = false
@@ -2744,7 +2798,7 @@ export function createHands(
       beerLevel = Math.max(0, beerLevel - drain)
       beerPullAmount += drain
       const abv = parseFloat(getBeerBrand(c.beerBrand).abv) || 5.5
-      s.drinkBeer(drain, abv)
+      s.drinkBeer(drain, abv, c.peeEnabled)
       beerGlugAcc += dt
       if (beerGlugAcc >= 0.33) {
         beerGlugAcc = 0
@@ -2805,11 +2859,15 @@ export function createHands(
               ? 0.42
               : 0.22
     beerFoam += (targetFoam - beerFoam) * (1 - Math.exp(-dt * 2.4))
-    const pad = dimensions(c).seats[s.towelSeat]
-    mat.setEnabled(!!pad)
-    if (pad) {
-      mat.position.set(pad.x, pad.height + 0.014, pad.z)
-      mat.rotation.y = pad.yaw
+    const benchSeats = dimensions(c).seats
+    for (let i = 0; i < mats.length; i++) {
+      const seatIdx = s.towelSeats[i]
+      const pad = seatIdx !== undefined ? benchSeats[seatIdx] : undefined
+      mats[i].setEnabled(!!pad)
+      if (pad) {
+        mats[i].position.set(pad.x, pad.height + 0.014, pad.z)
+        mats[i].rotation.y = pad.yaw
+      }
     }
     strikeAge += dt
     if (impact && strikeAge >= 0.15) {

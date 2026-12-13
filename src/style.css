@@ -1460,6 +1460,67 @@ iframe {
   border-color: #ff7944aa;
   box-shadow: 0 0 18px #ff5a2244;
 }
+#peeHud {
+  position: fixed;
+  top: calc(50% + 28px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  transition: top 0.18s ease;
+}
+#peeHud.stacked1 {
+  top: calc(50% + 66px);
+}
+#peeHud.stacked2 {
+  top: calc(50% + 104px);
+}
+.peeTrack {
+  width: 158px;
+  height: 7px;
+  border-radius: 8px;
+  background: #1b170fc8;
+  border: 1px solid #f7e16638;
+  overflow: hidden;
+  box-shadow: 0 2px 10px #0006;
+}
+#peeFill {
+  height: 100%;
+  width: 0%;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #c99d14, #f2d338 78%, #fff7aa);
+  transition: filter 0.16s;
+}
+#peeHud.peeing #peeFill {
+  filter: brightness(1.16);
+  box-shadow: 0 0 12px #f2d33888;
+}
+#peeHud.bursting #peeFill {
+  background: linear-gradient(90deg, #e09c12, #ffda36 72%, #fff8be);
+  animation: smokePulse 0.42s ease-in-out infinite alternate;
+}
+#peeHud.sizzle #peeFill {
+  background: linear-gradient(90deg, #d8b51b, #ffee58 75%, #ffffff);
+  box-shadow: 0 0 16px #f7e449aa;
+}
+#peeHint {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+  color: #fff3b8e8;
+  text-shadow: 0 1px 6px #000a;
+}
+#peeHud.sizzle #peeHint {
+  color: #fff68a;
+}
+#peeBtn.urgent {
+  border-color: #f2d338aa;
+  box-shadow: 0 0 18px #f2d33844;
+}
 @keyframes smokePulse {
   from {
     opacity: 0.72;

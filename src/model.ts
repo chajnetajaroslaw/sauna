@@ -17,6 +17,8 @@ export const seasons = ['Winter', 'Spring', 'Summer', 'Autumn']
 export const scents = ['Pure water', ...ingredients.map((i) => i.name)]
 /** Drops per bottle tip. */
 export const DROPS = 3
+/** Maximum simultaneous towels placed on sauna benches before the oldest repositions. */
+export const MAX_BENCH_TOWELS = 6
 export const defaults = {
   width: 4.4,
   depth: 4,
@@ -35,6 +37,8 @@ export const defaults = {
   greenery: true,
   window: true,
   saunaGrate: false,
+  saunaCigarettes: false,
+  peeEnabled: true,
   speaker: true,
   speakerColor: 0,
   compactPlayer: false,
@@ -384,6 +388,11 @@ export class Sauna {
   smoke = 0
   alcohol = 0
   drinks = 0
+  bladder = 0
+  peeing = false
+  peePressure = 0
+  peeRelief = 0
+  peeStonesHit = 0
   hiccupTimer = 14
   hiccupPulse = 0
   pendingHiccup = false
@@ -395,7 +404,14 @@ export class Sauna {
     if (this.alcohol < 0.76) return 'Tipsy'
     return 'Drunk'
   }
-  drinkBeer(amount: number, abv = 5.5) {
+  get bladderStage() {
+    if (this.bladder < 0.12) return ''
+    if (this.bladder < 0.45) return 'Bladder'
+    if (this.bladder < 0.72) return 'Need to go'
+    if (this.bladder < 0.92) return 'Full bladder'
+    return 'Bursting!'
+  }
+  drinkBeer(amount: number, abv = 5.5, fillBladder = true) {
     if (this.paused || amount <= 0) return
     const frac = clamp(amount, 0, 1)
     this.bodyHeat = Math.max(0, this.bodyHeat - frac * 0.14)
@@ -403,6 +419,74 @@ export class Sauna {
     // Gradual, fun accumulation: ~25% per 5.2% lager, ~33% per 7% Mocny Full.
     const gain = frac * (abv / 5.5) * 0.26
     this.alcohol = clamp(this.alcohol + gain, 0, 1)
+    // Drinking beer fills the bladder (~68% per full 500 ml bottle) when pee system is enabled.
+    if (fillBladder) this.bladder = clamp(this.bladder + frac * 0.68, 0, 1)
+  }
+  /** Jumping into the cold creek gives an immediate sobering shock. */
+  coldPlunge(c: Config) {
+    if (this.paused || this.alcohol <= 0.01) return 0
+    const { outdoor } = sky(c)
+    const chill = clamp((16 - outdoor) / 26)
+    const drop = Math.min(this.alcohol, 0.22 + 0.16 * chill)
+    this.alcohol = Math.max(0, this.alcohol - drop)
+    return drop
+  }
+  /** Release bladder volume while peeing; returns the actual drained fraction. */
+  drainBladder(amount: number) {
+    if (this.paused || amount <= 0 || this.bladder <= 0) return 0
+    const drained = Math.min(this.bladder, amount)
+    this.bladder = Math.max(0, this.bladder - drained)
+    return drained
+  }
+  /** Pee hitting sauna oven stones boils into thick fog and pungent pee aroma. */
+  peeOnStones(amount: number, c: Config) {
+    if (this.paused || amount <= 0) return 0
+    const hot = clamp((this.stones - 78) / 85, 0, 1.35)
+    const vol = c.width * c.depth * 2.65
+    const scale = 46 / vol
+    this.wet = clamp(this.wet + amount * 0.7)
+    this.stones = Math.max(20, this.stones - amount * hot * 12)
+    if (hot > 0.04) {
+      const boiledMl = amount * 210 * hot
+      this.vapour += (boiledMl * 3.4) / vol
+      this.lastVapor = Math.max(this.lastVapor, boiledMl * 4.5)
+      this.steam = Math.min(4.5, this.steam + amount * hot * 1.45)
+      this.ceilingSteam = Math.min(
+        5,
+        this.ceilingSteam + amount * hot * 1.05 * scale,
+      )
+      this.mist = Math.min(5, this.mist + amount * hot * 0.72 * scale)
+      this.aromas.pee = Math.min(
+        1.6,
+        (this.aromas.pee || 0) + amount * (0.45 + 1.25 * hot) * scale,
+      )
+    } else if (!this.outdoors) {
+      this.aromas.pee = Math.min(
+        1.2,
+        (this.aromas.pee || 0) + amount * 0.22 * scale,
+      )
+    }
+    this.scent = clamp(total(this.aromas))
+    this.peeStonesHit = clamp(this.peeStonesHit + amount * (0.6 + hot * 2.4))
+    return hot
+  }
+  /** Peeing into the sauna bucket contaminates the water so future pours steam pee too. */
+  peeInBucket(amount: number) {
+    if (this.paused || amount <= 0) return
+    this.water = Math.min(2000, this.water + amount * 160)
+    this.bucketMix.pee = (this.bucketMix.pee || 0) + amount * 2.6
+    this.ripple = 1
+    this.swirl = 1
+  }
+  /** Peeing on the indoor sauna floor or benches leaves a faint unmistakable whiff. */
+  peeIndoors(amount: number, c: Config) {
+    if (this.paused || this.outdoors || amount <= 0) return
+    const scale = 46 / (c.width * c.depth * 2.65)
+    this.aromas.pee = Math.min(
+      0.85,
+      (this.aromas.pee || 0) + amount * 0.14 * scale,
+    )
+    this.scent = clamp(total(this.aromas))
   }
   get pace() {
     const drunkPace = 1 - smooth((this.alcohol - 0.35) / 0.65) * 0.16
@@ -426,7 +510,47 @@ export class Sauna {
       )
   }
   grill: (Meal | null)[] = [null, null]
-  towelSeat = -1
+  /** Ordered list (oldest first) of bench seat indices currently covered by towels. */
+  towelSeats: number[] = []
+  get towelSeat() {
+    return this.towelSeats.length
+      ? this.towelSeats[this.towelSeats.length - 1]
+      : -1
+  }
+  set towelSeat(seat: number) {
+    if (seat < 0) this.towelSeats = []
+    else this.placeTowel(seat)
+  }
+  hasTowel(seat: number) {
+    return this.towelSeats.includes(seat)
+  }
+  placeTowel(seat: number, max = MAX_BENCH_TOWELS): 'placed' | 'moved' | 'exists' {
+    if (seat < 0) return 'exists'
+    const idx = this.towelSeats.indexOf(seat)
+    if (idx >= 0) {
+      // Refresh recency without duplicating.
+      this.towelSeats.splice(idx, 1)
+      this.towelSeats.push(seat)
+      return 'exists'
+    }
+    const cap = Math.max(1, Math.floor(max))
+    let moved = false
+    while (this.towelSeats.length >= cap) {
+      this.towelSeats.shift()
+      moved = true
+    }
+    this.towelSeats.push(seat)
+    return moved ? 'moved' : 'placed'
+  }
+  removeTowel(seat: number) {
+    const idx = this.towelSeats.indexOf(seat)
+    if (idx < 0) return false
+    this.towelSeats.splice(idx, 1)
+    return true
+  }
+  clearTowels() {
+    this.towelSeats = []
+  }
   cookingPower(i: number) {
     return i === 0
       ? clamp((this.stones - 64) / 104, 0, 1.45)
@@ -565,14 +689,25 @@ export class Sauna {
     // Alcohol metabolizes slowly; cold lake plunges sober you up much faster!
     if (this.alcohol > 0) {
       const soberRate = this.diving
-        ? 0.026
+        ? 0.095
         : this.swimming
-          ? 0.015
+          ? 0.055
           : this.outdoors
             ? 0.0028
             : 0.0018
       this.alcohol = Math.max(0, this.alcohol - soberRate * dt)
+      // Beer is a mild diuretic: keeps slowly topping up bladder while buzzed.
+      if (c.peeEnabled && !this.peeing && this.alcohol > 0.08) {
+        this.bladder = clamp(this.bladder + dt * 0.0022 * this.alcohol, 0, 1)
+      }
     }
+    if (!c.peeEnabled) {
+      this.bladder = 0
+      this.peeing = false
+      this.peePressure = 0
+    }
+    this.peeStonesHit = Math.max(0, this.peeStonesHit - dt * 1.45)
+    this.peeRelief = Math.max(0, this.peeRelief - dt * 1.1)
     this.hiccupPulse = Math.max(0, this.hiccupPulse - dt * 4.5)
     if (this.alcohol > 0.38 && !this.diving && !this.incapacitated) {
       this.hiccupTimer -= dt
