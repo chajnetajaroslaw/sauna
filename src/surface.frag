@@ -7,7 +7,7 @@ uniform vec4 perfume,site,experience,weatherFX;
 uniform sampler2D tracks,clearGlass;
 uniform vec4 detail;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
-uniform sampler2D cedar,land,grain;
+uniform sampler2D cedar,land,grain,beerTex;
 #define T sim.x
 #define FLAME sim.y
 #define DAY climate.x
@@ -141,15 +141,18 @@ vec3 glassView(vec3 surface,vec3 fogged){
  vec2 p=eye.xy+d.xy*((1.97-eye.z)/d.z);
  vec2 uv=(p-vec2(-W+.19,.928))/vec2(2.*W-1.79,1.457);
  if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return fogged;
- float clear=texture2D(clearGlass,uv).r;
+ vec2 gtex=texture2D(clearGlass,uv).rg;
+ float clear=gtex.r,breath=gtex.g;
  float edge=min(min(p.x+W-.19,W-1.6-p.x),min(p.y-.928,2.385-p.y));
  float beads=fbm(p*41.);
  float moisture=.22*(1.-smoothstep(.0,.21,edge))*beads+detail.x*(.2+.22*beads+.21*smoothstep(.71,.83,noise(p*191.)));
+ float breathFog=breath*(.42+.28*beads+.2*smoothstep(.65,.82,noise(p*175.)));
+ float totalMoisture=sat(moisture*(1.-clear)+breathFog);
  vec2 ref=eye.xy+d.xy*((eye.z-R+2.*(2.-eye.z))/d.z);
  float shine=exp(-length((abs(ref)-vec2(W-.16,1.75))*vec2(6.,3.)));
  // Preserve some contrast through backlit glass, even during heavy pours.
  vec3 window=mix(fogged,surface,detail.x*(.19+.23*clear));
- return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),moisture*(1.-clear))+shine*lampRGB*.4*LAMP;
+ return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),totalMoisture)+shine*lampRGB*.4*LAMP;
 }
 vec3 fire(float power){
  vec2 uv=st;
@@ -317,7 +320,68 @@ vec3 shade(){
  vec3 col=vec3(.1);
  vec2 uv=(abs(n.y)>.67?p.xz:abs(n.x)>.67?p.zy:p.xy);
  float gr=noise(uv*660.);
- if(k==33){
+ if(k==35){
+   vec4 lbl=texture2D(beerTex,st);
+   if(lbl.a<.45)discard;
+   float paper=.95+.07*noise(st*420.);
+   col=lbl.rgb*paper*(light+vec3(.09,.075,.06))*(.84+.24*sat(n.y+.35));
+   col+=vec3(.24,.21,.17)*pow(sat(dot(refl,normalize(vec3(.2,.85,-.35)))),18.);
+ }else if(k==34){
+   float a=st.y*6.283185;
+   vec2 ang=vec2(cos(a),sin(a));
+   float heat=id.z,zone=id.w;
+   vec3 litBase=light+vec3(.08,.065,.055);
+   if(zone<.5){
+     float cork=fbm(vec2(id.y*210.,ang.x*3.1+ang.y*2.7));
+     float fleck=fbm(vec2(id.y*480.+7.,ang.y*5.2-ang.x*4.8));
+     vec3 base=mix(vec3(.76,.44,.19),vec3(.95,.72,.43),smoothstep(.32,.74,cork*.7+fleck*.3));
+     base*=.91+.09*smoothstep(.0,.006,id.y);
+     float band=1.-smoothstep(.0005,.0014,abs(id.y-.0318));
+     float vents=(1.-smoothstep(.0002,.0008,abs(id.y-.023)))*smoothstep(.84,.96,cos(a*16.));
+     base=mix(base,vec3(.92,.74,.34),band)*(1.-vents*.25);
+     col=base*litBase*(.78+.28*sat(n.y+.35))+vec3(.55,.42,.2)*band*pow(sat(dot(refl,normalize(vec3(.2,.85,-.35)))),14.);
+   }else if(zone<1.5){
+     float ribs=.955+.045*sin(id.y*3200.);
+     float pulp=noise(vec2(id.y*900.,st.y*120.));
+     vec3 paper=vec3(.94,.92,.88)*ribs*(.94+.08*pulp);
+     float jag=(fbm(vec2(ang.x*2.6+id.y*35.,ang.y*2.6+4.3))-.5)*.0036;
+     float dist=-st.x+jag;
+     float charredCig=max(smoothstep(.015,.1,heat),smoothstep(.1238,.1225,id.y-st.x));
+     float toast=(1.-smoothstep(.0014,.0058,dist))*charredCig;
+     float charMask=(1.-smoothstep(.0003,.0021,dist))*charredCig;
+     paper=mix(paper,vec3(.54,.29,.11),toast*.85);
+     paper=mix(paper,vec3(.055,.045,.04),charMask*.95);
+     float sparkEdge=(1.-smoothstep(.0,.0011,abs(dist-.0004)))*heat;
+     float flicker=.82+.18*sin(T*24.+a*7.);
+     col=paper*litBase*(.78+.26*sat(n.y+.35))+vec3(2.2,.62,.06)*sparkEdge*flicker*(.65+.85*heat);
+   }else if(zone<2.5){
+     if(heat<.015){
+       float shred=fbm(vec2(ang.x*5.+st.x*400.,ang.y*5.+id.y*180.));
+       float deadChar=smoothstep(.1238,.1225,id.y-st.x);
+       vec3 raw=mix(vec3(.24,.14,.06),vec3(.48,.3,.13),shred);
+       vec3 burnt=mix(vec3(.06,.05,.05),vec3(.26,.25,.24),shred);
+       col=mix(raw,burnt,deadChar)*litBase;
+     }else{
+       float cell=fbm(vec2(ang.x*4.2+T*.18,ang.y*4.2+st.x*380.-T*.12));
+       float fine=noise(vec2(ang.x*16.+T*.4,ang.y*16.+st.x*900.));
+       float crust=smoothstep(.45,.78,cell*.72+fine*.28);
+       float pulse=.92+.08*sin(T*29.+a*5.+st.x*500.);
+       float temp=sat(heat*(.55+.78*(1.-crust*.65))+heat*heat*.32)*pulse;
+       vec3 baseChar=mix(vec3(.05,.04,.04),vec3(.36,.34,.33),crust*(1.-heat*.72))*litBase;
+       vec3 ember=mix(vec3(.85,.07,.01),vec3(2.,.48,.04),smoothstep(.15,.62,temp));
+       ember=mix(ember,vec3(3.1,1.85,.68),smoothstep(.62,1.,temp));
+       col=baseChar+ember*smoothstep(.06,.85,temp)*(.45+1.15*heat);
+     }
+   }else{
+     float flake=fbm(vec2(ang.x*4.6+id.y*160.,ang.y*4.6+st.x*260.));
+     float fineA=noise(vec2(id.y*780.,st.y*180.));
+     float ringAsh=.86+.14*sin(id.y*2600.+flake*5.2);
+     vec3 ashCol=mix(vec3(.24,.23,.23),vec3(.82,.80,.78),smoothstep(.24,.76,flake*.72+fineA*.28))*ringAsh;
+     col=ashCol*litBase*(.76+.3*sat(n.y+.3));
+     float bleed=(1.-smoothstep(.0,.0095,st.x))*heat*(1.-smoothstep(.28,.68,flake));
+     col+=vec3(1.75,.34,.03)*bleed*(.4+.8*heat);
+   }
+ }else if(k==33){
    float heat=id.y;
    float steak=mod(floor(id.z+.5),2.);
    float cuts=floor((id.z+.5)*.5);

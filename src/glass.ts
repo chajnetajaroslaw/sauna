@@ -4,12 +4,12 @@ import type { Scene } from '@babylonjs/core/scene'
 import type { V } from './geometry'
 import type { Config } from './model'
 
-// Track the dry part of the glass in pane coordinates, independent of resolution.
+// Track wiped-clear (R) and breath-fogged (G) regions of the glass in pane coordinates.
 export function windowGlass(scene: Scene, c: Config) {
   const w = 512,
     h = 256,
-    data = new Uint8Array(w * h)
-  const texture = RawTexture.CreateRTexture(
+    data = new Uint8Array(w * h * 4)
+  const texture = RawTexture.CreateRGBATexture(
     data,
     w,
     h,
@@ -17,17 +17,17 @@ export function windowGlass(scene: Scene, c: Config) {
     false,
     false,
     Texture.BILINEAR_SAMPLINGMODE,
-    0,
   )
   texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE
   let previous: V | undefined,
     dirty = false,
     marked = false,
+    fogged = false,
     age = 0
-  function aim(eye: V, dir: V) {
+  function aim(eye: V, dir: V, maxDist = 2.42) {
     if (!c.window || eye.z >= 1.97 || dir.z < 0.05) return
     const distance = (1.97 - eye.z) / dir.z
-    if (distance > 2.42) return
+    if (distance > maxDist) return
     const p = eye.add(dir.scale(distance))
     if (
       p.x > -c.width / 2 + 0.19 &&
@@ -60,26 +60,62 @@ export function windowGlass(scene: Scene, c: Config) {
           x++
         ) {
           const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-          if (d < 1)
-            data[y * w + x] = Math.max(
-              data[y * w + x],
-              Math.min(255, (1 - d) * 1010),
-            )
+          if (d < 1) {
+            const idx = (y * w + x) * 4
+            const v = Math.min(255, (1 - d) * 1010)
+            data[idx] = Math.max(data[idx], v)
+            data[idx + 1] = Math.max(0, data[idx + 1] - Math.round(v * 1.1))
+          }
         }
     }
     previous = p
     dirty = marked = true
   }
+  /** Reverse of wiping: exhaling directly on the glass paints soft condensation fog. */
+  function fog(p: V, radius: number, strength = 1) {
+    const span = c.width - 1.79
+    const rx = (radius * w) / span,
+      ry = (radius * h) / 1.457
+    const cx = ((p.x + c.width / 2 - 0.19) * w) / span
+    const cy = ((p.y - 0.928) * h) / 1.457
+    for (
+      let y = Math.max(0, Math.floor(cy - ry));
+      y < Math.min(h, cy + ry);
+      y++
+    )
+      for (
+        let x = Math.max(0, Math.floor(cx - rx));
+        x < Math.min(w, cx + rx);
+        x++
+      ) {
+        const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
+        if (d < 1) {
+          const falloff = (1 - d) * (1 - d)
+          const idx = (y * w + x) * 4
+          const add = Math.round(falloff * 135 * strength)
+          data[idx] = Math.max(0, data[idx] - Math.round(add * 1.6))
+          data[idx + 1] = Math.min(255, data[idx + 1] + add)
+        }
+      }
+    dirty = fogged = true
+  }
   function update(dt: number, condensation: number) {
     age += dt
-    if (marked && age > 0.3) {
-      const fade = 1 + Math.round(condensation * 2)
+    if ((marked || fogged) && age > 0.3) {
+      const fadeClear = 1 + Math.round(condensation * 2)
+      const fadeFog = condensation > 0.2 ? 1 : 2
       marked = false
-      for (let i = 0; i < data.length; i++)
+      fogged = false
+      for (let i = 0; i < data.length; i += 4) {
         if (data[i]) {
-          data[i] = Math.max(0, data[i] - fade)
-          marked = true
+          data[i] = Math.max(0, data[i] - fadeClear)
+          if (data[i]) marked = true
         }
+        if (data[i + 1]) {
+          data[i + 1] = Math.max(0, data[i + 1] - fadeFog)
+          if (data[i + 1]) fogged = true
+        }
+      }
       dirty = true
       age = 0
     }
@@ -95,6 +131,8 @@ export function windowGlass(scene: Scene, c: Config) {
     texture,
     aim,
     stroke,
+    fog,
+    hasFog: () => fogged,
     update,
     end,
     clear() {
@@ -102,6 +140,7 @@ export function windowGlass(scene: Scene, c: Config) {
       data.fill(0)
       dirty = true
       marked = false
+      fogged = false
     },
   }
 }

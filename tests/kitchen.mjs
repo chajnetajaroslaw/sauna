@@ -121,6 +121,13 @@ try {
   await waitGesture()
   assert.match(await page.evaluate(() => qa.view.hands.prompt()), /Bite.*3/)
   await alt()
+  await page.evaluate(() => {
+    qa.c.saunaGrate = true
+    qa.view.rebuild()
+    qa.handle('walk')
+  })
+  await aim(table, [4.581, 0.942, -6.208], /Prepare sausage/)
+  await alt()
   await aim([0.58, -0.87], [0.972, 1.226, 0.555], /Toss/)
   await page.evaluate(() => (qa.s.stones = 190))
   await use()
@@ -147,7 +154,7 @@ try {
   )
   await key('q')
   await page.waitForFunction(() => cam.getScene().getMeshByName('amber shard'))
-  await aim(table, [4.445, 0.903, -6.38], /Take Cigarette/)
+  await aim(table, [4.445, 0.909, -6.555], /Take Cigarette/)
   await use()
   await alt()
   await page.waitForFunction(() => qa.s.smoke > 0)

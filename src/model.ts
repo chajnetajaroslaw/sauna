@@ -34,6 +34,8 @@ export const defaults = {
   towels: true,
   greenery: true,
   window: true,
+  saunaGrate: false,
+  beerBrand: 0,
   season: 0,
   hour: 15.05,
   speed: 1,
@@ -90,6 +92,7 @@ export function readConfig(data: any): Config {
     steamQuality: [0, 1, 2],
     outsideQuality: [0, 1, 2],
     aroma: [0, 1, 2, 3, 4, 5],
+    beerBrand: [0, 1],
     dose: [100, 200, 350],
     speed: [0, 1, 4, 12],
   })) {
@@ -424,6 +427,18 @@ export class Sauna {
       this.ceilingSteam -= amount
       this.mist += amount
     }
+  }
+  /** Cigarette smoke fills an enclosed sauna with hazy fog and tobacco aroma. */
+  addSmoke(amount: number, c: Config) {
+    if (this.paused || this.outdoors || amount <= 0) return
+    const scale = 46 / (c.width * c.depth * 2.65)
+    this.ceilingSteam = Math.min(5, this.ceilingSteam + amount * 0.44 * scale)
+    this.mist = Math.min(5, this.mist + amount * 0.34 * scale)
+    this.aromas.smoke = Math.min(
+      1.4,
+      (this.aromas.smoke || 0) + amount * 0.38 * scale,
+    )
+    this.scent = clamp(total(this.aromas))
   }
   private surroundings(dt: number, c: Config, outdoor: number) {
     if (this.transfer) {

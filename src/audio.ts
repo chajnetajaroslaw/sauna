@@ -155,6 +155,70 @@ export class Sound {
         )
     }
   }
+  cigLight() {
+    this.start()
+    // Flint spark wheel click + butane catch + initial tobacco crackle.
+    this.burst(6200, 0.045, 0.28, 0, 0.002)
+    this.tone(3600, 0.032, 0.045, 0, false, 0.002, 1800)
+    this.burst(740, 0.28, 0.24, 0.08, 0.035)
+    this.burst(3900, 0.22, 0.14, 0.16, 0.015)
+  }
+  cigCrackle(intensity = 0.8) {
+    if (!this.ctx) return
+    // Subtle airy suction + papery tobacco micro-crackles.
+    this.burst(1650 + Math.random() * 550, 0.14, 0.055 * intensity, 0, 0.025)
+    const pops = Math.random() < 0.65 ? 2 : 1
+    for (let i = 0; i < pops; i++) {
+      this.burst(
+        3400 + Math.random() * 3400,
+        0.022 + Math.random() * 0.026,
+        (0.06 + Math.random() * 0.09) * intensity,
+        i * (0.025 + Math.random() * 0.035),
+        0.002,
+      )
+    }
+  }
+  cigExhale(intensity = 0.8) {
+    if (!this.ctx) return
+    // Silky relaxing breathy exhale sweep.
+    this.burst(980, 0.56, 0.115 * intensity, 0, 0.07)
+    this.burst(460, 0.48, 0.075 * intensity, 0.03, 0.09)
+  }
+  cigRing(combo = 1) {
+    this.start()
+    const boost = 1 + Math.min(combo - 1, 5) * 0.08
+    this.tone(225 * boost, 0.125, 0.052, 0, false, 0.008, 102 * boost)
+    this.burst(1150 * boost, 0.16, 0.11, 0.005, 0.012)
+  }
+  cigAshFlick() {
+    this.start()
+    this.burst(2950, 0.048, 0.15, 0, 0.003)
+    this.tone(680, 0.042, 0.032, 0, false, 0.002, 290)
+  }
+  cigCough(heavy = false) {
+    this.start()
+    // Visceral throat cough bark + airy hack (+ slight wheeze if heavy).
+    const pitch = 135 + Math.random() * 28
+    this.burst(590 + Math.random() * 140, 0.26, heavy ? 0.56 : 0.42, 0, 0.008)
+    this.burst(1850 + Math.random() * 350, 0.19, heavy ? 0.28 : 0.2, 0.012, 0.006)
+    this.tone(pitch, 0.17, heavy ? 0.095 : 0.07, 0, false, 0.008, pitch * 0.55)
+    if (heavy) {
+      this.tone(1480, 0.42, 0.016, 0.18, false, 0.1, 1140)
+    }
+  }
+  cigSnap(charge = 0.5) {
+    this.start()
+    const p = 0.75 + charge * 0.6
+    // Crisp thumb-and-finger SNAP + fast air zip!
+    this.burst(4200, 0.036, 0.42 * p, 0, 0.0015)
+    this.tone(1280 + charge * 320, 0.045, 0.15 * p, 0, false, 0.0015, 250)
+    this.burst(1950 + charge * 900, 0.12, 0.15 * p, 0.018, 0.01)
+  }
+  cigSizzle() {
+    this.start()
+    this.burst(4900, 0.44, 0.27, 0, 0.015)
+    this.burst(2400, 0.32, 0.14, 0.04, 0.02)
+  }
   update(c: Config, s: Sauna, dt: number) {
     if (!this.ctx) return
     const a = this.ctx,

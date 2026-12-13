@@ -54,6 +54,7 @@ import {
   type Action,
 } from './model'
 import { levels } from './levels'
+import { beerBrands } from './beers'
 import { scenarios } from './scenarios'
 import { splitImpact } from './model'
 import { createView } from './view'
@@ -376,6 +377,12 @@ function contents(kind: string): [string, string] {
           range('sensitivity', 'Look sensitivity', 0.3, 1.9, 0.05) +
           sw('fahrenheit', 'Fahrenheit') +
           sw('motion', 'Breathing motion') +
+          sw('saunaGrate', 'Sauna stove cooking grate') +
+          title('Beer brand') +
+          choose(
+            'beerBrand',
+            beerBrands.map((b) => b.name),
+          ) +
           title('Optional hazards') +
           sw('fireRisk', 'Fire from an open firebox') +
           sw('airRisk', 'Stale air & coughing') +
@@ -505,6 +512,9 @@ function contents(kind: string): [string, string] {
             ['Look around', 'Drag or arrows'],
             ['Walk', 'W A S D'],
             ['Explore / interact', 'E'],
+            ['Smoke inhale / exhale', 'Hold LMB / RMB'],
+            ['Smoke ring / flick ash', 'R or O / F'],
+            ['Snap cigarette far', 'Hold Q'],
             ['Toss or return', 'Q'],
             ['Close firebox / spin towel', 'R'],
             ['Kneel in Explore', 'C'],
@@ -525,7 +535,7 @@ function contents(kind: string): [string, string] {
             .map(([l, r]) => line(l, r))
             .join('') +
           desc(
-            'Food is on the outside table. E starts a three-cut challenge, R takes it straight away. Aim at either stove grate and press E to toss or flip. R takes the food. Cook both sides until Ready. Aim away to bite or sip. Try R for smoke rings.',
+            'Food is on the outside table. E starts a three-cut challenge, R takes it straight away. Aim at either stove grate and press E to toss or flip. R takes the food. Cook both sides until Ready. Aim away to bite or sip. With a cigarette: hold LMB or E to inhale, RMB to exhale (don’t hold too long!), R or O for smoke rings, F to flick ash, and hold Q to snap it far.',
           ) +
           desc(
             'Open the stove with E, then load one piece at a time. With empty hands, aim inside to strike a match. Try the fan and whisk on the wall over the long bench, or wave a towel and lay it on a seat.',
@@ -614,7 +624,7 @@ function refresh() {
   }
   if (
     !s.outdoors &&
-    (s.aromas.steak || s.aromas.sausage || s.aromas.char) &&
+    (s.aromas.steak || s.aromas.sausage || s.aromas.char || s.aromas.smoke) &&
     s.scent > 0.04
   )
     notes.push('Aroma · ' + describe(s.aromas))
@@ -743,11 +753,21 @@ function act(key: Action) {
   else toast(result)
   refresh()
 }
-const buildKeys = ['width', 'depth', 'layout', 'towels', 'greenery', 'window']
+const buildKeys = [
+  'width',
+  'depth',
+  'layout',
+  'towels',
+  'greenery',
+  'window',
+  'saunaGrate',
+  'beerBrand',
+]
 function change(key: Key, value: string | boolean) {
   Object.assign(c, {
     [key]: typeof value === 'boolean' ? value : Number(value),
   })
+  if (key === 'saunaGrate' && !c.saunaGrate) s.grill[0] = null
   if (key === 'level') {
     Object.assign(c, levels[c.level].room)
     view.rebuild()
@@ -940,6 +960,8 @@ document.addEventListener('click', (e) => {
     target.blur()
   }
 })
+let smokeKeyDown = false,
+  smokeKeyAt = 0
 document.addEventListener('keydown', (e) => {
   if (s.death) {
     if (e.code === 'Enter') handle('reset')
@@ -972,6 +994,8 @@ document.addEventListener('keydown', (e) => {
         'Space',
         'KeyQ',
         'KeyR',
+        'KeyO',
+        'KeyF',
         'KeyC',
         'KeyP',
         'KeyV',
@@ -980,10 +1004,25 @@ document.addEventListener('keydown', (e) => {
     ) {
       e.preventDefault()
       sound.start()
-      if (e.code === 'KeyE' || e.code === 'Space') view.hands.use()
+      if (e.code === 'KeyE' || e.code === 'Space') {
+        if (
+          view.hands.holding === 'cigarette' &&
+          !view.hands.aimingWorld()
+        ) {
+          smokeKeyDown = true
+          smokeKeyAt = performance.now()
+          view.hands.smokeInhale(true)
+        } else view.hands.use()
+      }
       if (e.code === 'KeyC') view.kneel()
       if (e.code === 'KeyR') view.hands.alternate()
-      if (e.code === 'KeyQ') view.hands.toss()
+      if (e.code === 'KeyO') view.hands.smokeRing()
+      if (e.code === 'KeyF') {
+        if (view.hands.offhand) view.hands.useOffhand()
+        else if (view.hands.holding === 'beer') view.hands.putBeerDown()
+        else view.hands.smokeFlickAsh()
+      }
+      if (e.code === 'KeyQ') view.hands.startThrow()
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
       if (e.code === 'KeyX') explore(false)
@@ -1009,7 +1048,15 @@ document.addEventListener('keydown', (e) => {
     handle(action[e.code])
   }
 })
-document.addEventListener('keyup', (e) => view.keys.delete(e.code))
+document.addEventListener('keyup', (e) => {
+  view.keys.delete(e.code)
+  if ((e.code === 'KeyE' || e.code === 'Space') && smokeKeyDown) {
+    smokeKeyDown = false
+    view.hands.smokeInhale(false)
+    if (performance.now() - smokeKeyAt < 170) view.hands.use()
+  }
+  if (e.code === 'KeyQ') view.hands.releaseThrow()
+})
 let acc = 0
 refresh()
 view.run(
@@ -1037,23 +1084,68 @@ view.run(
           (100 * splitImpact(view.hands.swing, 0)) / 25.43 + '%',
         )
       $('walkDrop').hidden = !view.hands.holding && !prep
+      const st = view.hands.smokeState()
+      const showSmokeBar =
+        st.active &&
+        (st.inhaling || st.lung > 0.02 || st.coughing > 0 || st.throwCharge >= 0)
+      $('smokeHud').hidden = !showSmokeBar
+      if (showSmokeBar) {
+        const charging = st.throwCharge >= 0
+        const level = charging ? st.throwCharge : st.lung
+        $('smokeHud').classList.toggle('charging', charging)
+        $('smokeHud').classList.toggle('warn', !charging && st.holdDanger > 0.2)
+        $('smokeHud').classList.toggle(
+          'cough',
+          !charging && (st.coughing > 0 || st.holdDanger > 0.72),
+        )
+        $('smokeFill').style.width = Math.round(level * 100) + '%'
+        set(
+          'smokeHint',
+          charging
+            ? 'Release Q to snap · ' + Math.round(st.throwCharge * 100) + '%'
+            : st.coughing > 0
+              ? '*Cough!*'
+              : st.holdDanger > 0.45
+                ? 'Exhale! · RMB or R / O'
+                : st.inhaling
+                  ? 'Inhaling…'
+                  : 'RMB exhale · R / O ring',
+        )
+      }
+      $('exhaleBtn').hidden = !st.active || st.lung < 0.08
+      $('exhaleBtn').classList.toggle('urgent', st.holdDanger > 0.4)
+      const offLabel = view.hands.offhandLabel()
+      const beerSeated =
+        !offLabel && view.hands.holding === 'beer' && (s.bathing || view.seat >= 0)
+      $('ashBtn').hidden = !offLabel && !(st.active && st.ashReady) && !beerSeated
+      set(
+        'ashKey',
+        offLabel && view.hands.holding !== 'cigarette' ? 'RMB / F' : 'F',
+      )
+      set(
+        'ashLabel',
+        offLabel || (beerSeated ? 'Put it down' : 'Flick ash'),
+      )
       set(
         'throwLabel',
         prep
           ? 'Cancel'
-          : view.hands.holding === 'beer'
-            ? 'Throw bottle'
-            : ['steak', 'sausage'].includes(view.hands.holding)
-              ? 'Toss food'
-              : view.hands.holding === 'log'
-                ? 'Toss log'
-                : view.hands.holding === 'water'
-                  ? 'Return water'
-                  : view.hands.holding.startsWith('oil:')
-                    ? 'Put bottle back'
-                    : 'Put back',
+          : view.hands.holding === 'cigarette'
+            ? 'Snap cig (hold)'
+            : view.hands.holding === 'beer'
+              ? 'Throw bottle'
+              : ['steak', 'sausage'].includes(view.hands.holding)
+                ? 'Toss food'
+                : view.hands.holding === 'log'
+                  ? 'Toss log'
+                  : view.hands.holding === 'water'
+                    ? 'Return water'
+                    : view.hands.holding.startsWith('oil:')
+                      ? 'Put bottle back'
+                      : 'Put back',
       )
     }
+    const sm = view.hands.smokeState()
     if (s.death && $('result').hidden) {
       if (view.hands.active) explore(false)
       open()
@@ -1061,9 +1153,14 @@ view.run(
       $('result').hidden = false
     }
     const dark = s.incapacitated ? 1 : 0
+    const coughStress =
+      sm.coughing > 0
+        ? 0.24 + 0.16 * sm.coughPulse
+        : sm.holdDanger * 0.24 * (0.75 + 0.25 * Math.sin(s.time * 9))
     const stress = Math.max(
       s.distress * (0.78 + 0.12 * Math.sin(s.time * 4)),
       s.appetite.poison ? 0.12 + 0.07 * Math.sin(s.time * 3) : 0,
+      coughStress,
     )
     $('room').style.filter = dark
       ? 'brightness(0)'
@@ -1088,7 +1185,13 @@ view.run(
     )
     $('veil').style.setProperty(
       '--rim',
-      s.diving ? '#064f6f' : s.fire > 0.2 ? '#a82e05' : '#050306',
+      s.diving
+        ? '#064f6f'
+        : s.fire > 0.2
+          ? '#a82e05'
+          : coughStress > 0.12
+            ? '#4c160b'
+            : '#050306',
     )
     sound.update(c, s, dt)
     acc += dt
@@ -1107,8 +1210,11 @@ view.run(
 const walkUI = document.createElement('div')
 walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
 <div id="swing" hidden><i></i></div>
+<div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
+<button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
 <button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>
+<button id="ashBtn" class="glass" hidden><kbd id="ashKey">F</kbd><span id="ashLabel">Flick ash</span></button>
 <button id="walkDrop" class="glass" hidden><kbd>Q</kbd><span id="throwLabel">Toss log</span></button></div>
 <div id="joystick"><div></div></div>`
 walkUI.hidden = true
@@ -1146,7 +1252,32 @@ function explore(on: boolean) {
 }
 $('kneel').onclick = () => view.kneel()
 $('alternate').onclick = () => view.hands.alternate()
-$('use').onclick = () => view.hands.use()
+$('use').onpointerdown = () => {
+  if (view.hands.holding === 'cigarette' && !view.hands.aimingWorld()) {
+    sound.start()
+    view.hands.smokeInhale(true)
+  }
+}
+$('use').onpointerup = $('use').onpointercancel = () => {
+  view.hands.smokeInhale(false)
+}
+$('use').onclick = () => {
+  if (view.hands.holding !== 'cigarette' || view.hands.aimingWorld()) {
+    view.hands.use()
+  }
+}
+$('exhaleBtn').onpointerdown = () => {
+  sound.start()
+  view.hands.smokeExhale(true)
+}
+$('exhaleBtn').onpointerup = $('exhaleBtn').onpointercancel = () => {
+  view.hands.smokeExhale(false)
+}
+$('ashBtn').onclick = () => {
+  if (view.hands.offhand) view.hands.useOffhand()
+  else if (view.hands.holding === 'beer') view.hands.putBeerDown()
+  else view.hands.smokeFlickAsh()
+}
 $('walkDrop').onclick = () => view.hands.toss()
 $('leave').onclick = () => explore(false)
 document.addEventListener('pointerlockchange', () => {

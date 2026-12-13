@@ -55,6 +55,18 @@ void main(){
    }
    a*=smoothstep(.0,.82,1.-d)*smoothstep(.21,.76,fog);
    c=mix(vec3(.84,.875,.91),tint,.29+fog*.4);
+ }else if(k< -8.5){
+    // Incandescent cigarette ember spark
+    float core=pow(1.-d,2.);
+    c=mix(vec3(1.,.26,.02),vec3(1.,.96,.72),core);
+    a*=pow(1.-d,1.1);
+ }else if(k< -7.5){
+    // Silky blue-gray tobacco smoke (rings, exhales, sidestream wisps)
+    vec2 p=q*2.3+vec2(sin(time*.35)*.4,-time*.48);
+    float fog=quality<.5?nz(p*2.1):f(p*1.5+vec2(nz(p+time*.2),nz(p-time*.22))*.9);
+    float edge=pow(1.-d,1.45);
+    c=mix(vec3(.70,.76,.85),vec3(.94,.95,.97),smoothstep(.2,.82,fog));
+    a*=edge*smoothstep(.12,.8,fog+.22);
  }else if(k< -6.5){
     c=mix(vec3(.94,.208,.014),vec3(1.,.87,.29),1.-d);a*=1.-d;
  }else if(k< -5.5){
@@ -82,25 +94,129 @@ type Puff = {
   seed: number
   size: number
 }
+type SmokeRing = {
+  origin: V
+  direction: V
+  age: number
+  life: number
+  size: number
+  speed: number
+  seed: number
+  combo: number
+}
+type SmokePuff = {
+  pos: V
+  vel: V
+  age: number
+  life: number
+  size: number
+  grow: number
+  density: number
+  seed: number
+  buoyancy: number
+}
+type Spark = {
+  pos: V
+  vel: V
+  age: number
+  life: number
+  size: number
+  ash: boolean
+}
 export class Effects {
   mesh: Mesh
   material: ShaderMaterial
   cloud: Puff[] = []
   breaths: { origin: V; direction: V; age: number; ring: boolean }[] = []
-  exhale(eye: V, direction: V, ring: boolean) {
-    this.breaths.push({
-      origin: eye.add(new V(0, -0.063, 0)),
-      direction,
+  rings: SmokeRing[] = []
+  smokePuffs: SmokePuff[] = []
+  sparks: Spark[] = []
+  emberTip: { pos: V; heat: number } | null = null
+  clearSmoke() {
+    this.breaths = []
+    this.rings = []
+    this.smokePuffs = []
+    this.sparks = []
+    this.emberTip = null
+  }
+  emitRing(eye: V, direction: V, size = 1, combo = 1) {
+    const dir = direction.clone().normalize()
+    this.rings.push({
+      origin: eye.add(new V(0, -0.055, 0)).addInPlace(dir.scale(0.15)),
+      direction: dir,
       age: 0,
-      ring,
+      life: 3.9 + size * 0.65,
+      size,
+      speed: 2.15 + Math.min(combo - 1, 4) * 0.24,
+      seed: Math.random() * 40,
+      combo,
     })
+    if (this.rings.length > 10) this.rings.shift()
+  }
+  emitSmokePuff(
+    pos: V,
+    vel: V,
+    size: number,
+    grow: number,
+    life: number,
+    density: number,
+    buoyancy = 0.24,
+  ) {
+    this.smokePuffs.push({
+      pos: pos.clone(),
+      vel: vel.clone(),
+      age: 0,
+      life,
+      size,
+      grow,
+      density,
+      seed: Math.random() * 50,
+      buoyancy,
+    })
+    if (this.smokePuffs.length > 260) this.smokePuffs.shift()
+  }
+  emitSparks(pos: V, count: number, speed: number, ashRatio = 0) {
+    for (let i = 0; i < count; i++) {
+      const th = Math.random() * Math.PI * 2
+      const up = 0.25 + Math.random() * 0.95
+      const sp = speed * (0.4 + Math.random() * 0.85)
+      const ash = Math.random() < ashRatio
+      this.sparks.push({
+        pos: pos.clone(),
+        vel: new V(Math.cos(th) * sp, up * sp * (ash ? 0.25 : 0.85), Math.sin(th) * sp),
+        age: 0,
+        life: ash ? 0.55 + Math.random() * 0.45 : 0.28 + Math.random() * 0.42,
+        size: ash ? 0.0055 + Math.random() * 0.005 : 0.004 + Math.random() * 0.0055,
+        ash,
+      })
+    }
+    if (this.sparks.length > 120) this.sparks.splice(0, this.sparks.length - 120)
+  }
+  exhale(eye: V, direction: V, ring: boolean) {
+    if (ring) {
+      this.emitRing(eye, direction, 1, 1)
+      return
+    }
+    const dir = direction.clone().normalize()
+    const origin = eye.add(new V(0, -0.06, 0)).addInPlace(dir.scale(0.16))
+    for (let i = 0; i < 10; i++) {
+      const spread = 0.24
+      const v = dir
+        .scale(1.15 + Math.random() * 0.95)
+        .addInPlaceFromFloats(
+          (Math.random() - 0.5) * spread,
+          (Math.random() - 0.4) * spread,
+          (Math.random() - 0.5) * spread,
+        )
+      this.emitSmokePuff(origin, v, 0.032, 0.28 + Math.random() * 0.12, 2.5 + Math.random() * 0.9, 0.36, 0.26)
+    }
   }
   emit = 0
   transferId = -1
   transferStart = V.Zero()
   transferYaw = 0
   tint: RGB = [...pureSteam]
-  count = 960
+  count = 1600
   pos = new Float32Array(this.count * 12)
   data = new Float32Array(this.count * 16)
   constructor(scene: Scene, grain: Texture) {
@@ -288,6 +404,107 @@ export class Effects {
     this.material.setVector3('lampColor', new V(...lampRGB(c)))
     const land = yard(c.level)
     const { stove, tub } = land
+    // Volumetric toroidal smoke rings — drift, expand, swirl and leapfrog in world space.
+    this.rings = this.rings.filter((r) => r.age < r.life)
+    for (const r of this.rings) {
+      r.age += dt
+      const u = clamp(r.age / r.life)
+      const axis = r.direction
+      const refUp = Math.abs(axis.y) > 0.92 ? V.Right() : V.Up()
+      const right = V.Cross(axis, refUp).normalize()
+      const up = V.Cross(right, axis).normalize()
+      const travel = 0.06 + r.speed * (1 - Math.exp(-1.12 * r.age))
+      const center = r.origin.add(axis.scale(travel))
+      center.y += 0.48 * u * u
+      center.x += (s.outdoors ? 0.36 : 0.14) * u * u
+      if (s.breeze > 0.02 && !s.outdoors) {
+        const toRing = center.subtract(eye)
+        const push = dt * s.breeze * Math.exp(-0.4 * toRing.lengthSquared()) * 2.2
+        r.origin.addInPlace(forward.scale(push))
+      }
+      const segs = c.steamQuality < 1 ? 28 : 42
+      const radius = (0.026 + 0.32 * Math.sqrt(u)) * r.size
+      const tube = (0.014 + 0.105 * u) * r.size
+      const fadeIn = smooth(r.age * 7.5)
+      const alpha = fadeIn * 0.62 * Math.pow(1 - u, 1.38)
+      for (let j = 0; j < segs; j++) {
+        const a = (j * 2 * Math.PI) / segs
+        // Poloidal vortex roll around the ring cross-section + gentle organic undulation.
+        const curlPhase = r.age * 4.2 + j * 0.55 + r.seed
+        const radialCurl = Math.cos(curlPhase) * tube * 0.28
+        const axialCurl = Math.sin(curlPhase) * tube * 0.32
+        const wave = 0.048 * u * u * Math.sin(5 * a + 2.4 * t + r.seed)
+        const rad = radius + radialCurl
+        const p = center
+          .add(right.scale(Math.cos(a) * rad))
+          .addInPlace(up.scale(Math.sin(a) * rad))
+          .addInPlace(axis.scale(axialCurl + wave))
+        p.y += u * u * 0.08 * Math.cos(j * 2.3 + t + r.seed)
+        add(p.x, p.y, p.z, tube, tube, -8, alpha)
+      }
+    }
+    // Continuous exhale clouds, cough bursts & delicate sidestream wisps.
+    this.smokePuffs = this.smokePuffs.filter((o) => o.age < o.life)
+    for (const o of this.smokePuffs) {
+      o.age += dt
+      const u = clamp(o.age / o.life)
+      const drag = Math.exp(-dt * 2.15)
+      o.vel.scaleInPlace(drag)
+      const q = o.pos
+      q.x +=
+        dt *
+        (o.vel.x +
+          0.11 * Math.sin(t * 2.2 + q.y * 3.1 + o.seed) +
+          (s.outdoors ? 0.14 * u : 0))
+      q.z += dt * (o.vel.z + 0.11 * Math.cos(t * 1.9 + q.x * 3.1 + o.seed))
+      q.y += dt * (o.vel.y + o.buoyancy * (0.45 + 0.7 * u))
+      if (s.breeze > 0.02 && !s.outdoors) {
+        const d = q.subtract(eye)
+        const force = dt * s.breeze * Math.exp(-0.5 * d.lengthSquared()) * 4.5
+        q.x += force * forward.x
+        q.z += force * forward.z
+        q.y += force * (forward.y - 0.35)
+      }
+      if (!s.outdoors && ventOpen > 0.05) {
+        const toV = vent.subtract(q),
+          far = Math.max(0.25, toV.length()),
+          pull = (dt * ventOpen * 0.38) / (0.35 + far * far)
+        q.addInPlace(toV.scale(pull / far))
+      }
+      const distCam = V.Dot(q.subtract(eye), forward)
+      if (distCam < 0.04) continue
+      const r = o.size + o.grow * Math.sqrt(u)
+      const fade = smooth(o.age * 8.5) * Math.pow(1 - u, 1.45) * smooth(distCam / 0.11)
+      add(q.x, q.y, q.z, r, r * (1.06 + 0.14 * u), -8, o.density * fade)
+    }
+    // Glowing cigarette ember sparks & falling ash flecks.
+    this.sparks = this.sparks.filter((sp) => sp.age < sp.life)
+    for (const sp of this.sparks) {
+      sp.age += dt
+      const u = clamp(sp.age / sp.life)
+      sp.vel.y -= (sp.ash ? 2.4 : 6.8) * dt
+      sp.vel.scaleInPlace(Math.exp(-dt * (sp.ash ? 3.2 : 1.4)))
+      sp.pos.addInPlace(sp.vel.scale(dt))
+      if (sp.ash) {
+        sp.pos.x += Math.sin(t * 9 + sp.life * 20) * 0.08 * dt
+      }
+      add(
+        sp.pos.x,
+        sp.pos.y,
+        sp.pos.z,
+        sp.size * (1 - 0.45 * u),
+        sp.size * (sp.ash ? 1.15 : 1.55) * (1 - 0.4 * u),
+        sp.ash ? -6 : -9,
+        (sp.ash ? 0.65 : 0.98) * (1 - u * u),
+      )
+    }
+    // Subtle cozy ember glow halo at the live cigarette tip.
+    if (this.emberTip && this.emberTip.heat > 0.08) {
+      const h = this.emberTip.heat
+      const p = this.emberTip.pos
+      const rad = 0.016 + 0.042 * h * h
+      add(p.x, p.y, p.z, rad, rad, -3, 0.14 + 0.44 * h * h)
+    }
     // Store the release direction in world space so you can walk around a ring.
     this.breaths = this.breaths.filter((b) => b.age < 3.2)
     for (const b of this.breaths) {

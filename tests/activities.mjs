@@ -153,7 +153,7 @@ try {
   await aim([4, -5.15], [4, 2, -5.7], /Pop bottle cap/)
   await use()
   await key('q')
-  await aim([4, -5.15], [4.445, 0.903, -6.38], /Take Cigarette/)
+  await aim([4, -5.15], [4.445, 0.909, -6.555], /Take Cigarette/)
   await use()
   await aim([4, -5.15], [4, 2, -5.7], /Take a puff/)
   await use()

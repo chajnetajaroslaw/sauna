@@ -93,7 +93,7 @@ export function serving(meal: Meal, m: Material) {
 
 export function kitchen(c: Config, land: Yard, m: Material) {
   const g = new Batch()
-  for (const i of [0, 1]) {
+  for (const i of c.saunaGrate ? [0, 1] : [1]) {
     const p = grate(c, i)
     for (let j = -5; j <= 5; j++)
       g.rod(

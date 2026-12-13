@@ -1265,6 +1265,66 @@ iframe {
   width:min(240px,66vw);
   background:linear-gradient(to right,#281909d9 calc(var(--mark) - 10.5%),#ffb654 calc(var(--mark) - 10.5%) calc(var(--mark) + 10.5%),#281909d9 calc(var(--mark) + 10.5%));
 }
+#smokeHud {
+  position: fixed;
+  top: calc(50% + 28px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.smokeTrack {
+  width: 158px;
+  height: 7px;
+  border-radius: 8px;
+  background: #1b1511c8;
+  border: 1px solid #fff3e328;
+  overflow: hidden;
+  box-shadow: 0 2px 10px #0006;
+}
+#smokeFill {
+  height: 100%;
+  width: 0%;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #b8c9dc, #eef4fb);
+  transition: background 0.18s;
+}
+#smokeHud.warn #smokeFill {
+  background: linear-gradient(90deg, #f3a447, #ff6c2f);
+}
+#smokeHud.cough #smokeFill {
+  background: linear-gradient(90deg, #ff5627, #ff2819);
+  animation: smokePulse 0.35s ease-in-out infinite alternate;
+}
+#smokeHud.charging #smokeFill {
+  background: linear-gradient(90deg, #ffbf78, #ff7e29);
+}
+#smokeHint {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+  color: #fff3e2df;
+  text-shadow: 0 1px 6px #000a;
+}
+#smokeHud.cough #smokeHint {
+  color: #ff9c7a;
+}
+#exhaleBtn.urgent {
+  border-color: #ff7944aa;
+  box-shadow: 0 0 18px #ff5a2244;
+}
+@keyframes smokePulse {
+  from {
+    opacity: 0.72;
+  }
+  to {
+    opacity: 1;
+  }
+}
 @media (max-width:680px){
   .walkButtons button {max-width:52vw; white-space: normal}
 }

@@ -1,5 +1,7 @@
 import { towel } from './towel'
 import { kitchen } from './barbecue'
+import { CigaretteVisual } from './cigarette'
+import { buildBeerBottle } from './beers'
 import { Batch, Surface as S, V, pi } from './geometry'
 import { dimensions, type Config } from './model'
 import type { yard } from './levels'
@@ -87,21 +89,8 @@ function shape(item: Item) {
       cyl(0, 0.229, 0, 0.011, 0.049, cloth)
       break
     case 'beer':
-      cyl(0, 0, 0, 0.041, 0.19, S.Tint)
-      cyl(0, 0.114, 0, 0.041, 0.046, S.Tint, 1, 0.017)
-      cyl(0, 0.166, 0, 0.017, 0.065, S.Tint)
-      g.paint(0, [0.48, 0.21, 0.045])
-      cyl(0, 0.2, 0, 0.019, 0.009, S.Tint)
-      g.paint(0, [0.47, 0.22, 0.061])
-      cyl(0, 0.205, 0, 0.014, 0.002, S.Steel, 0.25)
-      cyl(0, 0, 0, 0.0415, 0.081, cloth)
-      for (const y of [-0.034, 0.034]) cyl(0, y, 0, 0.042, 0.006, S.Brass)
-      g.oval(0, 0, -0.041, 0.019, 0.023, 0.003, S.Leaf)
       break
     case 'cigarette':
-      rod(new V(0, 0, -0.041), new V(0, 0, 0), 0.005, S.Brass)
-      rod(V.Zero(), new V(0, 0, 0.086), 0.005, cloth)
-      rod(new V(0, 0, 0.086), new V(0, 0, 0.091), 0.005, S.Ember)
       break
     case 'axe':
       rod(
@@ -126,10 +115,12 @@ export function equipment(
 ) {
   const { w, rear } = dimensions(c),
     { table, stump } = land
+  const cigX = table.x + 0.075,
+    cigZ = table.z - 0.165
   const homes: Record<Item, V> = {
     axe: new V(stump.x + 0.35, 0.24, stump.z + 0.18),
     beer: new V(table.x - 0.4, 0.97, table.z),
-    cigarette: new V(table.x + 0.075, 0.903, table.z),
+    cigarette: new V(cigX, 0.909, cigZ - 0.01),
     fan: new V(-w + 0.16, 1.53, rear + 1.12),
     whisk: new V(-w + 0.14, 1.54, rear + 1.95),
     hat: new V(-w + 0.21, 1.53, rear + 2.55),
@@ -147,77 +138,55 @@ export function equipment(
       S.Brass,
     )
   }
-  rack.box(table.x + 0.075, 0.888, table.z, 0.104, 0.03, 0.14, S.Fabric)
+  rack.box(cigX, 0.888, cigZ, 0.104, 0.03, 0.14, S.Fabric)
   rack.box(
-    table.x + 0.075,
+    cigX,
     0.889,
-    table.z + 0.046,
+    cigZ + 0.046,
     0.105,
     0.032,
     0.039,
     S.Brass,
   )
+  // Spare cigarettes peeking subtly from the open pack on the table.
+  for (let i = -2; i <= 2; i++) {
+    rack.rod(
+      new V(cigX + i * 0.014, 0.892, cigZ - 0.064),
+      new V(cigX + i * 0.014, 0.892, cigZ - 0.082 - (i % 2 ? 0.007 : 0)),
+      0.0046,
+      S.Brass,
+      1.05,
+      0.0046,
+      8,
+    )
+  }
   const mounts = rack.build('pegs and pack', m)
   const cloth = c.towels ? towel(m) : undefined
+  const cig = new CigaretteVisual('cigarette', m)
+  const bottle = buildBeerBottle(m, c.beerBrand)
   const items = (Object.keys(homes) as Item[])
     .filter((key) => key !== 'towel' || c.towels)
     .map((key) => {
-      const mesh = key === 'towel' ? cloth!.mesh : shape(key).build(key, m)
+      const mesh =
+        key === 'towel'
+          ? cloth!.mesh
+          : key === 'cigarette'
+            ? cig.mesh
+            : key === 'beer'
+              ? bottle.mesh
+              : shape(key).build(key, m)
       const home = homes[key]
       mesh.position.copyFrom(home)
       const rotation = new V(
         key === 'axe' ? 0.41 : 0,
-        ['whisk', 'fan'].includes(key) ? pi / 2 : 0,
+        key === 'beer' ? pi : ['whisk', 'fan'].includes(key) ? pi / 2 : 0,
         key === 'axe' ? 0.73 : 0,
       )
       mesh.rotation.copyFrom(rotation)
       if (key === 'towel') mesh.setEnabled(false)
       return { key, home, mesh, rotation }
     })
-  const lid = new Batch()
-  lid.cyl(0, 0, 0, 0.021, 0.012, S.Brass, 1.5)
-  for (let i = 0; i < 18; i++)
-    lid.cyl(
-      0.021 * Math.sin((i * pi) / 9),
-      -0.002,
-      0.021 * Math.cos((i * pi) / 9),
-      0.002,
-      0.01,
-      S.Brass,
-      1,
-      0.002,
-      true,
-      5,
-    )
-  const cap = lid.build('crown cap', m)
-  const beer = items.find((i) => i.key === 'beer')!.mesh
-  cap.parent = beer
-  cap.position.y = 0.21
-  const brew = new Batch()
-  brew.cyl(0, 0.09, 0, 0.0413, 0.18, S.Tint)
-  brew.paint(0, [0.886, 0.361, 0.038])
-  const liquid = brew.build('amber lager', m)
-  liquid.position.y = -0.093
-  liquid.parent = beer
-  const bubbles = new Batch()
-  bubbles.cyl(0, 0, 0, 0.0416, 0.008, S.Fabric)
-  for (let i = 0; i < 46; i++)
-    bubbles.oval(
-      0.04 * Math.sin(i),
-      bubbles.rnd() * 0.008,
-      0.04 * Math.cos(i),
-      0.003,
-      0.004,
-      0.003,
-      S.Fabric,
-      1,
-      0,
-      0,
-      0,
-      6,
-    )
-  const foam = bubbles.build('foam', m)
-  foam.parent = beer
+  const { cap, liquid, foam } = bottle
   const pad = new Batch()
   pad.box(0, 0, 0, 0.517, 0.021, 0.372, S.Fabric)
   for (const i of [-1, 1])
@@ -229,6 +198,7 @@ export function equipment(
     mat,
     prepare: grill.prepare,
     cloth,
+    cig,
     cap,
     liquid,
     foam,

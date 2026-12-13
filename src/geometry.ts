@@ -40,6 +40,8 @@ export enum Surface {
   Ember,
   Ice,
   Meat,
+  Cigarette,
+  BeerLabel,
 }
 export class Batch {
   pos: number[] = []

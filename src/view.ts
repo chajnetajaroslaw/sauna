@@ -1,5 +1,6 @@
 import { windowGlass } from './glass'
 import { trails } from './trails'
+import { createBeerTexture, paintBeerBrand } from './beers'
 import { ground, waterline, yard } from './levels'
 import { lampRGB } from './model'
 import { createHands } from './hands'
@@ -65,7 +66,7 @@ export function createView(
         'experience',
         'weatherFX',
       ],
-      samplers: ['cedar', 'land', 'grain', 'tracks', 'clearGlass'],
+      samplers: ['cedar', 'land', 'grain', 'tracks', 'clearGlass', 'beerTex'],
     },
   )
   m.backFaceCulling = false
@@ -89,9 +90,11 @@ export function createView(
   cedar.anisotropicFilteringLevel = 4
   m.setTexture('grain', grain).setTexture('cedar', cedar)
   const prints = trails(scene, sound),
-    glass = windowGlass(scene, c)
+    glass = windowGlass(scene, c),
+    beerTex = createBeerTexture(scene, c.beerBrand)
   m.setTexture('clearGlass', glass.texture)
   m.setTexture('tracks', prints.texture)
+  m.setTexture('beerTex', beerTex)
   let land = yard(c.level),
     submersion = 0,
     knee = 0
@@ -107,13 +110,17 @@ export function createView(
     draftOpen = c.draft,
     lookAvg = 0,
     spikes = 0,
-    wasLocked = false
+    wasLocked = false,
+    baseFov = 1.2,
+    smokeCamPitch = 0,
+    smokeCamRoll = 0
   const keys = new Set<string>(),
     hands = createHands(cam, m, s, c, sound, glass, effects),
     stick = { x: 0, z: 0 }
   const resize = () => {
     const aspect = innerWidth / innerHeight
-    cam.fov = aspect < 1 ? 1.42 : clamp(1.92 / aspect, 1.09, 1.32)
+    baseFov = aspect < 1 ? 1.42 : clamp(1.92 / aspect, 1.09, 1.32)
+    cam.fov = baseFov
     engine.setHardwareScalingLevel(
       1 /
         (c.renderScale *
@@ -159,9 +166,10 @@ export function createView(
       o.dispose()
     for (const o of [props.bucket, props.ladle, props.hatch, props.log])
       o.dispose()
+    paintBeerBrand(beerTex, c.beerBrand)
     props = furnish(c, m)
     effects.cloud = []
-    effects.breaths = []
+    effects.clearSmoke()
     home()
   }
   window.addEventListener('resize', resize)
@@ -239,7 +247,13 @@ export function createView(
   canvas.onpointerleave = () => {
     pointer = undefined
   }
-  let drawing = false
+  let drawing = false,
+    smokeLmb = false,
+    smokeRmb = false,
+    smokeLmbAt = 0
+  canvas.addEventListener('contextmenu', (e) => {
+    if (hands.active) e.preventDefault()
+  })
   function pen(x: number, y: number) {
     const dir =
       document.pointerLockElement === canvas
@@ -252,6 +266,28 @@ export function createView(
     glass.end()
   }
   canvas.onpointerdown = (e) => {
+    if (hands.active && e.button === 2 && hands.holding !== 'cigarette' && hands.offhand) {
+      e.preventDefault()
+      sound.start()
+      hands.useOffhand()
+      return
+    }
+    if (hands.active && hands.holding === 'cigarette') {
+      if (e.button === 2) {
+        e.preventDefault()
+        smokeRmb = true
+        sound.start()
+        hands.smokeExhale(true)
+        return
+      }
+      if (e.button === 0 && !hands.aimingWorld()) {
+        smokeLmb = true
+        smokeLmbAt = performance.now()
+        sound.start()
+        hands.smokeInhale(true)
+      }
+    }
+    if (e.button !== 0) return
     drawing = pen(e.clientX, e.clientY)
     drag = true
     px = e.clientX
@@ -299,6 +335,10 @@ export function createView(
     const x = e.clientX - px,
       y = e.clientY - py
     moved += Math.abs(x) + Math.abs(y)
+    if (smokeLmb && moved > 8) {
+      smokeLmb = false
+      hands.smokeInhale(false)
+    }
     px = e.clientX
     py = e.clientY
     cam.rotation.y -= x * 0.003 * c.sensitivity
@@ -309,12 +349,26 @@ export function createView(
     )
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 2 && smokeRmb) {
+      smokeRmb = false
+      hands.smokeExhale(false)
+      return
+    }
+    if (e.button === 0 && smokeLmb) {
+      smokeLmb = false
+      hands.smokeInhale(false)
+      drag = false
+      if (moved <= 6 && performance.now() - smokeLmbAt < 170) {
+        hands.use()
+      }
+      return
+    }
     drag = false
     if (drawing) {
       finishDrawing()
       return
     }
-    if (moved > 6) return
+    if (e.button !== 0 || moved > 6) return
     if (hands.active) {
       hands.use()
       return
@@ -337,6 +391,14 @@ export function createView(
   }
   canvas.onpointercancel = () => {
     drag = false
+    if (smokeLmb) {
+      smokeLmb = false
+      hands.smokeInhale(false)
+    }
+    if (smokeRmb) {
+      smokeRmb = false
+      hands.smokeExhale(false)
+    }
     finishDrawing()
   }
   canvas.addEventListener(
@@ -350,6 +412,11 @@ export function createView(
   window.onblur = () => {
     drag = false
     keys.clear()
+    smokeLmb = false
+    smokeRmb = false
+    hands.smokeInhale(false)
+    hands.smokeExhale(false)
+    hands.releaseThrow()
     finishDrawing()
   }
   let last = performance.now(),
@@ -430,6 +497,34 @@ export function createView(
           : 0)
       if (s.cold > 0.38 && c.motion && !s.paused)
         p.y += Math.sin(s.time * 36) * 0.012 * (s.cold - 0.38)
+      // Subtle breathing focus & cough shake when smoking.
+      const st = hands.smokeState()
+      const targetPitch =
+        c.motion && !s.paused
+          ? st.coughPulse * 0.062 - st.inhalePose * 0.012
+          : 0
+      const targetRoll =
+        c.motion && !s.paused
+          ? st.coughPulse * 0.028 * Math.sin(s.time * 29)
+          : 0
+      const nextPitch =
+        smokeCamPitch +
+        (targetPitch - smokeCamPitch) * (1 - Math.exp(-simDt * 18))
+      const nextRoll =
+        smokeCamRoll +
+        (targetRoll - smokeCamRoll) * (1 - Math.exp(-simDt * 18))
+      cam.rotation.x = clamp(
+        cam.rotation.x + (nextPitch - smokeCamPitch),
+        -1.47,
+        1.47,
+      )
+      cam.rotation.z = nextRoll
+      smokeCamPitch = nextPitch
+      smokeCamRoll = nextRoll
+      if (c.motion && !s.paused && st.coughPulse > 0.02) {
+        p.y -= st.coughPulse * 0.024
+      }
+      cam.fov = baseFov * (1 - (c.motion ? 0.026 * st.inhalePose : 0))
       const cover = prints.update(
         c,
         s,
@@ -573,7 +668,7 @@ export function createView(
       hands.reset()
       prints.clear()
       effects.cloud = []
-      effects.breaths = []
+      effects.clearSmoke()
       effects.emit = 0
       effects.transferId = -1
       home()
