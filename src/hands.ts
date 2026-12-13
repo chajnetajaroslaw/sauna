@@ -19,6 +19,7 @@ import {
 } from './model'
 import type { Sound } from './audio'
 import { ventSpot, shelfSpot } from './room'
+import { speakerSpot } from './speaker'
 import { ingredient, describe, type RGB } from './infusions'
 import type { Glass } from './glass'
 import { names } from './gear'
@@ -273,25 +274,52 @@ export function createHands(
     if (!prep) return
     const hit = prep.cut()
     if (hit === undefined) return
-    sound.burst(hit ? 1760 : 520, 0.18, 0.29, 0.09)
-    sound.tone(
-      hit ? 420 : 167,
-      0.24,
-      0.085,
-      0.11,
-      false,
-      0.005,
-      hit ? 184 : 476,
-    )
-    if (hit) sound.tone(441 * 1.25 ** prep.streak, 0.27, 0.064, 0.17)
-    announce(
-      !hit
-        ? 'Boing! · try again'
-        : prep.meal.cuts === 3
-          ? (prep.streak === 3 ? 'Perfect trio!' : 'Scored!') +
-            ' · 27% faster cooking'
-          : 'Slice ×' + prep.streak,
-    )
+    const isSteak = prep.mode === 'tenderize'
+    if (isSteak) {
+      // Meaty wooden mallet thump + flaky salt/pepper scatter!
+      sound.burst(hit ? 460 : 520, 0.16, hit ? 0.36 : 0.28, 0.08)
+      sound.tone(
+        hit ? 145 : 167,
+        0.2,
+        0.11,
+        0.09,
+        false,
+        0.004,
+        hit ? 68 : 440,
+      )
+      if (hit) {
+        sound.burst(2800, 0.12, 0.14, 0.13)
+        sound.tone(392 * 1.2 ** prep.streak, 0.24, 0.055, 0.16)
+      }
+      announce(
+        !hit
+          ? 'Flopped! · try again'
+          : prep.meal.cuts === 3
+            ? (prep.streak === 3 ? 'Perfectly tenderized!' : 'Tenderized & seasoned!') +
+              ' · +25% richer sear'
+            : 'Tenderize ×' + prep.streak + ' · salt & pepper',
+      )
+    } else {
+      sound.burst(hit ? 1760 : 520, 0.18, 0.29, 0.09)
+      sound.tone(
+        hit ? 420 : 167,
+        0.24,
+        0.085,
+        0.11,
+        false,
+        0.005,
+        hit ? 184 : 476,
+      )
+      if (hit) sound.tone(441 * 1.25 ** prep.streak, 0.27, 0.064, 0.17)
+      announce(
+        !hit
+          ? 'Boing! · try again'
+          : prep.meal.cuts === 3
+            ? (prep.streak === 3 ? 'Perfect trio!' : 'Scored!') +
+              ' · +25% faster grilling'
+            : 'Score ×' + prep.streak,
+      )
+    }
   }
   const reach = new V(0, 0, 0)
   let dosing = -1,
@@ -318,34 +346,69 @@ export function createHands(
     leftGestureAge = 10,
     servings = 0,
     tubExit = V.Zero(),
-    match = false
+    match = false,
+    doorPass:
+      | {
+          t: number
+          dur: number
+          fromX: number
+          fromZ: number
+          toX: number
+          toZ: number
+          vented: boolean
+        }
+      | undefined
   const isConsumable = (k: string) =>
-    k === 'beer' || k === 'cigarette' || k === 'steak' || k === 'sausage'
+    k === 'beer' ||
+    k === 'cigarette' ||
+    k === 'matches' ||
+    k === 'steak' ||
+    k === 'sausage'
   const categoryOf = (k: string) =>
     k === 'beer'
       ? 'beer'
       : k === 'cigarette'
         ? 'cigarette'
-        : k === 'steak' || k === 'sausage'
-          ? 'meat'
-          : ''
-  const hasCat = (cat: 'beer' | 'cigarette' | 'meat') =>
+        : k === 'matches'
+          ? 'matches'
+          : k === 'steak' || k === 'sausage'
+            ? 'meat'
+            : ''
+  const hasCat = (cat: 'beer' | 'cigarette' | 'matches' | 'meat') =>
     categoryOf(holding) === cat || categoryOf(offhand) === cat
-  const canPairWith = (cat: 'beer' | 'cigarette' | 'meat') =>
+  const canPairWith = (cat: 'beer' | 'cigarette' | 'matches' | 'meat') =>
     isConsumable(holding) && !offhand && !hasCat(cat)
   const hasBeer = () => holding === 'beer' || offhand === 'beer'
+  const hasMatches = () => holding === 'matches' || offhand === 'matches'
   let announce = (msg: string) => {},
     sit = (index: number) => {},
-    getSeat = () => -1
+    getSeat = () => -1,
+    openSpeaker = () => {},
+    toggleSpeakerMusic = () => {},
+    isVideoActive = () => false
   const gear = () => props?.gear.items.find((i) => i.key === holding)
   const recent = () =>
     s.pourAge < 2.2 || s.woodAge < 1.04 || s.refillAge < 1.5 || dosing >= 0
   const oil = () => (holding.startsWith('oil:') ? holding.slice(4) : '')
   const waterLevel = () => 0.49 + (0.238 * s.water) / 2000
-  function wire(msg: typeof announce, seat: typeof sit, which: typeof getSeat) {
+  function wire(
+    msg: typeof announce,
+    seat: typeof sit,
+    which: typeof getSeat,
+    speaker?: {
+      open: () => void
+      toggle: () => void
+      playing: () => boolean
+    },
+  ) {
     announce = msg
     sit = seat
     getSeat = which
+    if (speaker) {
+      openSpeaker = speaker.open
+      toggleSpeakerMusic = speaker.toggle
+      isVideoActive = speaker.playing
+    }
   }
   function promoteOffhand() {
     if (holding || !offhand) return
@@ -421,6 +484,7 @@ export function createHands(
     strikeAge = 5
     impact = undefined
     beerPlaced = undefined
+    doorPass = undefined
     kitchen.clear()
     drops.length = 0
     reach.setAll(0)
@@ -436,7 +500,8 @@ export function createHands(
       holding !== 'log' &&
       !meal &&
       holding !== 'beer' &&
-      holding !== 'cigarette'
+      holding !== 'cigarette' &&
+      holding !== 'matches'
     )
       release()
     if (!on) {
@@ -490,7 +555,7 @@ export function createHands(
     const cat = categoryOf(item)
     if (cat && canPairWith(cat)) {
       // Dual-wielding two consumables! Cigarette always takes right hand so
-      // LMB/RMB smoke controls stay unified; the paired beer/meat moves to left hand.
+      // LMB/RMB smoke controls stay unified; the paired beer/meat/matches moves to left hand.
       if (item === 'cigarette') {
         offhand = holding
         holding = 'cigarette'
@@ -499,20 +564,23 @@ export function createHands(
         leftAge = 0.22
         if (meal && offhand === meal.kind) displayFood()
         announce(
-          'Cigarette + ' +
-            (offhand === 'beer' ? 'Beer' : offhand) +
-            ' · LMB/RMB smoke · F ' +
-            (offhand === 'beer' ? 'sip' : 'bite'),
+          offhand === 'matches'
+            ? 'Cigarette + Matches · E or F to light up'
+            : 'Unlit cigarette + ' +
+                (offhand === 'beer' ? 'Beer' : offhand) +
+                ' · Light at matchbox or stove',
         )
       } else {
         offhand = item
         leftAge = 0
         if (holding === 'cigarette') {
           announce(
-            'Cigarette + ' +
-              (item === 'beer' ? 'Beer' : item) +
-              ' · LMB/RMB smoke · F ' +
-              (item === 'beer' ? 'sip' : 'bite'),
+            item === 'matches'
+              ? 'Cigarette + Matches · E or F to light up'
+              : 'Cigarette + ' +
+                  (item === 'beer' ? 'Beer' : item) +
+                  ' · LMB/RMB smoke · F ' +
+                  (item === 'beer' ? 'sip' : 'bite'),
           )
         } else {
           announce(
@@ -529,7 +597,10 @@ export function createHands(
     }
     if (item === 'cigarette') {
       smoking.pickup()
-      announce('Lit up · LMB inhale · RMB exhale · R/O ring · Q snap')
+      announce('Unlit cigarette · Light with matches or a lit stove')
+    }
+    if (item === 'matches') {
+      announce('Matches · Light stoves or cigarettes · Q put back')
     }
     holding = item
     match = false
@@ -539,6 +610,53 @@ export function createHands(
   function consumeLog() {
     s.carried = Math.max(0, s.carried - 1)
     if (!s.carried) holding = ''
+  }
+  function strikeMatchVisual(pos?: V) {
+    match = true
+    age = 0
+    sound.cigLight()
+    const sparkPos =
+      pos ?? cam.position.add(cam.getDirection(new V(0.08, -0.06, 0.36)))
+    effects.emitSparks(sparkPos, 10, 1.15, 0.08, 1.35)
+  }
+  function lightCigarette(source: 'matches' | 'stove' | 'tub') {
+    if (holding !== 'cigarette' || smoking.lit || smoking.finished) return false
+    if (!smoking.light()) return false
+    const tip = getCigaretteTipWorld()
+    effects.emitSparks(tip, source === 'matches' ? 11 : 14, 1.25, 0.12, 1.35)
+    if (source === 'matches') {
+      match = true
+      age = 0.72
+    }
+    announce(
+      source === 'matches'
+        ? 'Lit with matches · Hold LMB / E to inhale · RMB exhale'
+        : 'Lit off the stove embers! · Hold LMB / E to inhale',
+    )
+    return true
+  }
+  function quickDoor() {
+    if (s.paused || s.incapacitated || s.doorOpen || doorPass) return false
+    const { door, rear } = dimensions(c)
+    if (getSeat() >= 0) sit(-1)
+    s.kneeling = false
+    const leaving = cam.position.z >= rear
+    doorPass = {
+      t: 0,
+      dur: 1.08,
+      fromX: cam.position.x,
+      fromZ: cam.position.z,
+      toX: door,
+      toZ: leaving ? rear - 0.72 : rear + 0.62,
+      vented: false,
+    }
+    sound.tone(155, 0.24, 0.06, 0, false, 0.015, 285)
+    sound.burst(420, 0.14, 0.16, 0.05)
+    return true
+  }
+  function openDoor() {
+    if (s.paused || s.incapacitated || doorPass) return
+    if (!s.doorOpen) hinge('doorOpen')
   }
   function hinge(which: 'doorOpen' | 'hatchOpen' | 'tubOpen') {
     const { door, rear } = dimensions(c)
@@ -770,11 +888,20 @@ export function createHands(
           sound.burst(1124, 0.67, 0.23, 0, 0.24)
         },
       )
-    const portable = !!meal || holding === 'beer' || holding === 'cigarette'
+    const portable =
+      !!meal ||
+      holding === 'beer' ||
+      holding === 'cigarette' ||
+      holding === 'matches'
     const rightMeal = meal && holding === meal.kind ? meal : undefined
     const consume = rightMeal
       ? offer(
-          'Bite · ' + rightMeal.state + ' ' + rightMeal.kind + ' · ' + rightMeal.bites,
+          'Bite · ' +
+            rightMeal.doneness +
+            ' ' +
+            rightMeal.kind +
+            ' · ' +
+            rightMeal.bites,
           () => activity('bite'),
         )
       : holding === 'beer'
@@ -794,19 +921,50 @@ export function createHands(
           ? offer(
               smoking.finished
                 ? 'Filter burnt · Q to snap'
-                : smoking.coughing > 0
-                  ? '*Cough!* Catching breath…'
-                  : smoking.throwCharge >= 0
-                    ? 'Snap cigarette · ' + Math.round(smoking.throwCharge * 100) + '%'
-                    : smoking.inhaling
-                      ? 'Inhaling… · ' + Math.round(smoking.lung * 100) + '%'
-                      : smoking.lung > 0.14
-                        ? 'Take a puff · RMB exhale · R/O ring'
-                        : 'Take a puff · Hold LMB / E',
-              () => smoking.quickPuff(),
+                : !smoking.lit
+                  ? offhand === 'matches'
+                    ? 'Light cigarette (matches)'
+                    : 'Unlit cigarette · Light with matches or stove'
+                  : smoking.coughing > 0
+                    ? '*Cough!* Catching breath…'
+                    : smoking.throwCharge >= 0
+                      ? 'Snap cigarette · ' + Math.round(smoking.throwCharge * 100) + '%'
+                      : smoking.inhaling
+                        ? 'Inhaling… · ' + Math.round(smoking.lung * 100) + '%'
+                        : smoking.lung > 0.14
+                          ? 'Take a puff · RMB exhale · R/O ring'
+                          : 'Take a puff · Hold LMB / E',
+              () => {
+                if (!smoking.lit && !smoking.finished) {
+                  if (offhand === 'matches') lightCigarette('matches')
+                  else announce('Light with matches or a lit stove')
+                  return
+                }
+                smoking.quickPuff()
+              },
             )
-          : undefined
-    if (s.bathing) return consume ?? offer('Step out of the tub', leaveTub)
+          : holding === 'matches'
+            ? offer('Strike a match', () => strikeMatchVisual())
+            : undefined
+    if (s.bathing) {
+      if (beerPlaced && (!holding || canPairWith('beer'))) {
+        add(
+          beerPlaced.pos.x,
+          beerPlaced.pos.y + 0.05,
+          beerPlaced.pos.z,
+          0.28,
+          beerPlaced.opened
+            ? beerPlaced.servings
+              ? 'Take Beer · ' + beerPlaced.servings
+              : 'Take empty bottle'
+            : 'Take Beer',
+          () => pickup('beer'),
+          2.6,
+        )
+        if (selected) return selected
+      }
+      return consume ?? offer('Step out of the tub', leaveTub)
+    }
     if (s.swimming)
       return offer(s.diving ? 'Surface' : 'Dive under the ice water', () => {
         s.diving = !s.diving
@@ -817,10 +975,60 @@ export function createHands(
         'Strike · ' + Math.round((splitImpact(swing, 0) / 25.43) * 100) + '%',
         chop,
       )
+    const setMusicVol = (v: number) => {
+      c.music = clamp(v)
+      sound.tone(540 + c.music * 280, 0.06, 0.03, 0, false, 0.004)
+      announce('Speaker volume · ' + pct(c.music))
+    }
+    const checkSpeaker = (range = 2.4) => {
+      if (!c.speaker || s.outdoors) return
+      const sp = speakerSpot(c)
+      const playing = sound.track >= 0 || isVideoActive()
+      const label = playing
+        ? 'JBL Speaker · Music & YouTube'
+        : 'JBL Speaker · Set up music'
+      add(
+        sp.x,
+        sp.y + 0.055,
+        sp.z,
+        0.21,
+        label,
+        () => {
+          sound.tone(620, 0.08, 0.038, 0, false, 0.004, 880)
+          openSpeaker()
+        },
+        range,
+        (sign) => setMusicVol(Math.round((c.music + sign * 0.05) * 20) / 20),
+      )
+      if (selected && selected.text === label) {
+        selected.alt = playing ? 'Stop music' : 'Quick play'
+        selected.other = () => {
+          sound.tone(
+            playing ? 520 : 440,
+            0.12,
+            0.04,
+            0,
+            false,
+            0.006,
+            playing ? 310 : 660,
+          )
+          toggleSpeakerMusic()
+        }
+      }
+    }
+    if (seat >= 0 && !s.outdoors && (!holding || portable)) {
+      checkSpeaker(2.25)
+      if (selected) return selected
+    }
     if (seat >= 0 && consume) return consume
     if (prep) {
       return {
-        ...offer('Cut in gold · ' + prep.meal.cuts + '/3', cut),
+        ...offer(
+          (prep.mode === 'tenderize' ? 'Strike in gold · ' : 'Score in gold · ') +
+            prep.meal.cuts +
+            '/3',
+          cut,
+        ),
         alt: 'Take now',
         other: () => {
           if (prep) takeFood(prep.meal)
@@ -831,20 +1039,26 @@ export function createHands(
     if (s.outdoors && (!holding || canPairWith('meat'))) {
       for (const kind of foods) {
         const p = board(land, kind)
+        const prepLabel =
+          kind === 'steak' ? 'Tenderize & season steak' : 'Score sausage'
         if (!holding) {
           add(
             p.x,
             p.y,
             p.z,
             0.134,
-            'Prepare ' + kind,
+            prepLabel,
             () => {
               prep = new Prep(kind)
-              announce('Time three cuts in the gold zone')
+              announce(
+                kind === 'steak'
+                  ? 'Strike three times in the gold zone to tenderize & season'
+                  : 'Score three diagonal cuts in the gold zone',
+              )
             },
             1.95,
           )
-          if (selected && selected.text === 'Prepare ' + kind) {
+          if (selected && selected.text === prepLabel) {
             selected.alt = 'Take ' + kind
             selected.other = () => takeFood(new Meal(kind))
           }
@@ -905,7 +1119,12 @@ export function createHands(
         }
         return {
           ...offer(
-            'Flip · ' + onTop.state + ' · ' + (cold ? 'cold' : onTop.side),
+            'Flip · ' +
+              onTop.doneness +
+              ' ' +
+              onTop.kind +
+              ' · ' +
+              (cold ? 'cold' : onTop.side),
             () => {
               if (onTop.flip()) sound.burst(937, 0.32, 0.21)
             },
@@ -947,8 +1166,12 @@ export function createHands(
             y,
             rear,
             0.597,
-            'Open cabin door',
-            () => hinge('doorOpen'),
+            s.outdoors
+              ? 'Quick enter · Hold E to open cabin door'
+              : 'Quick exit · Hold E to open cabin door',
+            () => {
+              quickDoor()
+            },
             2.4,
           )
       }
@@ -991,37 +1214,105 @@ export function createHands(
       for (const item of props?.gear.items ?? []) {
         const pairable =
           (item.key === 'beer' && canPairWith('beer')) ||
-          (item.key === 'cigarette' && canPairWith('cigarette'))
+          (item.key === 'cigarette' && canPairWith('cigarette')) ||
+          (item.key === 'matches' && canPairWith('matches'))
         if (holding && !pairable) continue
         const outside =
           item.key === 'beer' && beerPlaced
             ? beerPlaced.outdoors
-            : ['axe', 'beer', 'cigarette'].includes(item.key)
+            : ['axe', 'beer', 'cigarette', 'matches'].includes(item.key)
         if (outside !== s.outdoors || item.key === 'towel') continue
         const p = item.key === 'beer' && beerPlaced ? beerPlaced.pos : item.home
         const hanging = item.key === 'fan' || item.key === 'whisk'
+        const lightDirectly =
+          item.key === 'matches' &&
+          holding === 'cigarette' &&
+          !smoking.lit &&
+          !smoking.finished
         add(
           p.x,
           p.y + (hanging ? 0.17 : 0),
           p.z,
-          item.key === 'cigarette' ? 0.137 : hanging ? 0.3 : 0.209,
-          item.key === 'hat'
-            ? s.hat
-              ? 'Hang up hat'
-              : 'Wear sauna hat'
-            : item.key === 'beer' && beerPlaced?.opened
-              ? beerPlaced.servings
-                ? 'Take Beer · ' + beerPlaced.servings
-                : 'Take empty bottle'
-              : 'Take ' + names[item.key],
+          item.key === 'cigarette' || item.key === 'matches'
+            ? 0.145
+            : hanging
+              ? 0.3
+              : 0.209,
+          lightDirectly
+            ? 'Light cigarette (matches)'
+            : item.key === 'hat'
+              ? s.hat
+                ? 'Hang up hat'
+                : 'Wear sauna hat'
+              : item.key === 'beer' && beerPlaced?.opened
+                ? beerPlaced.servings
+                  ? 'Take Beer · ' + beerPlaced.servings
+                  : 'Take empty bottle'
+                : 'Take ' + names[item.key],
           () => {
-            if (item.key === 'hat') {
+            if (lightDirectly) {
+              lightCigarette('matches')
+            } else if (item.key === 'hat') {
               s.hat = !s.hat
               sound.burst(824, 0.45, 0.2)
               announce(s.hat ? 'Hat on · slower warming' : 'Hat off')
             } else pickup(item.key)
           },
           2.27,
+        )
+      }
+      // Indoor sauna matchbox on the log-rack shelf
+      if (!s.outdoors && props?.gear.matchIndoor && !hasMatches()) {
+        const mp = props.gear.matchIndoor
+        const lightDirectly =
+          holding === 'cigarette' && !smoking.lit && !smoking.finished
+        if (!holding || lightDirectly || canPairWith('matches')) {
+          add(
+            mp.x,
+            mp.y,
+            mp.z,
+            0.145,
+            lightDirectly ? 'Light cigarette (matches)' : 'Take Matches',
+            () => {
+              if (lightDirectly) lightCigarette('matches')
+              else pickup('matches')
+            },
+            2.25,
+          )
+        }
+      }
+    }
+    // Light an unlit cigarette directly off a lit sauna stove or hot tub stove!
+    if (holding === 'cigarette' && !smoking.lit && !smoking.finished) {
+      if (s.outdoors && (s.tubLit || s.tubHeat > 0.35)) {
+        add(
+          stove.x,
+          0.62,
+          stove.z + 0.25,
+          0.48,
+          'Light cigarette on tub stove',
+          () => lightCigarette('tub'),
+          2.25,
+        )
+      }
+      if (!s.outdoors && (s.lit || s.stones > 150)) {
+        add(
+          sx,
+          0.56,
+          sz - 0.41,
+          0.44,
+          'Light cigarette on stove',
+          () => lightCigarette('stove'),
+          2.16,
+        )
+        add(
+          sx,
+          1.08,
+          sz,
+          0.48,
+          'Light cigarette on hot stones',
+          () => lightCigarette('stove'),
+          2.15,
         )
       }
     }
@@ -1036,7 +1327,13 @@ export function createHands(
             () => activity(tool.key),
           )
         : undefined)
-    if (seat >= 0) return fallback
+    if (seat >= 0) {
+      if (!s.outdoors) {
+        checkSpeaker(2.25)
+        if (selected) return selected
+      }
+      return fallback
+    }
     if (s.outdoors) {
       if (c.realistic && !holding)
         add(
@@ -1076,7 +1373,8 @@ export function createHands(
           },
           2.02,
         )
-      if (!holding || s.carried) {
+      if (!holding || s.carried || hasMatches()) {
+        const needsMatch = c.requireMatches && !hasMatches()
         add(
           stove.x,
           0.51,
@@ -1087,16 +1385,33 @@ export function createHands(
             : s.carried
               ? 'Load tub stove'
               : s.tubFuel && !s.tubLit
-                ? 'Strike match · tub'
+                ? needsMatch
+                  ? 'Need matches · Grab from table or rack'
+                  : 'Strike match · tub'
                 : 'Close tub stove',
           () => {
             if (!s.tubOpen) return hinge('tubOpen')
             if (s.carried) return load('tub')
-            else if (s.lightTub()) {
-              match = true
-              age = 0
-              sound.cue('light', s)
-            } else hinge('tubOpen')
+            if (s.tubFuel && !s.tubLit) {
+              if (needsMatch) {
+                announce('Pick up matches from the table or log rack first')
+                return
+              }
+              if (s.lightTub()) {
+                match = true
+                age = 0
+                effects.emitSparks(
+                  new V(stove.x, 0.52, stove.z + 0.33),
+                  11,
+                  1.25,
+                  0.1,
+                  1.3,
+                )
+                sound.cue('light', s)
+              }
+              return
+            }
+            hinge('tubOpen')
           },
           2.37,
         )
@@ -1193,29 +1508,31 @@ export function createHands(
         break
       }
     }
-    if (!holding || s.carried) {
-      add(
-        w - 0.465,
-        0.49,
-        rear + 0.556,
-        0.535,
-        c.realistic && !s.rack
-          ? 'Empty rack · split wood outside'
-          : s.carried >= 4
-            ? 'Arms full · aim at stove'
-            : 'Take split wood',
-        () => {
-          if (!s.takeWood(c))
-            return announce(
-              s.carried === 4 ? 'Arms full' : 'Split wood outside',
-            )
-          if (!holding) {
-            age = 0
-            holding = 'log'
-          }
-          sound.burst(540, 0.29, 0.26)
-        },
-      )
+    if (!holding || s.carried || hasMatches()) {
+      const needsMatch = c.requireMatches && !hasMatches()
+      if (!holding || s.carried)
+        add(
+          w - 0.465,
+          0.49,
+          rear + 0.556,
+          0.535,
+          c.realistic && !s.rack
+            ? 'Empty rack · split wood outside'
+            : s.carried >= 4
+              ? 'Arms full · aim at stove'
+              : 'Take split wood',
+          () => {
+            if (!s.takeWood(c))
+              return announce(
+                s.carried === 4 ? 'Arms full' : 'Split wood outside',
+              )
+            if (!holding) {
+              age = 0
+              holding = 'log'
+            }
+            sound.burst(540, 0.29, 0.26)
+          },
+        )
       add(
         sx,
         0.54,
@@ -1226,12 +1543,21 @@ export function createHands(
           : s.carried
             ? 'Load the firebox'
             : !s.lit && s.fuel
-              ? 'Strike a match'
+              ? needsMatch
+                ? 'Need matches · Grab from rack or table'
+                : 'Strike a match'
               : 'Close firebox door',
         () => {
           if (!s.hatchOpen) return hinge('hatchOpen')
           if (s.carried) return load('sauna')
-          if (!s.lit && s.fuel) return command('light')
+          if (!s.lit && s.fuel) {
+            if (needsMatch) {
+              announce('Pick up matches from the log rack or table first')
+              return
+            }
+            effects.emitSparks(new V(sx, 0.54, sz - 0.41), 11, 1.25, 0.1, 1.3)
+            return command('light')
+          }
           hinge('hatchOpen')
         },
         2.16,
@@ -1258,6 +1584,7 @@ export function createHands(
         2.13,
       )
     }
+    if (!match && (!holding || portable)) checkSpeaker(2.45)
     const bottle = oil()
     if (bottle) {
       const name = ingredient(bottle)?.name ?? bottle
@@ -1423,7 +1750,9 @@ export function createHands(
       putBeerDown()
       return
     }
-    if (action.startsWith('Take ')) return target()?.other?.()
+    const hit = target()
+    if (hit?.alt === action && hit.other) return hit.other()
+    if (action.startsWith('Take ')) return hit?.other?.()
     if (action === 'Lift towel') {
       s.towelSeat = -1
       pickup('towel')
@@ -1529,6 +1858,11 @@ export function createHands(
   }
   function offhandLabel() {
     if (!offhand || s.paused || s.incapacitated) return ''
+    if (offhand === 'matches') {
+      return holding === 'cigarette' && !smoking.lit && !smoking.finished
+        ? 'Light cigarette'
+        : 'Strike match'
+    }
     if (offhand === 'beer') {
       return !opened
         ? 'Pop bottle cap'
@@ -1537,12 +1871,20 @@ export function createHands(
           : 'Put empty down'
     }
     if (meal && offhand === meal.kind) {
-      return 'Bite · ' + meal.state + ' ' + meal.kind + ' · ' + meal.bites
+      return 'Bite · ' + meal.doneness + ' ' + meal.kind + ' · ' + meal.bites
     }
     return ''
   }
   function useOffhand() {
     if (!active || s.paused || s.incapacitated || !offhand) return
+    if (offhand === 'matches') {
+      if (holding === 'cigarette' && !smoking.lit && !smoking.finished) {
+        lightCigarette('matches')
+      } else {
+        strikeMatchVisual()
+      }
+      return
+    }
     if (offhand === 'beer') {
       if (!opened) leftActivity('uncap')
       else if (servings) leftActivity('beer')
@@ -1674,31 +2016,53 @@ export function createHands(
     mesh.rotation.set(cam.rotation.x * 0.4, cam.rotation.y + 0.35, 0.2)
     const fwd = cam.getDirection(V.Forward())
     const velocity = fwd
-      .scale(9.2 + p * 8.6)
-      .addInPlaceFromFloats(0, 1.45 + p * 2.1, 0)
+      .scale(8.2 + p * 7.6)
+      .addInPlaceFromFloats(0, 1.55 + p * 2.0, 0)
     const butts = dropped.filter((b) => b.cigarette)
     if (butts.length >= 12) {
       butts[0].mesh.dispose()
       dropped.splice(dropped.indexOf(butts[0]), 1)
     }
+    // Include residual warm glow on a freshly finished butt so snapping it still sheds realistic dying embers!
     const wasLit = smoking.lit && smoking.cherry > 0.06
+    const warmButt = !wasLit && smoking.finished && smoking.cherry > 0.02
+    const glowing = wasLit || warmButt
     dropped.push({
       mesh,
       velocity,
-      spin: 26 + p * 18,
+      spin: 24 + p * 16,
       rest: false,
       cigarette: {
         burn: smoking.burn,
         ash: smoking.ash * 0.7,
-        cherry: wasLit ? Math.max(smoking.cherry, 0.55) : 0,
-        lit: wasLit,
-        smolder: wasLit ? 12 : 0,
+        cherry: wasLit
+          ? Math.max(smoking.cherry, 0.58)
+          : warmButt
+            ? 0.36
+            : 0,
+        lit: glowing,
+        smolder: wasLit ? 12 : warmButt ? 4.5 : 0,
         visual,
         wispAcc: 0,
       },
     })
-    if (wasLit) {
-      effects.emitSparks(startPos, 5 + Math.round(p * 6), 1.4 + p * 1.1, 0.3)
+    if (glowing) {
+      effects.emitSparks(
+        startPos,
+        (warmButt ? 5 : 8) + Math.round(p * 8),
+        1.45 + p * 1.15,
+        warmButt ? 0.45 : 0.28,
+        1.45,
+      )
+      effects.emitSmokePuff(
+        startPos,
+        fwd.scale(0.8).addInPlaceFromFloats(0, 0.22, 0),
+        0.012,
+        0.09,
+        1.1,
+        0.24,
+        0.25,
+      )
     }
     sound.cigSnap(p)
     const snapAnim = 1
@@ -1724,6 +2088,14 @@ export function createHands(
       if (!down) smoking.setInhale(false)
       return
     }
+    if (down && !smoking.lit && !smoking.finished) {
+      if (offhand === 'matches') {
+        lightCigarette('matches')
+      } else {
+        announce('Unlit · Light with matches or a lit stove')
+      }
+      return
+    }
     smoking.setInhale(down)
   }
   function smokeExhale(down: boolean) {
@@ -1735,6 +2107,11 @@ export function createHands(
   }
   function smokeRing() {
     if (!active || s.paused || s.incapacitated || holding !== 'cigarette') return
+    if (!smoking.lit && smoking.lung < 0.12) {
+      if (offhand === 'matches') lightCigarette('matches')
+      else announce('Light your cigarette first')
+      return
+    }
     smoking.blowRing()
   }
   function smokeFlickAsh() {
@@ -1750,8 +2127,15 @@ export function createHands(
       hit.text.startsWith('Inhaling') ||
       hit.text.startsWith('Filter burnt') ||
       hit.text.startsWith('*Cough!*') ||
-      hit.text.startsWith('Snap cigarette')
+      hit.text.startsWith('Snap cigarette') ||
+      hit.text.startsWith('Unlit cigarette')
     )
+  }
+  function aimingClosedDoor() {
+    if (!active || s.paused || s.incapacitated || s.doorOpen || doorPass)
+      return false
+    const hit = target()
+    return !!hit && (hit.text.startsWith('Quick exit') || hit.text.startsWith('Quick enter'))
   }
   function smokeState() {
     return {
@@ -1925,8 +2309,8 @@ export function createHands(
               body.rest ? 0.16 : 0.22,
               0.25,
             )
-            if (!body.rest && Math.random() < 0.42) {
-              effects.emitSparks(tip, 1, 0.75, 0)
+            if (!body.rest && Math.random() < 0.62) {
+              effects.emitSparks(tip, 1, 0.85, 0.15, 1.35)
             }
           }
         }
@@ -2068,7 +2452,13 @@ export function createHands(
       if (body.cigarette && collision && body.cigarette.lit) {
         const speed = v.length()
         if (speed > 1.1) {
-          effects.emitSparks(p, Math.min(12, Math.floor(4 + speed * 0.9)), 1.0 + speed * 0.2, 0.25)
+          effects.emitSparks(
+            p,
+            Math.min(16, Math.floor(6 + speed * 1.1)),
+            1.1 + speed * 0.24,
+            0.22,
+            1.45,
+          )
           body.cigarette.ash *= 0.2
           body.cigarette.visual.update(
             body.cigarette.burn,
@@ -2128,9 +2518,10 @@ export function createHands(
             const sp = v.length()
             effects.emitSparks(
               p,
-              Math.min(15, Math.floor(5 + sp * 1.1)),
-              0.95 + sp * 0.22,
-              onStones ? 0.1 : 0.28,
+              Math.min(18, Math.floor(7 + sp * 1.25)),
+              1.05 + sp * 0.24,
+              onStones ? 0.1 : 0.24,
+              1.45,
             )
             cig.ash *= 0.18
             cig.visual.update(cig.burn, cig.ash, cig.cherry, true)
@@ -2188,7 +2579,21 @@ export function createHands(
       }
     }
     current.gear.prepare(prep)
-    kitchen.update(c, s.grill, dt, () => sound.burst(557, 0.21, 0.24))
+    kitchen.update(
+      c,
+      s.grill,
+      dt,
+      () => {
+        sound.burst(557, 0.21, 0.24)
+        // Small sizzling grease sparks when landing on a hot grate!
+        s.grill.forEach((food, idx) => {
+          if (food && !food.flight && s.cookingPower(idx) > 0.2) {
+            effects.emitSparks(grate(c, idx), 4, 0.65, 0.2, 0.8)
+          }
+        })
+      },
+      (idx) => s.cookingPower(idx),
+    )
     sizzle -= dt
     if (dt && sizzle <= 0) {
       sizzle = 0.12 + Math.random() * 0.18
@@ -2242,6 +2647,7 @@ export function createHands(
       impact = undefined
     }
     current.exterior.round.setEnabled(roundReady)
+    current.gear.indoorMatches.setEnabled(!(hasMatches() && !s.outdoors))
     for (const { key, mesh, home, rotation } of items) {
       if (holding === key) {
         mesh.setEnabled(true)
@@ -2250,6 +2656,9 @@ export function createHands(
           // Held at a cool natural angle between fingers.
           mesh.position.set(-0.02, 0.032, 0.032)
           mesh.rotation.set(0.08, -0.18, 0.12)
+        } else if (key === 'matches') {
+          mesh.position.set(-0.022, 0.015, 0.025)
+          mesh.rotation.set(0.24, 0.35, -0.12)
         } else {
           mesh.position.set(key === 'beer' ? -0.042 : -0.018, 0, 0)
           mesh.rotation.set(0, 0, 0)
@@ -2257,8 +2666,13 @@ export function createHands(
       } else if (offhand === key) {
         mesh.setEnabled(true)
         mesh.parent = leftGrip
-        mesh.position.set(key === 'beer' ? 0.042 : 0.018, 0, 0)
-        mesh.rotation.set(0, 0, 0)
+        if (key === 'matches') {
+          mesh.position.set(0.022, 0.015, 0.025)
+          mesh.rotation.set(0.24, -0.35, 0.12)
+        } else {
+          mesh.position.set(key === 'beer' ? 0.042 : 0.018, 0, 0)
+          mesh.rotation.set(0, 0, 0)
+        }
       } else {
         mesh.parent = null
         mesh.setEnabled(key !== 'towel' && (key !== 'hat' || !s.hat))
@@ -2849,6 +3263,15 @@ export function createHands(
     smokeRing,
     smokeFlickAsh,
     aimingWorld,
+    aimingClosedDoor,
+    quickDoor,
+    openDoor,
+    get doorPass() {
+      return doorPass
+    },
+    clearDoorPass() {
+      doorPass = undefined
+    },
     smokeState,
     update,
     wire,

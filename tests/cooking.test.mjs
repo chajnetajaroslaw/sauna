@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { Meal, Prep, flipTime } from '../src/cooking.ts'
 import { Sauna, defaults } from '../src/model.ts'
 
-test('Timing, flips, doneness and burning', () => {
+test('Timing, flips, doneness, tenderize vs score, and burning', () => {
   const prep = new Prep('sausage')
+  assert.equal(prep.mode, 'score')
   assert.equal(prep.cut(), false)
   assert.equal(prep.cut(), undefined)
   for (let i = 0; i < 3; i++) {
@@ -17,17 +18,31 @@ test('Timing, flips, doneness and burning', () => {
     assert.ok(prep.cut())
   }
   const m = prep.meal
+  // Slower, more realistic grilling pace: 4.5s should still be undercooked!
   m.cook(4.5)
+  assert.ok(m.heat[0] < 1)
+  m.cook(8.5)
   assert.ok(m.heat[0] > 1)
   assert.equal(m.state, 'Undercooked')
   m.flip()
   assert.equal(m.flip(), false)
   m.cook(flipTime)
   assert.equal(m.heat[1], 0)
-  m.cook(4.5)
+  m.cook(13)
   assert.equal(m.state, 'Ready')
-  m.cook(5)
+  assert.equal(m.doneness, 'Golden')
+  m.cook(14)
   assert.equal(m.state, 'Burnt')
+
+  // Steak uses the tenderize & season mallet minigame instead of cutting!
+  const steakPrep = new Prep('steak')
+  assert.equal(steakPrep.mode, 'tenderize')
+  const st = steakPrep.meal
+  st.cook(22)
+  st.flip()
+  st.cook(flipTime + 22)
+  assert.equal(st.state, 'Ready')
+  assert.equal(st.doneness, 'Medium-rare')
 })
 test('Hot stoves cook independently, only the cabin perfumes the room', () => {
   const s = new Sauna(),

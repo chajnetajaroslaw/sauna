@@ -40,6 +40,13 @@ import {
   LogIn,
   Footprints,
   LifeBuoy,
+  Speaker,
+  GripHorizontal,
+  Minimize2,
+  Maximize2,
+  UtensilsCrossed,
+  Square,
+  Sparkles,
   type IconNode,
 } from 'lucide'
 import {
@@ -55,6 +62,7 @@ import {
 } from './model'
 import { levels } from './levels'
 import { beerBrands } from './beers'
+import { speakerFinishes, speakerSpot } from './speaker'
 import { scenarios } from './scenarios'
 import { splitImpact } from './model'
 import { createView } from './view'
@@ -95,7 +103,10 @@ let current = '',
   hidden = false,
   oldLight = '',
   lastSeason = -1,
-  previous = { ...c }
+  previous = { ...c },
+  exploreModal = false,
+  lastYtUrl = '',
+  videoPos: { x: number; y: number } | null = null
 const temp = (n: number) =>
   Math.round(c.fahrenheit ? n * 1.8 + 32 : n) + '°' + (c.fahrenheit ? 'F' : 'C')
 function toast(t: string) {
@@ -126,10 +137,10 @@ ${toolbar('aroma', Leaf, 'Aroma')}${toolbar('music', Music2, 'Music')}</div>
 <div class="footGroup">${btn('unstuck', icon(LifeBuoy, 19) + '<span>Unstuck</span>', 'side', 'Unstuck (U)')}${btn('seats', icon(Armchair, 21) + '<span id="seat">Seating</span>', 'side', 'Seating')}</div></footer>
 <div id="status"></div><div id="condition" hidden class="glass"></div>
 <section id="stoveInfo" class="glass" hidden aria-label="Stove status">
-  <div class="stoveTitle">${icon(Flame, 18)} Wood stove <strong id="fireState"></strong></div>
-  <div class="stoveReadings"><div><b id="stoneHeat"></b><small>Stones</small></div>
+  <div class="stoveTitle">${icon(Flame, 18)} <span id="stoveName">Wood stove</span> <strong id="fireState"></strong></div>
+  <div class="stoveReadings"><div><b id="stoneHeat"></b><small id="reading1Label">Stones</small></div>
   <div><b id="burnTime"></b><small id="burnLabel"></small></div>
-  <div><b id="airFlow"></b><small>Draft</small></div></div>
+  <div><b id="airFlow"></b><small id="reading3Label">Draft</small></div></div>
   <div class="fuelLabel">Birch wood <span id="woodLeft"></span></div>
   <div class="fuelScale">${'<i></i>'.repeat(5)}</div>
   <div id="fireAdvice"></div>
@@ -138,16 +149,73 @@ const stoveInfo = $('stoveInfo')
 const stoveTool = hud.querySelector<HTMLButtonElement>('.tool[data-a=stove]')!
 function stoveOverview(remaining: number) {
   const manual = view.hands.active
-  stoveInfo.hidden =
-    hidden ||
-    !!current ||
-    (!view.overStove() && !stoveTool.matches(':hover,:focus-visible'))
+  const showTub = view.overTubStove()
+  const showSauna =
+    !showTub &&
+    (view.overStove() || stoveTool.matches(':hover,:focus-visible'))
+  stoveInfo.hidden = hidden || !!current || (!showSauna && !showTub)
   if (stoveInfo.hidden) return
+  if (showTub) {
+    const tubState = s.tubLit
+      ? s.tubFuel < 0.25
+        ? 'Dying down'
+        : 'Burning'
+      : s.tubFuel > 0
+        ? 'Ready to light'
+        : 'Empty'
+    set('stoveName', 'Hot tub stove')
+    set('fireState', tubState)
+    set('stoneHeat', temp(s.tubWater))
+    set('reading1Label', 'Tub water')
+    set('burnTime', s.tubFuel ? '~' + time(s.tubFuel * 93) : '—')
+    set('burnLabel', s.tubLit ? 'Burn left' : 'Burn time')
+    set('airFlow', Math.round(s.tubHeat * 100) + '%')
+    set('reading3Label', 'Stove heat')
+    const pctFuel = Math.min(100, Math.ceil((s.tubFuel / 3) * 100))
+    set('woodLeft', pctFuel + '%')
+    const scaled = (s.tubFuel / 3) * 5
+    stoveInfo.querySelectorAll('i').forEach((el, i) => {
+      el.style.setProperty(
+        '--level',
+        Math.max(0, Math.min(1, scaled - i)) * 100 + '%',
+      )
+    })
+    const needsMatches =
+      c.requireMatches &&
+      view.hands.holding !== 'matches' &&
+      view.hands.offhand !== 'matches'
+    set(
+      'fireAdvice',
+      manual && !s.tubOpen
+        ? 'E · Open the tub stove'
+        : manual && s.tubOpen && s.tubLit
+          ? 'R · Close the tub stove'
+          : s.paused
+            ? 'Session paused'
+            : !s.tubFuel
+              ? view.hands.holding === 'log'
+                ? 'Load the tub stove'
+                : 'Split or gather birch wood'
+              : !s.tubLit
+                ? needsMatches
+                  ? 'Grab matches from the table or rack'
+                  : 'Strike a match to light'
+                : s.tubFuel < 0.35
+                  ? 'Add a log to keep the tub warm'
+                  : s.tubWater >= 35
+                    ? 'Warm & ready for a soak'
+                    : 'Heating the hot tub water',
+    )
+    return
+  }
+  set('stoveName', 'Wood stove')
   set('fireState', s.fireState)
   set('stoneHeat', temp(s.stones))
+  set('reading1Label', 'Stones')
   set('burnTime', s.fuel ? '~' + time(remaining) : '—')
   set('burnLabel', s.lit ? 'Burn left' : 'Burn time')
   set('airFlow', Math.round(c.draft * 100) + '%')
+  set('reading3Label', 'Draft')
   set('woodLeft', Math.ceil(s.fuel * 20) + '%')
   stoveInfo.querySelectorAll('i').forEach((el, i) => {
     el.style.setProperty(
@@ -155,6 +223,11 @@ function stoveOverview(remaining: number) {
       Math.max(0, Math.min(1, s.fuel - i)) * 100 + '%',
     )
   })
+  const needsMatches =
+    manual &&
+    c.requireMatches &&
+    view.hands.holding !== 'matches' &&
+    view.hands.offhand !== 'matches'
   set(
     'fireAdvice',
     manual && !s.hatchOpen
@@ -172,7 +245,9 @@ function stoveOverview(remaining: number) {
             : !s.lit
               ? s.woodAge < 1.04
                 ? 'Loading firewood…'
-                : 'Strike a match to light'
+                : needsMatches
+                  ? 'Grab matches from the log rack'
+                  : 'Strike a match to light'
               : s.fuel < 0.25
                 ? 'Add a log to keep the fire going'
                 : s.stones >= 130
@@ -237,6 +312,7 @@ function meter(id: string, label: string) {
 function plan() {
   const { w, rear, southLength, door, sx, sz, bx, bz, seats, volume } =
     dimensions(c)
+  const sp = speakerSpot(c)
   const at = (x: number, z: number) =>
     `left:${((x + w) / c.width) * 100}%;top:${((2 - z) / c.depth) * 100}%`
   return `<div class="plan" style="aspect-ratio:${c.width / c.depth}">
@@ -244,8 +320,9 @@ function plan() {
  ${c.layout ? '<div class="bench north" style="width:' + ((c.width - 2.5) * 100) / c.width + '%;height:' + 70 / c.depth + '%;left:' + 72 / c.width + '%"></div>' : ''}
  ${c.layout === 2 ? '<div class="bench south" style="width:' + (southLength * 100) / c.width + '%;height:' + 70 / c.depth + '%;left:' + 72 / c.width + '%"></div>' : ''}
  <div class="planDoor" style="left:${((door + w) / c.width) * 100}%;width:${100 / c.width}%"></div>
- <div class="furnace" style="${at(sx, sz)}">${icon(Flame, 17)}</div>
+ <div class="furnace ${c.saunaGrate ? 'grated' : ''}" title="${c.saunaGrate ? 'Wood stove with cooking grate' : 'Wood stove'}" style="${at(sx, sz)}">${icon(Flame, 17)}</div>
  <div class="pail" style="${at(bx, bz)}">${icon(Droplet, 12)}</div>
+ ${c.speaker ? `<div class="planSpeaker" title="JBL-inspired speaker" style="${at(sp.x, sp.z)}">${icon(Speaker, 11)}</div>` : ''}
  ${seats.map((q, i) => `<button title="${q.height < 0.6 ? 'Lower' : 'Upper'} bench" aria-label="Seat ${i + 1}" class="seat ${q.height < 0.6 ? 'low' : ''} ${i === view.seat ? 'active' : ''}" style="${at(q.x, q.z)}" data-a="sit-${i}">${i + 1}</button>`).join('')}</div>
  <div class="capacity">${icon(Users, 17)} ${seats.length} seats <span>·</span> ${volume.toFixed(1)} m³</div>`
 }
@@ -377,7 +454,9 @@ function contents(kind: string): [string, string] {
           range('sensitivity', 'Look sensitivity', 0.3, 1.9, 0.05) +
           sw('fahrenheit', 'Fahrenheit') +
           sw('motion', 'Breathing motion') +
-          sw('saunaGrate', 'Sauna stove cooking grate') +
+          sw('saunaGrate', 'Sauna stove cooking grate (ruszt)') +
+          sw('speaker', 'JBL-inspired sauna speaker') +
+          sw('requireMatches', 'Require matches in hand to light ovens') +
           title('Beer brand') +
           choose(
             'beerBrand',
@@ -437,10 +516,55 @@ function contents(kind: string): [string, string] {
             'Pausing freezes heat, water, fuel and weather. Music keeps playing.',
           ),
       ]
-    case 'design':
+    case 'design': {
+      const fitting = (
+        key: Key,
+        label: string,
+        sub: string,
+        i: IconNode,
+      ) =>
+        btn(
+          'switch-' + key,
+          `<div class="fitTop">${icon(i, 18)}<span class="fitPill">${c[key] ? 'On' : 'Off'}</span></div><b>${label}</b><small>${sub}</small>`,
+          'fittingCard ' + (c[key] ? 'on' : ''),
+        )
       return [
-        'Customize sauna',
-        title('Location') +
+        'Sauna configurator',
+        title('Sauna fittings & gear') +
+          '<div class="fittingsGrid">' +
+          fitting('speaker', 'JBL Speaker', 'Lower bench audio', Speaker) +
+          fitting(
+            'saunaGrate',
+            'Oven Grate (Ruszt)',
+            'Indoor stove grill',
+            UtensilsCrossed,
+          ) +
+          fitting('window', 'Panorama Window', 'Lakeside glass', Square) +
+          fitting('towels', 'Rolled Towels', 'Bench linen', LayoutGrid) +
+          fitting('greenery', 'Birch Branches', 'Fresh greenery', TreePine) +
+          fitting(
+            'requireMatches',
+            'Match Lighting',
+            'Need matches for fire',
+            Sparkles,
+          ) +
+          '</div>' +
+          (c.speaker
+            ? title('Speaker finish') +
+              '<div class="choices" style="--cols:4">' +
+              speakerFinishes
+                .map((f, i) =>
+                  btn(
+                    'pick-speakerColor-' + i,
+                    `<span class="swatchDot" style="background:${f.swatch};border-color:${f.accent}"></span>${f.name.split(' ').pop()}`,
+                    c.speakerColor === i ? 'selected' : '',
+                  ),
+                )
+                .join('') +
+              '</div>' +
+              action('music', 'Open Music & YouTube', Music2)
+            : '') +
+          title('Location & floor plan') +
           choose(
             'level',
             levels.map((l) => l.name),
@@ -468,12 +592,15 @@ function contents(kind: string): [string, string] {
             ['Amber', 'Rose', 'Glacier', 'Forest'],
             [0xff943e, 0xff6497, 0x68b4ff, 0x61e5b3],
           ) +
-          sw('window', 'Panorama window') +
-          sw('towels', 'Towels') +
-          sw('greenery', 'Birch branches') +
+          title('Beer brand') +
+          choose(
+            'beerBrand',
+            beerBrands.map((b) => b.name),
+          ) +
           action('done', 'Save design', Check, true) +
           action('undo', 'Discard edits', RotateCcw),
       ]
+    }
     case 'seats':
       return [
         'Seating',
@@ -484,7 +611,7 @@ function contents(kind: string): [string, string] {
       ]
     case 'music':
       return [
-        'Music',
+        c.speaker ? 'JBL Speaker · Music' : 'Music',
         title('Original soundscapes') +
           tracks
             .map((t, i) =>
@@ -497,10 +624,25 @@ function contents(kind: string): [string, string] {
             .join('') +
           range('music', 'Track volume', 0, 1, 0.01) +
           title('YouTube') +
-          `<form id="yt"><input placeholder="Paste video or playlist link" type="url" aria-label="YouTube URL" required><button>Play</button></form>` +
+          `<form id="yt"><input placeholder="Paste video or playlist link" type="url" aria-label="YouTube URL" value="${lastYtUrl.replace(/"/g, '&quot;')}" required><button>Play</button></form>` +
+          sw('compactPlayer', 'Compact audio-only player (hide video)') +
+          (!video.hidden
+            ? '<div class="choices" style="--cols:3">' +
+              btn(
+                'togglecompact',
+                c.compactPlayer ? 'Show video' : 'Compact',
+                c.compactPlayer ? 'selected' : '',
+              ) +
+              btn('resetvideo', 'Reset pos') +
+              btn('stopvideo', 'Stop') +
+              '</div>'
+            : '') +
           desc(
-            'Use the embedded player for volume and playback. Some videos restrict embedding.',
-          ),
+            'Drag the player bar anywhere on screen, or switch to Compact mode to keep YouTube music playing with video hidden. In Explore mode, aim at the JBL speaker and press E.',
+          ) +
+          (view.hands.active
+            ? action('close', 'Back to Explore', Footprints, true)
+            : ''),
       ]
     default:
       return [
@@ -512,6 +654,9 @@ function contents(kind: string): [string, string] {
             ['Look around', 'Drag or arrows'],
             ['Walk', 'W A S D'],
             ['Explore / interact', 'E'],
+            ['Quick exit / prop door open', 'Tap E / Hold E'],
+            ['JBL speaker music (Explore)', 'E on speaker or M'],
+            ['Light cigarette / stove', 'Matches or lit stove'],
             ['Smoke inhale / exhale', 'Hold LMB / RMB'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
@@ -535,10 +680,10 @@ function contents(kind: string): [string, string] {
             .map(([l, r]) => line(l, r))
             .join('') +
           desc(
-            'Food is on the outside table. E starts a three-cut challenge, R takes it straight away. Aim at either stove grate and press E to toss or flip. R takes the food. Cook both sides until Ready. Aim away to bite or sip. With a cigarette: hold LMB or E to inhale, RMB to exhale (don’t hold too long!), R or O for smoke rings, F to flick ash, and hold Q to snap it far.',
+            'Food is on the outside table: tenderize & season steak with the wooden mallet, or score diagonal cuts on sausage (R takes it straight away). Toss onto either stove grate and flip with E. Pick up a cigarette and light it using matches (on the table or indoor log rack) or a lit stove before smoking.',
           ) +
           desc(
-            'Open the stove with E, then load one piece at a time. With empty hands, aim inside to strike a match. Try the fan and whisk on the wall over the long bench, or wave a towel and lay it on a seat.',
+            'Tap E on the closed cabin door for a quick pass-through that shuts behind you without losing all the steam; hold E to prop the door open. Aim at the JBL speaker on the lower bench and press E to set up music or YouTube right from Explore mode.',
           ) +
           detail(
             'timer',
@@ -584,6 +729,8 @@ function open(kind = '') {
   if (current === 'design' && kind !== 'design') save()
   if (kind === 'design' && current !== 'design') previous = { ...c }
   current = kind
+  if (!kind) exploreModal = false
+  document.body.classList.toggle('explorePanel', view.hands.active && !!kind)
   for (const el of hud.querySelectorAll('button[data-a]'))
     el.classList.toggle('active', el.getAttribute('data-a') === kind)
   renderPanel()
@@ -768,6 +915,8 @@ function change(key: Key, value: string | boolean) {
     [key]: typeof value === 'boolean' ? value : Number(value),
   })
   if (key === 'saunaGrate' && !c.saunaGrate) s.grill[0] = null
+  if (key === 'speaker' || key === 'speakerColor') view.syncSpeaker()
+  if (key === 'compactPlayer') syncVideoLayout()
   if (key === 'level') {
     Object.assign(c, levels[c.level].room)
     view.rebuild()
@@ -784,6 +933,85 @@ function change(key: Key, value: string | boolean) {
   if (key === 'quality' || key === 'renderScale') view.resize()
   if (current !== 'design') save()
 }
+function clampVideoPosition() {
+  if (video.hidden || !videoPos) return
+  const rect = video.getBoundingClientRect()
+  const maxX = Math.max(8, innerWidth - rect.width - 8)
+  const maxY = Math.max(8, innerHeight - rect.height - 8)
+  videoPos.x = Math.min(maxX, Math.max(8, videoPos.x))
+  videoPos.y = Math.min(maxY, Math.max(8, videoPos.y))
+  video.style.left = videoPos.x + 'px'
+  video.style.top = videoPos.y + 'px'
+  video.style.bottom = 'auto'
+  video.style.right = 'auto'
+}
+function resetVideoPosition() {
+  videoPos = null
+  video.style.left = ''
+  video.style.top = ''
+  video.style.bottom = ''
+  video.style.right = ''
+}
+function syncVideoLayout() {
+  video.classList.toggle('compact', c.compactPlayer)
+  const toggleBtn = video.querySelector<HTMLButtonElement>(
+    '[data-a=togglecompact]',
+  )
+  if (toggleBtn) {
+    toggleBtn.innerHTML = icon(c.compactPlayer ? Maximize2 : Minimize2, 15)
+    const tip = c.compactPlayer
+      ? 'Expand video player'
+      : 'Compact audio-only mode (hide video)'
+    toggleBtn.title = tip
+    toggleBtn.setAttribute('aria-label', tip)
+  }
+  const titleEl = video.querySelector('.videoTitle')
+  if (titleEl)
+    titleEl.textContent = c.compactPlayer ? 'YouTube · Audio' : 'YouTube'
+  requestAnimationFrame(clampVideoPosition)
+}
+function openYouTubePlayer(src: string) {
+  sound.play(-1)
+  video.hidden = false
+  video.innerHTML =
+    `<div class="videoBar" title="Drag to move player">` +
+    `<span class="videoDrag">${icon(GripHorizontal, 16)}<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><strong class="videoTitle">YouTube</strong></span>` +
+    `<span class="videoActions">` +
+    btn('togglecompact', icon(Minimize2, 15), '', 'Compact audio-only mode') +
+    btn('music', icon(Music2, 15), '', 'Music & speaker settings') +
+    btn('stopvideo', icon(X, 15), '', 'Close player') +
+    `</span></div>` +
+    `<div class="videoStage"><iframe title="YouTube music player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src="${src}"></iframe></div>`
+  syncVideoLayout()
+}
+let videoDrag:
+  | { id: number; dx: number; dy: number }
+  | null = null
+video.addEventListener('pointerdown', (e) => {
+  const target = e.target as Element
+  if (target.closest('button')) return
+  if (!target.closest('.videoBar')) return
+  const rect = video.getBoundingClientRect()
+  videoPos = { x: rect.left, y: rect.top }
+  videoDrag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top }
+  video.classList.add('dragging')
+  video.setPointerCapture(e.pointerId)
+  clampVideoPosition()
+  e.preventDefault()
+})
+video.addEventListener('pointermove', (e) => {
+  if (!videoDrag || e.pointerId !== videoDrag.id) return
+  videoPos = { x: e.clientX - videoDrag.dx, y: e.clientY - videoDrag.dy }
+  clampVideoPosition()
+})
+const endVideoDrag = (e: PointerEvent) => {
+  if (!videoDrag || e.pointerId !== videoDrag.id) return
+  videoDrag = null
+  video.classList.remove('dragging')
+}
+video.addEventListener('pointerup', endVideoDrag)
+video.addEventListener('pointercancel', endVideoDrag)
+window.addEventListener('resize', clampVideoPosition)
 panel.oninput = (e) => {
   const el = e.target as HTMLInputElement,
     key = el.dataset.key as Key
@@ -801,17 +1029,20 @@ panel.oninput = (e) => {
 }
 panel.onsubmit = (e) => {
   e.preventDefault()
-  const src = youtubeSource(
-    panel.querySelector<HTMLInputElement>('input[type=url]')!.value,
-  )
+  const raw = panel.querySelector<HTMLInputElement>('input[type=url]')!.value
+  const src = youtubeSource(raw)
   if (!src) {
     toast('Enter a YouTube video or playlist link')
     return
   }
-  sound.play(-1)
-  video.hidden = false
-  video.innerHTML = `<div>YouTube ${btn('stopvideo', icon(X, 16), '', 'Close player')}</div><iframe title="YouTube music player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src="${src}"></iframe>`
+  lastYtUrl = raw
+  openYouTubePlayer(src)
   open()
+  toast(
+    c.compactPlayer
+      ? 'YouTube playing in compact audio mode'
+      : 'YouTube playing · Drag bar to move',
+  )
 }
 function handle(a: string) {
   const [op, key, n] = a.split('-')
@@ -867,11 +1098,26 @@ function handle(a: string) {
     renderPanel(true)
     return
   }
+  if (op === 'togglecompact') {
+    c.compactPlayer = !c.compactPlayer
+    save()
+    syncVideoLayout()
+    if (current === 'music') renderPanel(true)
+    toast(c.compactPlayer ? 'Compact audio-only mode' : 'Video player expanded')
+    return
+  }
+  if (op === 'resetvideo') {
+    resetVideoPosition()
+    toast('Player position reset')
+    return
+  }
   if (op === 'track' || op === 'stopvideo') {
     video.hidden = true
     video.innerHTML = ''
     if (op === 'track') {
       sound.play(sound.track === +key ? -1 : +key)
+      renderPanel(true)
+    } else if (current === 'music') {
       renderPanel(true)
     }
     return
@@ -932,6 +1178,7 @@ function handle(a: string) {
   }
   if (op === 'undo') {
     Object.assign(c, previous)
+    view.syncSpeaker()
     view.rebuild()
     open()
     toast('Edits discarded')
@@ -961,13 +1208,71 @@ document.addEventListener('click', (e) => {
   }
 })
 let smokeKeyDown = false,
-  smokeKeyAt = 0
+  smokeKeyAt = 0,
+  doorHoldDown = false,
+  doorHoldConsumed = false,
+  doorHoldStart = 0,
+  doorHoldTimer = 0
+const DOOR_HOLD_MS = 360
+function cancelDoorHold() {
+  clearTimeout(doorHoldTimer)
+  doorHoldDown = false
+  doorHoldConsumed = false
+  if ($('doorHoldHud')) $('doorHoldHud').hidden = true
+}
+function startDoorHold() {
+  cancelDoorHold()
+  doorHoldDown = true
+  doorHoldConsumed = false
+  doorHoldStart = performance.now()
+  doorHoldTimer = window.setTimeout(() => {
+    if (!doorHoldDown) return
+    doorHoldConsumed = true
+    doorHoldDown = false
+    if ($('doorHoldHud')) $('doorHoldHud').hidden = true
+    view.hands.openDoor()
+  }, DOOR_HOLD_MS)
+}
+function releaseDoorHold() {
+  if (!doorHoldDown) return
+  const consumed = doorHoldConsumed
+  cancelDoorHold()
+  if (!consumed) view.hands.quickDoor()
+}
+function openMusicInExplore() {
+  if (view.hands.active) {
+    exploreModal = true
+    view.keys.clear()
+    view.stick.x = view.stick.z = 0
+    if (document.pointerLockElement) document.exitPointerLock()
+  }
+  open('music')
+}
+function quickToggleMusic() {
+  if (!video.hidden) {
+    handle('stopvideo')
+    toast('YouTube stopped')
+    return
+  }
+  if (sound.track >= 0) {
+    sound.play(-1)
+    toast('Music paused')
+  } else {
+    sound.play(0)
+    toast('Playing · ' + tracks[0].name)
+  }
+  if (current === 'music') renderPanel(true)
+}
 document.addEventListener('keydown', (e) => {
   if (s.death) {
     if (e.code === 'Enter') handle('reset')
     return
   }
   if (e.code === 'Escape') {
+    if (current) {
+      open()
+      return
+    }
     if (view.hands.active) {
       explore(false)
       return
@@ -985,6 +1290,13 @@ document.addEventListener('keydown', (e) => {
     return
   if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return
   if (e.code === 'KeyU' && !e.repeat) return handle('unstuck')
+  if (view.hands.active && current) {
+    if (e.code === 'KeyM' && !e.repeat) {
+      e.preventDefault()
+      open()
+    }
+    return
+  }
   view.keys.add(e.code)
   if (e.repeat) return
   if (view.hands.active) {
@@ -1000,12 +1312,19 @@ document.addEventListener('keydown', (e) => {
         'KeyP',
         'KeyV',
         'KeyX',
+        'KeyM',
       ].includes(e.code)
     ) {
       e.preventDefault()
       sound.start()
+      if (e.code === 'KeyM') {
+        openMusicInExplore()
+        return
+      }
       if (e.code === 'KeyE' || e.code === 'Space') {
-        if (
+        if (view.hands.aimingClosedDoor()) {
+          startDoorHold()
+        } else if (
           view.hands.holding === 'cigarette' &&
           !view.hands.aimingWorld()
         ) {
@@ -1050,6 +1369,10 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('keyup', (e) => {
   view.keys.delete(e.code)
+  if ((e.code === 'KeyE' || e.code === 'Space') && doorHoldDown) {
+    releaseDoorHold()
+    return
+  }
   if ((e.code === 'KeyE' || e.code === 'Space') && smokeKeyDown) {
     smokeKeyDown = false
     view.hands.smokeInhale(false)
@@ -1083,6 +1406,15 @@ view.run(
           '--force',
           (100 * splitImpact(view.hands.swing, 0)) / 25.43 + '%',
         )
+      const showDoorHold = doorHoldDown && !doorHoldConsumed
+      $('doorHoldHud').hidden = !showDoorHold
+      if (showDoorHold) {
+        const pctHold = Math.min(
+          100,
+          Math.round(((performance.now() - doorHoldStart) / DOOR_HOLD_MS) * 100),
+        )
+        $('doorHoldFill').style.width = pctHold + '%'
+      }
       $('walkDrop').hidden = !view.hands.holding && !prep
       const st = view.hands.smokeState()
       const showSmokeBar =
@@ -1132,7 +1464,9 @@ view.run(
           ? 'Cancel'
           : view.hands.holding === 'cigarette'
             ? 'Snap cig (hold)'
-            : view.hands.holding === 'beer'
+            : view.hands.holding === 'matches'
+              ? 'Put matches back'
+              : view.hands.holding === 'beer'
               ? 'Throw bottle'
               : ['steak', 'sausage'].includes(view.hands.holding)
                 ? 'Toss food'
@@ -1208,8 +1542,9 @@ view.run(
 )
 
 const walkUI = document.createElement('div')
-walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
+walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span><button id="walkMusic" title="Music & YouTube (M)">${icon(Music2, 15)}Music · M</button>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
 <div id="swing" hidden><i></i></div>
+<div id="doorHoldHud" hidden><div class="smokeTrack"><div id="doorHoldFill"></div></div><span>Hold E · Keep door open</span></div>
 <div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
@@ -1223,13 +1558,20 @@ document.body.insertAdjacentHTML(
   'beforeend',
   '<div id="veil"></div><div id="frost"></div><div id="result" hidden><section class="glass"><h2>You died</h2><p id="cause"></p><button class="wide gold" data-a="reset">New session</button></section></div>',
 )
-view.hands.wire(toast, view.sit, () => view.seat)
+view.hands.wire(toast, view.sit, () => view.seat, {
+  open: openMusicInExplore,
+  toggle: quickToggleMusic,
+  playing: () => !video.hidden,
+})
 let locked = false
 function explore(on: boolean) {
+  cancelDoorHold()
+  exploreModal = false
   open()
   hidden = false
   hud.hidden = false
   document.body.classList.toggle('explore', on)
+  document.body.classList.remove('explorePanel')
   view.hands.setMode(on)
   walkUI.hidden = !on
   view.stick.x = 0
@@ -1246,22 +1588,37 @@ function explore(on: boolean) {
     toast(
       c.realistic
         ? 'Turn around · gather water on the porch and split wood outside'
-        : 'E to interact · turn around for the cabin door',
+        : 'E to interact · tap door for quick exit, hold to keep open',
     )
   } else if (document.pointerLockElement) document.exitPointerLock()
 }
+$('walkMusic').onclick = () => openMusicInExplore()
 $('kneel').onclick = () => view.kneel()
 $('alternate').onclick = () => view.hands.alternate()
 $('use').onpointerdown = () => {
+  if (view.hands.aimingClosedDoor()) {
+    sound.start()
+    startDoorHold()
+    return
+  }
   if (view.hands.holding === 'cigarette' && !view.hands.aimingWorld()) {
     sound.start()
     view.hands.smokeInhale(true)
   }
 }
 $('use').onpointerup = $('use').onpointercancel = () => {
+  if (doorHoldDown) {
+    releaseDoorHold()
+    return
+  }
   view.hands.smokeInhale(false)
 }
 $('use').onclick = () => {
+  if (doorHoldConsumed) {
+    doorHoldConsumed = false
+    return
+  }
+  if (view.hands.aimingClosedDoor()) return
   if (view.hands.holding !== 'cigarette' || view.hands.aimingWorld()) {
     view.hands.use()
   }
@@ -1287,7 +1644,7 @@ document.addEventListener('pointerlockchange', () => {
   } else if (locked) {
     locked = false
     set('look', 'Drag · Look')
-    explore(false)
+    if (!exploreModal) explore(false)
   }
 })
 const joy = $('joystick')

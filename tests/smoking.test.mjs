@@ -11,10 +11,21 @@ function run(sm, seconds, dt = 1 / 60) {
   return events
 }
 
-test('Inhaling heats the cherry, progresses burn, grows ash and exhaling releases smoke', () => {
+test('Cigarette starts unlit, requires explicit lighting, then inhales & exhales smoke', () => {
   const sm = new Smoking()
   sm.pickup()
-  const initEv = run(sm, 0.35)
+  run(sm, 0.35)
+  assert.equal(sm.lit, false)
+  // Cannot inhale or blow rings while unlit!
+  sm.setInhale(true)
+  run(sm, 0.5)
+  assert.equal(sm.lung, 0)
+  assert.equal(sm.blowRing(), false)
+  sm.setInhale(false)
+
+  // Now light with matches or a hot stove!
+  assert.equal(sm.light(), true)
+  const initEv = run(sm, 0.1)
   assert.ok(initEv.some((e) => e.lit))
   assert.ok(sm.lit)
 
@@ -46,7 +57,8 @@ test('Inhaling heats the cherry, progresses burn, grows ash and exhaling release
 test('Holding smoke too long triggers a coughing fit and shakes loose ash', () => {
   const sm = new Smoking()
   sm.pickup()
-  run(sm, 0.35)
+  sm.light()
+  run(sm, 0.1)
 
   sm.setInhale(true)
   run(sm, 1.5)
@@ -64,7 +76,8 @@ test('Holding smoke too long triggers a coughing fit and shakes loose ash', () =
 test('Smoke rings chain from one deep lungful and auto-puff when lungs are empty', () => {
   const sm = new Smoking()
   sm.pickup()
-  run(sm, 0.35)
+  sm.light()
+  run(sm, 0.1)
 
   // Empty lungs: quick draw then pops a ring.
   assert.equal(sm.blowRing(), true)
@@ -91,7 +104,8 @@ test('Smoke rings chain from one deep lungful and auto-puff when lungs are empty
 test('Ash flicking, burning down to the filter, and throw snap charging', () => {
   const sm = new Smoking()
   sm.pickup()
-  run(sm, 0.35)
+  sm.light()
+  run(sm, 0.1)
 
   sm.setInhale(true)
   run(sm, 1.6)
@@ -112,7 +126,8 @@ test('Ash flicking, burning down to the filter, and throw snap charging', () => 
   // Burn down to filter
   const sm2 = new Smoking()
   sm2.pickup()
-  run(sm2, 0.35)
+  sm2.light()
+  run(sm2, 0.1)
   sm2.burn = 0.98
   sm2.setInhale(true)
   const endEv = run(sm2, 0.5)

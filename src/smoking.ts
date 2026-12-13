@@ -115,9 +115,9 @@ export class Smoking {
   pickup() {
     this.active = true
     this.lit = false
-    this.lightAge = 0
-    this.burn = 0.02
-    this.ash = 0.04
+    this.lightAge = 10
+    this.burn = 0
+    this.ash = 0
     this.cherry = 0
     this.lung = 0
     this.holdTime = 0
@@ -147,8 +147,20 @@ export class Smoking {
     this.pendingAshDrop = 0
     this.pendingAshFlickSound = false
     this.pendingSnap = null
-    this.pendingLightSound = true
+    this.pendingLightSound = false
     this.ashSeed = (this.ashSeed * 1664525 + 1013904223) >>> 0
+  }
+
+  /** Explicitly light an unlit cigarette using matches or a hot stove. */
+  light(): boolean {
+    if (!this.active || this.lit || this.finished) return false
+    this.lit = true
+    this.lightAge = 0
+    this.burn = Math.max(this.burn, 0.02)
+    this.ash = Math.max(this.ash, 0.04)
+    this.cherry = 0.68
+    this.pendingLightSound = true
+    return true
   }
 
   clear() {
@@ -184,6 +196,7 @@ export class Smoking {
         if (this.coughing <= 0) this.startCough('filter', 0.85)
         return
       }
+      if (!this.lit) return
       if (this.coughing > 0) return
       this.autoPuff = 0
       this.autoExhale = 0
@@ -216,11 +229,7 @@ export class Smoking {
       this.startCough('filter', 0.85)
       return
     }
-    if (!this.lit) {
-      this.lit = true
-      this.lightAge = 1
-      this.cherry = 0.45
-    }
+    if (!this.lit) return
     if (this.lung > 0.25 && !this.inhaleHeld) {
       // Quick exhale if already holding a lungful.
       this.autoExhale = 1.25
@@ -234,15 +243,11 @@ export class Smoking {
   /** Pop a smoke ring from held smoke, or quick-drag then ring if empty. */
   blowRing(): boolean {
     if (!this.active || this.coughing > 0 || this.throwCharge >= 0) return false
-    if (!this.lit) {
-      this.lit = true
-      this.lightAge = 1
-      this.cherry = 0.45
-    }
     if (this.lung >= 0.12) {
       this.popRingNow()
       return true
     }
+    if (!this.lit) return false
     if (this.finished) {
       this.startCough('filter', 0.85)
       return false
@@ -385,14 +390,8 @@ export class Smoking {
       return ev
     }
 
-    // Lighting up entrance (~0.32s flint spark & catch).
-    if (!this.lit && !this.finished) {
-      this.lightAge += dt
-      if (this.lightAge >= 0.28) {
-        this.lit = true
-        this.cherry = 0.62
-      }
-    } else {
+    // Advance lit clock (no auto-lighting; must be lit via matches or a hot stove).
+    if (this.lit) {
       this.lightAge = Math.min(10, this.lightAge + dt)
     }
 

@@ -7,7 +7,7 @@ uniform vec4 perfume,site,experience,weatherFX;
 uniform sampler2D tracks,clearGlass;
 uniform vec4 detail;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
-uniform sampler2D cedar,land,grain,beerTex;
+uniform sampler2D cedar,land,grain,beerTex,speakerTex;
 #define T sim.x
 #define FLAME sim.y
 #define DAY climate.x
@@ -320,7 +320,20 @@ vec3 shade(){
  vec3 col=vec3(.1);
  vec2 uv=(abs(n.y)>.67?p.xz:abs(n.x)>.67?p.zy:p.xy);
  float gr=noise(uv*660.);
- if(k==35){
+ if(k==36){
+   if(id.y>1.5){
+     float pulse=.78+.22*sin(T*7.5);
+     vec3 idleLed=vec3(.32,.21,.12);
+     vec3 playLed=vec3(1.15,.88,.52)*pulse;
+     col=mix(idleLed,playLed,sat(detail.z));
+   }else{
+     vec3 sp=texture2D(speakerTex,st).rgb;
+     float weave=.94+.1*noise(st*520.);
+     col=sp*weave*(light+vec3(.07,.058,.048))*(.82+.24*sat(n.y+.35));
+     col+=vec3(.18,.15,.12)*pow(sat(dot(refl,normalize(nearLamp-p))),16.)*LAMP;
+     col+=vec3(.08,.075,.07)*fres;
+   }
+ }else if(k==35){
    vec4 lbl=texture2D(beerTex,st);
    if(lbl.a<.45)discard;
    float paper=.95+.07*noise(st*420.);
@@ -385,21 +398,68 @@ vec3 shade(){
    float heat=id.y;
    float steak=mod(floor(id.z+.5),2.);
    float cuts=floor((id.z+.5)*.5);
-   float groove=0.;
-   for(int i=0;i<3;i++){
-     float line=(float(i)-1.)*.075;
-     if(cuts>float(i)+.5) groove=max(groove,1.-smoothstep(.002,.006,abs(st.x+.29*st.y-line)));
+   vec3 litM=light+vec3(.36,.27,.21);
+   if(steak>.5){
+     // Rich marbled ribeye steak with creamy fat cap, cross-hatched grill marks & seasoning!
+     float w1=fbm(st*vec2(26.,34.)+vec2(4.2,1.7));
+     float marble=fbm(st*vec2(48.,76.)+vec2(w1*3.4,-w1*2.6));
+     float veins=smoothstep(.62,.83,marble)*.75+smoothstep(.76,.92,fbm(st*vec2(95.,125.)+w1*2.))*.45;
+     float rim=smoothstep(.048,.082,abs(st.y)+.14*abs(st.x))*(1.-abs(n.y)*.55);
+     float fatCap=sat(rim*1.15+smoothstep(.71,.88,w1)*.22*step(.035,abs(st.y)));
+     // Crisp diamond cross-hatch grill sear marks on both faces
+     float g1=smoothstep(.64,.95,cos(165.*(st.x+.36*st.y)+.4*w1));
+     float g2=smoothstep(.64,.95,cos(165.*(st.x-.36*st.y)-.4*w1));
+     float marks=max(g1,g2)*smoothstep(.38,1.12,heat)*smoothstep(.25,.75,abs(n.y));
+     // Raw ruby -> seared rose -> caramelized Maillard mahogany -> char
+     vec3 flesh=mix(vec3(.66,.11,.10),vec3(.82,.18,.15),w1);
+     vec3 fatCol=mix(vec3(.98,.90,.74),vec3(.86,.56,.22),smoothstep(.25,1.25,heat));
+     vec3 meat=mix(flesh,fatCol,sat(veins*.72+fatCap*.88));
+     vec3 crust=mix(vec3(.44,.16,.06),vec3(.24,.095,.038),smoothstep(.85,1.55,heat))*(.78+.48*w1);
+     meat=mix(meat,crust,smoothstep(.15,1.22,heat)*(1.-fatCap*.28));
+     meat*=1.-marks*.74;
+     // Tenderized seasoning: flaky sea salt & cracked black pepper specks!
+     if(cuts>.5){
+       float spk=hash(floor(st*210.));
+       float pepper=step(.935-.016*cuts,spk)*step(.45,abs(n.y));
+       float salt=step(.962-.012*cuts,hash(floor(st*185.+19.3)))*step(.45,abs(n.y));
+       meat=mix(meat,vec3(.07,.06,.055),pepper*.85);
+       meat=mix(meat,vec3(.96,.95,.92),salt*(.82-.35*smoothstep(.8,1.8,heat)));
+     }
+     meat=mix(meat,vec3(.065,.05,.044),smoothstep(1.68,2.22,heat+w1*.15));
+     col=meat*litM*(.85+.25*noise(st*420.));
+     // Juicy rendered-fat glistening sheen!
+     float gloss=(.26+.34*smoothstep(.2,1.15,heat))*(1.-marks*.75)*(1.-smoothstep(1.75,2.2,heat));
+     col+=vec3(.52,.38,.24)*pow(sat(dot(refl,normalize(vec3(.2,.82,-.38)))),22.)*gloss;
+   }else{
+     // Plump curved smoky-paprika Polish kiełbasa with blooming diagonal score cuts!
+     float fat=fbm(st*vec2(44.,88.));
+     float grainS=noise(st*340.);
+     float groove=0.;
+     float inner=0.;
+     for(int i=0;i<3;i++){
+       float line=(float(i)-1.)*.068;
+       float distC=abs(st.x+.38*st.y-line);
+       float openW=.0035+.0042*smoothstep(.25,1.2,heat);
+       if(cuts>float(i)+.5){
+         groove=max(groove,1.-smoothstep(openW*.45,openW*1.25,distC));
+         inner=max(inner,1.-smoothstep(0.,openW*.65,distC));
+       }
+     }
+     float marks=smoothstep(.60,.94,cos(175.*st.x+.45*fat))*smoothstep(.4,1.1,heat);
+     vec3 casing=mix(vec3(.74,.23,.12),vec3(.88,.36,.17),fat*.7+grainS*.3);
+     vec3 roast=mix(vec3(.56,.19,.065),vec3(.34,.11,.035),smoothstep(.85,1.65,heat))*(.76+.46*fat);
+     vec3 meat=mix(casing,roast,smoothstep(.15,1.2,heat));
+     meat*=1.-marks*.68;
+     // Blooming score cuts expose paler spiced meat inside with toasted edges!
+     vec3 cutMeat=mix(vec3(.88,.54,.44),vec3(.52,.23,.11),smoothstep(.4,1.35,heat));
+     meat=mix(meat,vec3(.22,.05,.02),groove*.85);
+     meat=mix(meat,cutMeat,inner*.82);
+     meat=mix(meat,vec3(.07,.055,.048),smoothstep(1.68,2.22,heat+fat*.14));
+     col=meat*litM*(.86+.24*grainS);
+     // Glossy snappy natural sausage casing reflection
+     float snap=.36*(1.-marks*.6)*(1.-groove*.7)*(1.-smoothstep(1.75,2.2,heat));
+     col+=vec3(.58,.42,.28)*pow(sat(dot(refl,normalize(vec3(.22,.85,-.35)))),26.)*snap;
    }
-   float fat=fbm(st*vec2(39.,92.)+steak*25.);
-   float marks=smoothstep(.57,.93,cos(174.53*st.x+.52*fat))*smoothstep(.36,1.,heat);
-   vec3 meat=mix(vec3(.93,.31,.16),vec3(.86,.14,.133),steak);
-   meat=mix(meat,vec3(1.,.76,.55),smoothstep(.59,.77,fat)*(.25+.7*steak));
-   meat=mix(meat,vec3(.68,.27,.078)*(.71+.67*fat),smoothstep(.08,1.1,heat));
-   meat*=1.-marks*.68;
-   meat=mix(meat,vec3(.23,.043,.018),groove*.89);
-   meat=mix(meat,vec3(.082,.064,.052),smoothstep(1.48,2.1,heat+fat*.14));
-   col=meat*(light+vec3(.38,.28,.22))*(.84+.28*noise(st*380.));
-   col+=vec3(.34,.24,.14)*pow(sat(dot(refl,normalize(vec3(.2,.8,-.4)))),16.)*(1.-marks);
  }else if(k==20){
    float bark=fbm(st*vec2(12.,68.))+.11*noise(st*231.);
    col=mix(vec3(.094,.06,.042),vec3(.45,.32,.21),smoothstep(.28,.78,bark))*light;

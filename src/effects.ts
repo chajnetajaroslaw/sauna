@@ -175,7 +175,13 @@ export class Effects {
     })
     if (this.smokePuffs.length > 260) this.smokePuffs.shift()
   }
-  emitSparks(pos: V, count: number, speed: number, ashRatio = 0) {
+  emitSparks(
+    pos: V,
+    count: number,
+    speed: number,
+    ashRatio = 0,
+    sizeScale = 1,
+  ) {
     for (let i = 0; i < count; i++) {
       const th = Math.random() * Math.PI * 2
       const up = 0.25 + Math.random() * 0.95
@@ -183,14 +189,23 @@ export class Effects {
       const ash = Math.random() < ashRatio
       this.sparks.push({
         pos: pos.clone(),
-        vel: new V(Math.cos(th) * sp, up * sp * (ash ? 0.25 : 0.85), Math.sin(th) * sp),
+        vel: new V(
+          Math.cos(th) * sp,
+          up * sp * (ash ? 0.25 : 0.85),
+          Math.sin(th) * sp,
+        ),
         age: 0,
-        life: ash ? 0.55 + Math.random() * 0.45 : 0.28 + Math.random() * 0.42,
-        size: ash ? 0.0055 + Math.random() * 0.005 : 0.004 + Math.random() * 0.0055,
+        life: ash
+          ? 0.6 + Math.random() * 0.45
+          : 0.34 + Math.random() * 0.46,
+        size:
+          (ash
+            ? 0.006 + Math.random() * 0.0055
+            : 0.0055 + Math.random() * 0.0065) * sizeScale,
         ash,
       })
     }
-    if (this.sparks.length > 120) this.sparks.splice(0, this.sparks.length - 120)
+    if (this.sparks.length > 160) this.sparks.splice(0, this.sparks.length - 160)
   }
   exhale(eye: V, direction: V, ring: boolean) {
     if (ring) {
@@ -616,7 +631,8 @@ export class Effects {
           s.fire * (1 - u) * 0.55,
         )
       }
-      if (s.doorOpen && s.ceilingSteam + s.mist > 0.02) {
+      if ((s.doorOpen || s.doorPuff > 0) && s.ceilingSteam + s.mist > 0.02) {
+        const puffScale = s.doorOpen ? 1 : clamp(s.doorPuff / 0.85) * 0.72
         add(
           entry + 0.39 * Math.sin(a) + drift,
           1.39 + 0.42 * Math.cos(a) + u * 0.96,
@@ -624,7 +640,7 @@ export class Effects {
           0.37 + 0.54 * u,
           0.34 + u * 0.52,
           -6,
-          (1 - u) * clamp((s.ceilingSteam + s.mist) * 0.42) * 0.65,
+          (1 - u) * clamp((s.ceilingSteam + s.mist) * 0.42) * 0.65 * puffScale,
         )
       }
     }

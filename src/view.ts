@@ -1,6 +1,11 @@
 import { windowGlass } from './glass'
 import { trails } from './trails'
 import { createBeerTexture, paintBeerBrand } from './beers'
+import {
+  createSpeakerTexture,
+  paintSpeakerTexture,
+  speakerSpot,
+} from './speaker'
 import { ground, waterline, yard } from './levels'
 import { lampRGB } from './model'
 import { createHands } from './hands'
@@ -22,6 +27,7 @@ import {
   dimensions,
   sky,
   clamp,
+  smooth,
   walkArea,
   type Config,
   type Sauna,
@@ -66,7 +72,15 @@ export function createView(
         'experience',
         'weatherFX',
       ],
-      samplers: ['cedar', 'land', 'grain', 'tracks', 'clearGlass', 'beerTex'],
+      samplers: [
+        'cedar',
+        'land',
+        'grain',
+        'tracks',
+        'clearGlass',
+        'beerTex',
+        'speakerTex',
+      ],
     },
   )
   m.backFaceCulling = false
@@ -91,10 +105,12 @@ export function createView(
   m.setTexture('grain', grain).setTexture('cedar', cedar)
   const prints = trails(scene, sound),
     glass = windowGlass(scene, c),
-    beerTex = createBeerTexture(scene, c.beerBrand)
+    beerTex = createBeerTexture(scene, c.beerBrand),
+    speakerTex = createSpeakerTexture(scene, c.speakerColor)
   m.setTexture('clearGlass', glass.texture)
   m.setTexture('tracks', prints.texture)
   m.setTexture('beerTex', beerTex)
+  m.setTexture('speakerTex', speakerTex)
   let land = yard(c.level),
     submersion = 0,
     knee = 0
@@ -140,6 +156,10 @@ export function createView(
         false
     knee = 0
     submersion = 0
+    smokeCamPitch = 0
+    smokeCamRoll = 0
+    cam.rotationQuaternion = null
+    cam.upVector.set(0, 1, 0)
     const { x, z } = floor.spawn
     cam.position.set(x, 1.44, z)
     cam.rotation.set(
@@ -160,6 +180,7 @@ export function createView(
     props.pot.dispose()
     props.snow.dispose()
     props.gear.dispose()
+    props.speaker.dispose()
     props.exterior.dispose()
     props.bottles.forEach((b) => b.mesh.dispose())
     for (const o of [props.firebox, props.flap, props.vent, props.room])
@@ -167,6 +188,7 @@ export function createView(
     for (const o of [props.bucket, props.ladle, props.hatch, props.log])
       o.dispose()
     paintBeerBrand(beerTex, c.beerBrand)
+    paintSpeakerTexture(speakerTex, c.speakerColor)
     props = furnish(c, m)
     effects.cloud = []
     effects.clearSmoke()
@@ -186,6 +208,10 @@ export function createView(
     const seats = dimensions(c).seats
     seat = index % seats.length
     const q = seats[seat]
+    smokeCamPitch = 0
+    smokeCamRoll = 0
+    cam.rotationQuaternion = null
+    cam.upVector.set(0, 1, 0)
     cam.position.set(q.x, q.height + 0.815, q.z)
     cam.rotation.set(0.19, q.yaw, 0)
   }
@@ -243,6 +269,31 @@ export function createView(
       far = Math.min(far, Math.max(a, b))
     }
     return near < far
+  }
+  function overTubStove() {
+    if (!s.outdoors || (!hands.active && (!pointer || drag))) return false
+    const dir = hands.active
+      ? cam.getDirection(V.Forward())
+      : lookRay(pointer!.x, pointer!.y)
+    const { stove } = land
+    const eye = cam.position
+    let near = 0,
+      far = Infinity
+    for (const [offset, d, half] of [
+      [stove.x - eye.x, dir.x, 0.4],
+      [0.54 - eye.y, dir.y, 0.48],
+      [stove.z - eye.z, dir.z, 0.44],
+    ]) {
+      if (Math.abs(d) < 0.00001) {
+        if (Math.abs(offset) > half) return false
+        continue
+      }
+      const a = (offset - half) / d,
+        b = (offset + half) / d
+      near = Math.max(near, Math.min(a, b))
+      far = Math.min(far, Math.max(a, b))
+    }
+    return near < far && near < 5.5
   }
   canvas.onpointerleave = () => {
     pointer = undefined
@@ -378,15 +429,18 @@ export function createView(
       direction: lookRay(e.clientX, e.clientY),
     }
     const { sx, sz, bx, bz } = dimensions(c)
+    const sp = speakerSpot(c)
     const hit = (x: number, y: number, z: number, r: number) =>
       V.Cross(ray.direction, new V(x, y, z).subtract(ray.origin)).length() <
         r && V.Dot(ray.direction, new V(x, y, z).subtract(ray.origin)) > 0
     tap(
-      hit(bx, 0.74, bz, 0.33)
-        ? 'bucket'
-        : hit(sx, 0.68, sz, 0.59)
-          ? 'stove'
-          : '',
+      c.speaker && hit(sp.x, sp.y + 0.055, sp.z, 0.2)
+        ? 'music'
+        : hit(bx, 0.74, bz, 0.33)
+          ? 'bucket'
+          : hit(sx, 0.68, sz, 0.59)
+            ? 'stove'
+            : '',
     )
   }
   canvas.onpointercancel = () => {
@@ -428,8 +482,10 @@ export function createView(
         dt = Math.min(0.12, (now - last) / 1000)
       last = now
       if (document.hidden) return
+      const pass = hands.doorPass
       // Restore an invalid position to the entry aisle while preserving the view.
       if (
+        !pass &&
         seat < 0 &&
         !s.bathing &&
         !floor.allowed(cam.position.x, cam.position.z, s.doorOpen)
@@ -457,7 +513,42 @@ export function createView(
           s.pace *
           ((keys.has('ShiftLeft') ? 1.98 : 1.24) * dt)) /
         Math.max(1, Math.hypot(x, z))
-      if ((x || z) && !s.paused) move(x * stride, z * stride)
+      let quickDoorAngle: number | null = null
+      let doorBob = 0
+      if (pass) {
+        if (!s.paused) pass.t += dt
+        const openF = smooth(pass.t / 0.28)
+        const closeF = 1 - smooth((pass.t - 0.68) / 0.36)
+        quickDoorAngle = -1.12 * openF * closeF
+        if (pass.t >= 0.22 && !pass.vented) {
+          pass.vented = true
+          s.quickDoorVent(c)
+          sound.burst(
+            1150,
+            0.42,
+            0.14 * clamp(s.ceilingSteam + s.mist + 0.2),
+          )
+        }
+        const u = smooth((pass.t - 0.12) / 0.68)
+        cam.position.x = pass.fromX + (pass.toX - pass.fromX) * u
+        cam.position.z = pass.fromZ + (pass.toZ - pass.fromZ) * u
+        doorBob = 0.022 * Math.sin(u * Math.PI * 2)
+        if (pass.t >= pass.dur) {
+          if (floor.allowed(pass.toX, pass.toZ, false)) {
+            cam.position.x = pass.toX
+            cam.position.z = pass.toZ
+          } else {
+            cam.position.x = floor.spawn.x
+            cam.position.z = floor.spawn.z
+          }
+          sound.tone(185, 0.16, 0.06, 0, false, 0.01, 95)
+          sound.burst(420, 0.12, 0.18)
+          hands.clearDoorPass()
+          quickDoorAngle = 0
+        }
+      } else if ((x || z) && !s.paused) {
+        move(x * stride, z * stride)
+      }
       cam.rotation.y += dt * axis('ArrowRight', 'ArrowLeft')
       cam.rotation.x = clamp(
         cam.rotation.x + dt * axis('ArrowDown', 'ArrowUp'),
@@ -492,39 +583,51 @@ export function createView(
             )
       p.y =
         head +
+        doorBob +
         (c.motion
           ? (s.swimming || s.bathing ? 0.033 : 0.004) * Math.sin(s.time * 1.94)
           : 0)
       if (s.cold > 0.38 && c.motion && !s.paused)
         p.y += Math.sin(s.time * 36) * 0.012 * (s.cold - 0.38)
-      // Subtle breathing focus & cough shake when smoking.
+      // Subtle breathing focus & cough shake when smoking, with strict horizon/roll guards.
       const st = hands.smokeState()
+      const coughingNow = c.motion && !s.paused && st.coughPulse > 0.015
       const targetPitch =
         c.motion && !s.paused
-          ? st.coughPulse * 0.062 - st.inhalePose * 0.012
+          ? st.coughPulse * 0.055 - st.inhalePose * 0.012
           : 0
-      const targetRoll =
-        c.motion && !s.paused
-          ? st.coughPulse * 0.028 * Math.sin(s.time * 29)
-          : 0
+      const targetRoll = coughingNow
+        ? clamp(st.coughPulse * 0.024 * Math.sin(s.time * 29), -0.028, 0.028)
+        : 0
+      const rollDt = coughingNow ? simDt : dt
       const nextPitch =
         smokeCamPitch +
-        (targetPitch - smokeCamPitch) * (1 - Math.exp(-simDt * 18))
-      const nextRoll =
+        (targetPitch - smokeCamPitch) * (1 - Math.exp(-rollDt * 18))
+      let nextRoll =
         smokeCamRoll +
-        (targetRoll - smokeCamRoll) * (1 - Math.exp(-simDt * 18))
-      cam.rotation.x = clamp(
-        cam.rotation.x + (nextPitch - smokeCamPitch),
-        -1.47,
-        1.47,
-      )
+        (targetRoll - smokeCamRoll) * (1 - Math.exp(-rollDt * 22))
+      if (!coughingNow && Math.abs(nextRoll) < 0.0008) nextRoll = 0
+      nextRoll = clamp(Number.isFinite(nextRoll) ? nextRoll : 0, -0.032, 0.032)
+      // Smart camera horizon & orientation guards (never allow diagonal/tilted lock or NaN).
+      cam.rotationQuaternion = null
+      cam.upVector.set(0, 1, 0)
+      if (!Number.isFinite(cam.rotation.x)) cam.rotation.x = 0
+      if (!Number.isFinite(cam.rotation.y)) cam.rotation.y = 0
+      const pitchDelta = Number.isFinite(nextPitch - smokeCamPitch)
+        ? nextPitch - smokeCamPitch
+        : 0
+      cam.rotation.x = clamp(cam.rotation.x + pitchDelta, -1.47, 1.47)
       cam.rotation.z = nextRoll
-      smokeCamPitch = nextPitch
+      smokeCamPitch = Number.isFinite(nextPitch) ? nextPitch : 0
       smokeCamRoll = nextRoll
       if (c.motion && !s.paused && st.coughPulse > 0.02) {
         p.y -= st.coughPulse * 0.024
       }
-      cam.fov = baseFov * (1 - (c.motion ? 0.026 * st.inhalePose : 0))
+      cam.fov = clamp(
+        baseFov * (1 - (c.motion ? 0.026 * st.inhalePose : 0)),
+        0.85,
+        1.55,
+      )
       const cover = prints.update(
         c,
         s,
@@ -549,13 +652,21 @@ export function createView(
           ),
         )
       props.exterior.visibility(
-        s.outdoors || s.doorOpen || Math.abs(props.entry.rotation.y) > 0.01,
+        s.outdoors ||
+          s.doorOpen ||
+          !!pass ||
+          Math.abs(props.entry.rotation.y) > 0.01,
         c.window && towardWindow,
         weather > 1,
       )
+      const musicActive =
+        !sound.muted &&
+        (sound.track >= 0 || !document.getElementById('video')?.hidden)
+      const musicEnergy = musicActive ? Math.max(0.38, c.music) : 0
+      props.speaker.update(s.time, musicEnergy)
       m.setVector4(
         'detail',
-        new Vector4(s.condensation, c.outsideQuality, 0, 0),
+        new Vector4(s.condensation, c.outsideQuality, musicActive ? 1 : 0, 0),
       )
       m.setVector3('lampRGB', new V(...lampRGB(c)))
         .setVector4('perfume', new Vector4(...tint, Math.sqrt(s.scent) * 0.83))
@@ -571,9 +682,15 @@ export function createView(
           'weatherFX',
           new Vector4(cover, gust, land.table.x, land.table.z),
         )
-      props.entry.rotation.y +=
-        (-1.54 * Number(s.doorOpen) - props.entry.rotation.y) *
-        (1 - Math.exp(-simDt * 8))
+      if (quickDoorAngle !== null) {
+        props.entry.rotation.y +=
+          (quickDoorAngle - props.entry.rotation.y) *
+          (1 - Math.exp(-simDt * 18))
+      } else {
+        props.entry.rotation.y +=
+          (-1.54 * Number(s.doorOpen) - props.entry.rotation.y) *
+          (1 - Math.exp(-simDt * 8))
+      }
       props.exterior.hatch.rotation.y +=
         (1.47 * Number(s.tubOpen) - props.exterior.hatch.rotation.y) *
         (1 - Math.exp(-simDt * 9))
@@ -677,6 +794,7 @@ export function createView(
       return engine.getFps()
     },
     overStove,
+    overTubStove,
     hands,
     stick,
     run,
@@ -691,6 +809,10 @@ export function createView(
     },
     get seat() {
       return seat
+    },
+    syncSpeaker() {
+      props.speaker.setVisible(c.speaker)
+      paintSpeakerTexture(speakerTex, c.speakerColor)
     },
   }
 }

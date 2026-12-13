@@ -1,5 +1,6 @@
 import { yard } from './levels'
 import { equipment } from './gear'
+import { buildSpeaker } from './speaker'
 import { lakeside } from './outside'
 import { Batch, V, Surface as S, pi } from './geometry'
 import { dimensions, type Config } from './model'
@@ -782,10 +783,12 @@ export function furnish(c: Config, m: Material) {
   const room = g.build('sauna', m)
   const exterior = lakeside(c, m)
   const gear = equipment(c, m, yard(c.level))
+  const speaker = buildSpeaker(c, m)
   return {
     entry,
     exterior,
     gear,
+    speaker,
     firebox,
     pot,
     snow,

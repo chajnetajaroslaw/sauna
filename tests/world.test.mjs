@@ -231,3 +231,26 @@ test('Realistic cold, open fire and suffocation can end a run. Disabling fatalit
     assert.ok(s.cold < 0.8)
   }
 })
+test('Quick door pass-through releases only a modest steam puff and config validates speaker & match options', () => {
+  const { s, c, advance } = session({
+    speaker: true,
+    speakerColor: 2,
+    compactPlayer: true,
+    requireMatches: true,
+  })
+  assert.equal(c.speaker, true)
+  assert.equal(c.speakerColor, 2)
+  assert.equal(c.compactPlayer, true)
+  assert.equal(c.requireMatches, true)
+  assert.equal(readConfig({ speakerColor: 99 }).speakerColor, 0)
+
+  s.ceilingSteam = 3
+  s.mist = 1
+  s.air = 85
+  s.quickDoorVent(c)
+  assert.ok(s.ceilingSteam > 2.3 && s.ceilingSteam < 2.9)
+  assert.ok(s.mist > 0.7 && s.mist < 0.95)
+  assert.ok(s.doorPuff > 0.5)
+  advance(1)
+  assert.equal(s.doorPuff, 0)
+})

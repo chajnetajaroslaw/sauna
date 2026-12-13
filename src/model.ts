@@ -35,6 +35,10 @@ export const defaults = {
   greenery: true,
   window: true,
   saunaGrate: false,
+  speaker: true,
+  speakerColor: 0,
+  compactPlayer: false,
+  requireMatches: false,
   beerBrand: 0,
   season: 0,
   hour: 15.05,
@@ -92,6 +96,7 @@ export function readConfig(data: any): Config {
     steamQuality: [0, 1, 2],
     outsideQuality: [0, 1, 2],
     aroma: [0, 1, 2, 3, 4, 5],
+    speakerColor: [0, 1, 2, 3],
     beerBrand: [0, 1],
     dose: [100, 200, 350],
     speed: [0, 1, 4, 12],
@@ -356,6 +361,7 @@ export class Sauna {
       this.progress++
   }
   doorOpen = false
+  doorPuff = 0
   hatchOpen = false
   tubOpen = false
   tubFuel = 0
@@ -441,6 +447,7 @@ export class Sauna {
     this.scent = clamp(total(this.aromas))
   }
   private surroundings(dt: number, c: Config, outdoor: number) {
+    if (this.doorPuff > 0) this.doorPuff = Math.max(0, this.doorPuff - dt)
     if (this.transfer) {
       this.transferAge += dt
       if (this.transfer === 'sauna') this.woodAge = 3.1 * this.transferAge
@@ -609,6 +616,17 @@ export class Sauna {
   amount = 0
   infusion = 0
   lastVapor = 0
+  /** Quick pass-through door vent: loses a modest puff of steam & warmth instead of airing the whole room. */
+  quickDoorVent(c: Config) {
+    const { outdoor } = sky(c)
+    this.ceilingSteam *= 0.86
+    this.mist *= 0.84
+    this.steam *= 0.85
+    this.vapour = Math.max(4, this.vapour * 0.9)
+    this.air += (outdoor - this.air) * 0.065
+    this.oxygen = Math.min(1, this.oxygen + 0.16)
+    this.doorPuff = 0.85
+  }
   get fireState() {
     if (this.lit) return this.fuel < 0.25 ? 'Dying down' : 'Burning'
     if (this.fuel > 0) return this.woodAge < 1.04 ? 'Loading' : 'Ready to light'
