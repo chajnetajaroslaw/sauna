@@ -229,6 +229,7 @@ export class Sound {
       stream.startSrc = startSrc
       stream.startGain = startGain
       stream.loopStartAt = loopAt
+      startSrc.start(now)
 
       if (loopBuf) {
         startGain.gain.setValueAtTime(1, loopAt)
@@ -250,7 +251,6 @@ export class Sound {
         stream.loopSrc = loopSrc
         stream.loopGain = loopGain
       }
-      startSrc.start(now)
     } else if (loopBuf) {
       const loopSrc = a.createBufferSource()
       const loopGain = a.createGain()
