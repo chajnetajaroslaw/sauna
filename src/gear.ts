@@ -174,7 +174,7 @@ export function equipment(
   const matchOutdoor = new V(table.x + 0.24, 0.884, table.z - 0.16)
   const homes: Record<Item, V> = {
     axe: new V(stump.x + 0.35, 0.24, stump.z + 0.18),
-    beer: new V(table.x - 0.4, 0.97, table.z),
+    beer: new V(table.x - 0.36, 0.97, table.z - 0.07),
     cigarette: new V(cigX, 0.909, cigZ - 0.01),
     matches: matchOutdoor,
     fan: new V(-w + 0.16, 1.53, rear + 1.12),

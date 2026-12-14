@@ -14,9 +14,13 @@ import {
   critStep,
   dampedStep,
   flowRate,
+  heightSpeed,
   splitLook,
   StreamPool,
   SplashPool,
+  HOVER_MIN,
+  HOVER_MAX,
+  HOVER_DEFAULT,
   PILE_HX,
   PILE_HZ,
   HIT_STONE,
@@ -49,7 +53,7 @@ export function createPourMode(d: PourDeps) {
     splash = new SplashPool(48)
   const u: Spring = { x: 0, v: 0 },
     w: Spring = { x: 0, v: 0 },
-    h: Spring = { x: 0.2, v: 0 },
+    h: Spring = { x: HOVER_DEFAULT, v: 0 },
     roll: Spring = { x: 0, v: 0 },
     lean: Spring = { x: 0, v: 0 },
     tilt: Spring = { x: 0, v: 0 },
@@ -57,7 +61,7 @@ export function createPourMode(d: PourDeps) {
   let pm = 0,
     tu = 0,
     tw = 0,
-    hover = 0.2,
+    hover = HOVER_DEFAULT,
     pressedAt = -1,
     emitAcc = 0,
     offLook = 0,
@@ -224,7 +228,8 @@ export function createPourMode(d: PourDeps) {
     dampedStep(tilt, tipping ? 1 : 0, 10, 0.7, dt)
     dampedStep(slosh, clamp(-(u.v * rx + w.v * rz) * 0.6, -0.3, 0.3), 14, 0.35, dt)
     // Emission at 90 Hz (30 Hz glugs at low flow), interpolated along the lip.
-    const Q = tipping ? flowRate(clamp(tilt.x, 0, 1.2), s.loaded, c.dose) : 0
+    const rate = heightSpeed(h.x) * c.ladlePourSpeed
+    const Q = tipping ? flowRate(clamp(tilt.x, 0, 1.2), s.loaded, c.dose, rate) : 0
     flow = Q
     if (Q > 0 && lipValid) {
       const glug = Q < 20,
@@ -310,8 +315,9 @@ export function createPourMode(d: PourDeps) {
       grip.position.y + (gy - grip.position.y) * pm,
       grip.position.z + (gz - grip.position.z) * pm,
     )
-    // Tip the cup forward on its pivot; water disc shrinks as it empties.
-    head.rotation.x = -0.34 - 1.25 * clamp(tilt.x, -0.2, 1.2) * pm
+    // Tip the cup forward on its pivot; higher pour height tips slightly deeper.
+    const extraTilt = clamp((heightSpeed(h.x) - 0.75) / 0.75) * 0.14
+    head.rotation.x = -0.34 - (1.2 + extraTilt) * clamp(tilt.x, -0.2, 1.2) * pm
     head.rotation.z = slosh.x * 0.3 * pm
     const fill = clamp(s.loaded / Math.max(1, c.dose))
     surface.setEnabled(fill > 0.02 && tilt.x < 0.55)
@@ -376,7 +382,7 @@ export function createPourMode(d: PourDeps) {
     add: (x: number, y: number, z: number, r: number, h: number, type: number, opacity: number) => void,
   ) {
     const ribbon = c.steamQuality >= 1
-    const r0 = 0.0035 + 0.007 * Math.sqrt(Math.min(1, flow / 78))
+    const r0 = 0.0035 + 0.007 * Math.sqrt(Math.min(1.4, flow / 98))
     for (let i = 0; i < pool.n; i++) {
       if (!pool.flags[i]) continue
       const v = Math.hypot(pool.vx[i], pool.vy[i], pool.vz[i])
@@ -427,10 +433,10 @@ export function createPourMode(d: PourDeps) {
       inside = false
       return tap
     },
-    /** Wheel adjusts hover height while pouring. */
-    adjust(sign: number) {
-      if (!inside || pressedAt < 0) return false
-      hover = clamp(hover + sign * 0.03, 0.12, 0.45)
+    /** Wheel adjusts hover height (and pour speed) while pouring or aiming at the stones. */
+    adjust(sign: number, holdingWater = false) {
+      if (!((inside && pressedAt >= 0) || (holdingWater && wants()))) return false
+      hover = clamp(hover + sign * 0.03, HOVER_MIN, HOVER_MAX)
       return true
     },
     /** E / quick pour or leaving the stove ends any steered pour. */
@@ -449,6 +455,18 @@ export function createPourMode(d: PourDeps) {
     },
     get poured() {
       return poured
+    },
+    get hover() {
+      return hover
+    },
+    get heightRatio() {
+      return clamp((hover - HOVER_MIN) / (HOVER_MAX - HOVER_MIN))
+    },
+    get speedScale() {
+      return heightSpeed(hover) * c.ladlePourSpeed
+    },
+    get flowRate() {
+      return flow
     },
   }
 }

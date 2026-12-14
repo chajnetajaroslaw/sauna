@@ -1857,7 +1857,7 @@ export function createHands(
         sz,
         0.59,
         'Pour ' + Math.round(s.loaded) + ' ml' +
-          (c.hints && pourMode.canSteer() ? ' · Click to pour all · Hold to steer' : ''),
+          (c.hints && pourMode.canSteer() ? ' · Click to pour all · Hold LMB to steer' : ''),
         () => command('pour'),
         2.1,
       )
@@ -2070,7 +2070,7 @@ export function createHands(
   }
   function adjust(sign: number) {
     if (!active || s.paused || s.incapacitated || !sign) return false
-    if (pourMode.adjust(sign)) return true
+    if (pourMode.adjust(sign, holding === 'water')) return true
     const hit = target()
     if (!hit?.adjust) return false
     hit.adjust(sign)
@@ -2472,10 +2472,23 @@ export function createHands(
   type Spot = ReturnType<typeof beerSpot>
   function clearSpot(p: Spot) {
     const { w, rear, sx, sz, bx, bz } = dimensions(c)
-    if (p.outdoors !== s.outdoors || surfaceAt(p.x, p.z).kind === 'lake') return false
+    const surf = surfaceAt(p.x, p.z)
+    if (p.outdoors !== s.outdoors || surf.kind === 'lake') return false
     if (!p.outdoors && (Math.abs(p.x) > w - 0.07 || p.z < rear + 0.07 || p.z > 1.93 ||
         (Math.abs(p.x - sx) < .57 && Math.abs(p.z - sz) < .56) ||
         Math.hypot(p.x - bx, p.z - bz) < .29)) return false
+    if (p.outdoors && surf.kind === 'table') {
+      const { table } = yard(c.level)
+      const dx = p.x - table.x,
+        dz = p.z - table.z
+      if (
+        (Math.abs(dx + 0.59) < 0.175 && Math.abs(dz - 0.18) < 0.13) || // first-aid kit
+        (Math.abs(dx - 0.025) < 0.415 && Math.abs(dz - 0.17) < 0.185) || // cutting board
+        Math.hypot(dx - 0.59, dz + 0.11) < 0.16 || // lantern
+        Math.hypot(dx + 0.36, dz + 0.07) < 0.08 // table beer bottle
+      )
+        return false
+    }
     return !s.placedBeers.some(b => Math.abs(b.y - p.y) < .3 && Math.hypot(b.x - p.x, b.z - p.z) < .09)
   }
   let preview: ReturnType<typeof bottlePreview> | undefined
@@ -3960,8 +3973,8 @@ export function createHands(
       return !s.loaded
         ? 'Ladle empty'
         : pourMode.flowing
-        ? 'Pouring · ' + Math.round(s.loaded) + ' ml left'
-        : 'Move to steer · Scroll for height · Release to stop'
+          ? 'Pouring · ' + Math.round(s.loaded) + ' ml left · Scroll for speed'
+          : 'Move to steer · Scroll height & speed · Release to stop'
     const hit = target()
     atDoor = hit?.go === quickDoor || hit?.go === closeDoor
     return (

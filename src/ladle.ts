@@ -33,13 +33,28 @@ const sm = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
-/** Pour rate in ml/s from cup tilt (0..1) and how full the ladle is. */
-export function flowRate(tilt: number, loaded: number, capacity: number) {
-  if (loaded <= 0 || capacity <= 0) return 0
+export const HOVER_MIN = 0.12,
+  HOVER_MAX = 0.45,
+  HOVER_DEFAULT = 0.24
+
+/**
+ * Pour speed multiplier from ladle hover height (0.12..0.45 m):
+ * lower is a gentler precision trickle (0.75x), higher pours faster (up to 1.5x).
+ */
+export function heightSpeed(hover: number) {
+  const h = Math.min(HOVER_MAX, Math.max(HOVER_MIN, hover))
+  if (h <= HOVER_DEFAULT)
+    return 0.75 + 0.25 * ((h - HOVER_MIN) / (HOVER_DEFAULT - HOVER_MIN))
+  return 1 + 0.5 * ((h - HOVER_DEFAULT) / (HOVER_MAX - HOVER_DEFAULT))
+}
+
+/** Pour rate in ml/s from cup tilt (0..1), how full the ladle is, and speed multiplier. */
+export function flowRate(tilt: number, loaded: number, capacity: number, speed = 1) {
+  if (loaded <= 0 || capacity <= 0 || speed <= 0) return 0
   const fill = Math.min(1, loaded / capacity),
     lip = 0.18 + 0.4 * (1 - fill)
-  // About 3.4 seconds of continuous steering for the standard 200 ml dose.
-  return 78 * sm(lip, 1, tilt) * (0.35 + 0.65 * Math.sqrt(fill))
+  // About 2.7 seconds of continuous steering for the standard 200 ml dose at 1x speed.
+  return 98 * speed * sm(lip, 1, tilt) * (0.35 + 0.65 * Math.sqrt(fill))
 }
 
 /** Half extents of the steerable area over the stone pile (metres). */

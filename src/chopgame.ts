@@ -809,9 +809,9 @@ export function createChopGame(o: {
     // First aid on the outdoor table.
     if (s.bleed > 0 || (s.woundSite && s.bandage < 0.35))
       add(
-        table.x - 0.42,
+        table.x - 0.59,
         0.96,
-        table.z + 0.12,
+        table.z + 0.18,
         0.26,
         bandaging >= 0 ? 'Wrapping…' : holding ? 'Bandage · free your hands (Q)' : 'Bandage wound · E',
         startBandage,

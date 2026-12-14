@@ -2361,3 +2361,95 @@ details.group[open] summary svg:last-child {
 #swing.chop.band {
   box-shadow: 0 0 0 1px #ffd99a, 0 0 12px #ffb65499;
 }
+#pourHud {
+  position: fixed;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  width: min(320px, 90vw);
+  padding: 8px 13px 7px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  transition: opacity 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+#pourHud[hidden] {
+  display: none;
+}
+#pourHud.ready {
+  opacity: 0.84;
+}
+#pourHud.pouring {
+  opacity: 1;
+  border-color: #9ad8f855;
+  box-shadow: 0 6px 24px #0e080440, 0 0 14px #7ac7f026;
+}
+.pourMeters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.pourMeter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pourLabel {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11px;
+  line-height: 1.1;
+  color: #fff3e2b8;
+}
+.pourLabel b {
+  font-weight: 680;
+  color: #fff6e8f0;
+  font-variant-numeric: tabular-nums;
+}
+.pourTrack {
+  height: 5px;
+  border-radius: 6px;
+  background: #140f0bc8;
+  border: 1px solid #fff3e320;
+  overflow: hidden;
+}
+#pourWaterFill,
+#pourHeightFill {
+  height: 100%;
+  border-radius: 6px;
+  transition: width 0.08s linear;
+}
+#pourWaterFill {
+  background: linear-gradient(90deg, #4b94c8, #9ad8f8 80%, #eef9ff);
+}
+#pourHud.pouring #pourWaterFill {
+  box-shadow: 0 0 10px #9ad8f888;
+}
+#pourHeightFill {
+  background: linear-gradient(90deg, #6baed6, #f5c06a 75%, #ff9944);
+}
+#pourHint {
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.15px;
+  text-align: center;
+  color: #fff3e2d4;
+  text-shadow: 0 1px 4px #0008;
+}
+@media (max-width: 680px), (pointer: coarse) {
+  #pourHud {
+    bottom: 136px;
+  }
+}
+.explore:has(#pourHud:not([hidden])) #toast {
+  bottom: 152px;
+}
+@media (max-width: 680px), (pointer: coarse) {
+  .explore:has(#pourHud:not([hidden])) #toast {
+    bottom: 206px;
+  }
+}

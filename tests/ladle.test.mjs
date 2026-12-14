@@ -1,10 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Sauna, defaults } from '../src/model.ts'
+import { Sauna, defaults, readConfig } from '../src/model.ts'
 import {
   critStep,
   dampedStep,
   flowRate,
+  heightSpeed,
+  HOVER_MIN,
+  HOVER_MAX,
+  HOVER_DEFAULT,
   splitLook,
   StoneGrid,
   StreamPool,
@@ -53,7 +57,7 @@ test('flowRate needs tilt, rises with tilt, full ladle spills sooner', () => {
   assert.ok(flowRate(0.35, 200, 200) > flowRate(0.35, 100, 200))
 })
 
-test('full tilt takes over three seconds at the default scoop size and conserves water', () => {
+test('full tilt pours steadily at the default scoop size and conserves water', () => {
   for (const hz of [20, 60, 144]) {
     const s = new Sauna()
     s.scoop(defaults)
@@ -62,9 +66,27 @@ test('full tilt takes over three seconds at the default scoop size and conserves
       sum += s.pourFrom(flowRate(1, s.loaded, defaults.dose) / hz)
       t += 1 / hz
     }
-    assert.ok(t > 3 && t < 3.8, 'seconds: ' + t)
+    assert.ok(t > 2.4 && t < 3.1, 'seconds: ' + t)
     assert.ok(Math.abs(sum - defaults.dose) < 1e-8)
   }
+})
+
+test('heightSpeed and ladlePourSpeed scale manual pour rate cleanly', () => {
+  assert.ok(Math.abs(heightSpeed(HOVER_MIN) - 0.75) < 1e-9)
+  assert.ok(Math.abs(heightSpeed(HOVER_DEFAULT) - 1) < 1e-9)
+  assert.ok(Math.abs(heightSpeed(HOVER_MAX) - 1.5) < 1e-9)
+  assert.equal(heightSpeed(0), heightSpeed(HOVER_MIN))
+  assert.equal(heightSpeed(2), heightSpeed(HOVER_MAX))
+  const low = flowRate(1, 200, 200, heightSpeed(HOVER_MIN))
+  const mid = flowRate(1, 200, 200, heightSpeed(HOVER_DEFAULT))
+  const high = flowRate(1, 200, 200, heightSpeed(HOVER_MAX))
+  assert.ok(low < mid && mid < high)
+  assert.ok(Math.abs(high / mid - 1.5) < 1e-9)
+  assert.equal(flowRate(1, 200, 200, 0), 0)
+  assert.equal(readConfig({}).ladlePourSpeed, 1)
+  assert.equal(readConfig({ ladlePourSpeed: 0.1 }).ladlePourSpeed, 0.5)
+  assert.equal(readConfig({ ladlePourSpeed: 9 }).ladlePourSpeed, 2.5)
+  assert.equal(readConfig({ ladlePourSpeed: 1.4 }).ladlePourSpeed, 1.4)
 })
 
 test('a partial pour only returns unused oil, local heat and wetness reset with the session', () => {

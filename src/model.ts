@@ -112,6 +112,8 @@ export const defaults = {
   /** Steer the ladle over the stones with the mouse; false = scripted pour. */
   ladleSteer: true,
   ladleSens: 1,
+  /** Manual pour speed multiplier (0.5..2.5). */
+  ladlePourSpeed: 1,
   // Body heat (A1). bodyModel false = legacy one-number warmth.
   bodyModel: true,
   bodyRate: 1,
@@ -206,6 +208,7 @@ export function readConfig(data: any): Config {
     ['music', 0, 1],
     ['sensitivity', 0.3, 1.9],
     ['ladleSens', 0.5, 2],
+    ['ladlePourSpeed', 0.5, 2.5],
     ['loylyBite', 0, 1.5],
     ['afterdrop', 0, 1.5],
     ['glow', 0, 1.5],

@@ -714,11 +714,12 @@ function contents(kind: string): [string, string] {
           title('Löyly') +
           sw('ladleSteer', 'Hold left mouse to steer the ladle') +
           (c.ladleSteer
-            ? range('ladleSens', 'Ladle steering speed', 0.5, 2, 0.05)
+            ? range('ladleSens', 'Ladle steering speed', 0.5, 2, 0.05) +
+              range('ladlePourSpeed', 'Manual pour speed', 0.5, 2.5, 0.05)
             : '') +
           desc(
             c.ladleSteer
-              ? 'Click, E or Space pours in one go. Near the stones, hold left mouse and move to pour slowly. Scroll to adjust height. Release to save the rest.'
+              ? 'Click, E or Space pours in one go. Near the stones, hold left mouse and move to steer manually. Scroll to raise or lower the ladle (higher pours faster, lower is gentler). Release to save the rest.'
               : 'Click, E or Space pours in one go. Mouse movement always controls your view.',
           ) +
           title('Beer brand') +
@@ -996,7 +997,7 @@ function contents(kind: string): [string, string] {
             'Food is on the outside table: tenderize & season steak with the wooden mallet, or score diagonal cuts on sausage (R takes it straight away). Toss onto either stove grate and flip with E. Pick up a cigarette and light it using matches (on the table or indoor log rack) or a lit stove before smoking.',
           ) +
           desc(
-            'E takes you through the cabin door. Q opens or closes it while you aim at it. Scroll over the bucket to choose a scoop size. At the stones, click to pour all or hold to steer.',
+            'E takes you through the cabin door. Q opens or closes it while you aim at it. Scroll over the bucket to choose a scoop size. At the stones, click to pour all or hold LMB to steer (scroll adjusts height and pour speed).',
           ) +
           detail(
             'timer',
@@ -2182,6 +2183,31 @@ view.run(
               : 'Bladder ' + pctBladder + '% · Press Z to unzip',
         )
       }
+      const pm = view.hands.pourMode
+      const holdingWater =
+        view.hands.holding === 'water' && s.loaded > 0 && c.ladleSteer
+      const pourActive = holdingWater && pm.active
+      const pourReady = holdingWater && !pm.active && c.hints && pm.canSteer()
+      const showPourHud = pourActive || pourReady
+      $('pourHud').hidden = !showPourHud
+      if (showPourHud) {
+        const cap = Math.max(1, c.dose)
+        const waterPct = clamp(s.loaded / cap) * 100
+        const hr = pm.heightRatio
+        const heightTag = hr < 0.28 ? 'Low' : hr > 0.72 ? 'High' : 'Mid'
+        $('pourHud').classList.toggle('pouring', pourActive)
+        $('pourHud').classList.toggle('ready', !pourActive)
+        $('pourWaterFill').style.width = waterPct.toFixed(1) + '%'
+        $('pourHeightFill').style.width = (12 + hr * 88).toFixed(1) + '%'
+        set('pourWater', Math.round(s.loaded) + ' ml')
+        set('pourRate', heightTag + ' · ' + Math.round(pm.speedScale * 100) + '%')
+        set(
+          'pourHint',
+          pourActive
+            ? 'Move to steer · Scroll height & speed · Release to stop'
+            : 'Hold LMB steer · Scroll height & speed · Click pour all',
+        )
+      }
       $('peeBtn').hidden =
         !c.peeEnabled || s.diving || (!ps.unzipped && !ps.active && s.bladder < 0.08)
       $('peeBtn').classList.toggle(
@@ -2366,6 +2392,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
 <div id="beerHud" hidden><div class="beerTrack"><div id="beerFill"></div></div><span id="beerHint"></span></div>
 <div id="peeHud" hidden><div class="peeTrack"><div id="peeFill"></div></div><span id="peeHint"></span></div>
+<div id="pourHud" class="glass" hidden><div class="pourMeters"><div class="pourMeter"><div class="pourLabel"><span>Ladle</span><b id="pourWater"></b></div><div class="pourTrack"><div id="pourWaterFill"></div></div></div><div class="pourMeter"><div class="pourLabel"><span>Height · Speed</span><b id="pourRate"></b></div><div class="pourTrack"><div id="pourHeightFill"></div></div></div></div><span id="pourHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
 <button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>

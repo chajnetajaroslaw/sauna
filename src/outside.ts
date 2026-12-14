@@ -295,15 +295,15 @@ export function lakeside(c: Config, m: Material) {
       box(tx + i * 0.64, 0.308, tz + j * 0.23, 0.085, 0.99, 0.085, wood)
   for (let i = -2; i <= 2; i++)
     box(tx, 0.83, tz + i * 0.14, 1.57, 0.087, 0.135, wood)
-  lantern(tx + 0.59, 1.03, tz - 0.08)
-  // First-aid box for chopping cuts: red tin, white cross on the lid.
+  lantern(tx + 0.59, 1.03, tz - 0.11)
+  // First-aid box for chopping cuts: red tin, white cross on the lid (left-front, clear of board & beer).
   {
     const from = g.vertices
-    box(tx - 0.42, 0.935, tz + 0.12, 0.27, 0.12, 0.18, S.Tint, 1, 0.012)
+    box(tx - 0.59, 0.935, tz + 0.18, 0.27, 0.12, 0.18, S.Tint, 1, 0.012)
     g.paint(from, [0.62, 0.05, 0.04])
     const cross = g.vertices
-    box(tx - 0.42, 0.9965, tz + 0.12, 0.11, 0.004, 0.032, S.Tint, 1, 0.001)
-    box(tx - 0.42, 0.9965, tz + 0.12, 0.032, 0.004, 0.11, S.Tint, 1, 0.001)
+    box(tx - 0.59, 0.9965, tz + 0.18, 0.11, 0.004, 0.032, S.Tint, 1, 0.001)
+    box(tx - 0.59, 0.9965, tz + 0.18, 0.032, 0.004, 0.11, S.Tint, 1, 0.001)
     g.paint(cross, [0.95, 0.93, 0.9])
   }
   // Coopered open-air tub, curved iron hoops, steps, heater and door.

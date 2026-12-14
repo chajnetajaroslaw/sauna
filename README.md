@@ -33,7 +33,7 @@ Press **E** to explore. At the cabin door, **E** passes through and **Q** opens 
 
 1. Start with **Add wood**, then choose **Light stove** once the log is inside. Hover over the stove or aim at it in Explore for live status.
 2. Watch the room and stone temperatures under **Stove**. Higher draft burns fuel faster. Ventilation clears steam and releases heat.
-3. Scroll over the bucket for 100, 200 or 350 ml and press **E** to scoop. Aim at the stones and click for an automatic pour. Hold left mouse nearby to steer a slower pour, scroll to change height and release to stop. Disable manual steering under **Settings → Löyly**.
+3. Scroll over the bucket for 100, 200 or 350 ml and press **E** to scoop. Aim at the stones and click for an automatic pour. Hold left mouse nearby to steer manually, scroll to adjust height and pour speed (higher pours faster, lower is gentler), and release to stop. Tune manual pour speed or disable manual steering under **Settings → Löyly**.
 4. For the session challenge, land three pours while the simulated air is 65–95 °C and the stones are at least 130 °C. These are game scoring values.
 5. The wood rack is on the wall beside the entrance. Carry a log to the firebox or try tossing it into the open hatch. A missed throw can be recovered from the floor.
 6. Essential oils stand on a tray on top of the wood rack. In Explore, take a bottle, aim at the bucket and interact: your hand reaches over the water and drips three drops that fall, land and swirl their colour in. Put it back with Q, take another and mix. Every ladle carries its share of the blend, the steam takes the blended tint and the room scent follows the mix. Refilling dilutes the blend. The Aroma panel offers quick bucket blends and a standard splash for every ladle.
