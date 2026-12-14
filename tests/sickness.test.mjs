@@ -152,21 +152,50 @@ test('opening the door or going outside during the warning cancels it', () => {
 })
 
 test('vomit gating: cooldown, immunity, early session, paused, incapacitated', () => {
-  const noVomit = (setup) => {
+  const noVomit = (setup, peeAroma = 1.5) => {
     const { c, s, sick } = nauseated()
+    s.aromas.pee = peeAroma
     setup({ c, s, sick })
     for (let t = 0; t < 12; t += 0.05) {
-      s.aromas.pee = 1.5
+      s.aromas.pee = peeAroma
       sick.nausea = Math.max(sick.nausea, 0.95)
       if (sick.step(0.05, c, s, P).vomit) return false
     }
     return true
   }
-  assert.equal(noVomit(({ sick }) => (sick.vomitCooldown = 45)), true, 'cooldown')
+  assert.equal(noVomit(({ sick }) => (sick.vomitCooldown = 45), 0.8), true, 'cooldown holds in moderate air')
   assert.equal(noVomit(({ sick }) => (sick.clock = 0)), true, 'first 20 s')
   assert.equal(noVomit(({ s }) => (s.paused = true)), true, 'paused')
   assert.equal(noVomit(({ s }) => (s.blackout = 5)), true, 'incapacitated')
   assert.equal(noVomit(() => {}), false, 'control: it does vomit')
+  // In very bad / toxic air, player auto-pukes again after a randomized moderate delay (~8-18 s, not too often)
+  {
+    const gaps = []
+    for (const seed of [7, 19, 41, 83, 127]) {
+      const m = mk()
+      const sick = new SickSystem(seeded(seed))
+      sick.clock = SAFE_START + 5
+      sick.nausea = 0.95
+      m.s.aromas.pee = 1.5
+      let firstAt = -1,
+        secondAt = -1
+      for (let t = 0; t < 30; t += 0.05) {
+        m.s.aromas.pee = 1.5
+        if (sick.step(0.05, m.c, m.s, P).vomit) {
+          if (firstAt < 0) firstAt = t
+          else {
+            secondAt = t
+            break
+          }
+        }
+      }
+      assert.ok(firstAt >= 0 && secondAt > firstAt, 'vomits a second time in very bad air')
+      const gap = secondAt - firstAt
+      assert.ok(gap >= 7 && gap <= 20, 'repeat auto-puke delay is moderate (~8-18 s): ' + gap.toFixed(2))
+      gaps.push(gap)
+    }
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) > 2.5, 'repeat delay varies randomly across runs: ' + gaps.map((g) => g.toFixed(1)).join(', '))
+  }
   // immunity slows the build-up to about 30 percent
   const build = (imm) => {
     const { c, s } = mk()
@@ -179,19 +208,79 @@ test('vomit gating: cooldown, immunity, early session, paused, incapacitated', (
   assert.ok(build(25) < build(0) * 0.5)
 })
 
-test('fighting it down (mode 2) cancels the warning about half the time', () => {
-  let wins = 0
-  for (let i = 0; i < 200; i++) {
-    const { c, s } = mk()
-    const sick = new SickSystem(seeded(i + 1))
-    sick.gag = 1
-    if (sick.fightDown(c)) wins++
+test('anti-puke QTE: hitting sweet spot cancels vomit, escalates difficulty, and drunkness shrinks the zone', () => {
+  const triggerQte = (sick, s, c) => {
+    sick.clock = SAFE_START + 5
+    sick.vomitCooldown = 0
+    sick.nausea = 1
+    s.aromas.pee = 1.5
+    let started = false
+    for (let i = 0; i < 60 && !started; i++) {
+      if (sick.step(0.05, c, s, P).gagStarted && sick.qteSnapshot().active) started = true
+    }
+    assert.ok(started, 'QTE starts on impending vomit')
+    return sick.qteSnapshot()
   }
-  assert.ok(wins > 70 && wins < 150, 'about 55%: ' + wins)
+
+  // 1. Sober hit inside sweet spot saves & escalates streak (zone gets narrower on next wave)
+  const { c, s } = mk()
+  const sick = new SickSystem(seeded(11))
+  const first = triggerQte(sick, s, c)
+  const width0 = first.hi - first.lo
+  assert.ok(width0 > 0.24, 'initial sober zone is fair: ' + width0)
+  // Step until cursor enters sweet spot, then press N
+  let hitWindow = false
+  for (let i = 0; i < 60; i++) {
+    if (sick.qteSnapshot().inZone) {
+      hitWindow = true
+      break
+    }
+    sick.step(0.02, c, s, P)
+  }
+  assert.ok(hitWindow, 'cursor sweeps into sweet spot')
+  assert.equal(sick.fightDown(c), true, 'tapping in zone swallows it down')
+  assert.equal(sick.gag, 0)
+  assert.equal(sick.gagStreak, 1)
+  assert.equal(sick.qteSnapshot().result, 'saved')
+
+  // Next gag in same bout has a tighter zone
+  const second = triggerQte(sick, s, c)
+  const width1 = second.hi - second.lo
+  assert.ok(width1 < width0 * 0.85, `streak shrinks zone: ${width1.toFixed(3)} < ${width0.toFixed(3)}`)
+
+  // 2. Missing outside the zone fails and triggers vomit shortly after
+  let outside = false
+  for (let i = 0; i < 60; i++) {
+    if (!sick.qteSnapshot().inZone) {
+      outside = true
+      break
+    }
+    sick.step(0.02, c, s, P)
+  }
+  assert.ok(outside)
+  assert.equal(sick.fightDown(c), false, 'tapping outside zone misses')
+  assert.equal(sick.qteSnapshot().result, 'missed')
+  let vomited = false
+  for (let i = 0; i < 20; i++) {
+    if (sick.step(0.02, c, s, P).vomit) vomited = true
+  }
+  assert.ok(vomited, 'missing QTE leads directly into vomit')
+  assert.equal(sick.gagStreak, 0, 'streak resets after vomiting')
+
+  // 3. Drunkness modifier shrinks the sweet-spot zone noticeably even on first try
+  const drunkRun = mk()
+  drunkRun.s.alcohol = 0.9
+  const drunkSick = new SickSystem(seeded(11))
+  const drunkQte = triggerQte(drunkSick, drunkRun.s, drunkRun.c)
+  const drunkWidth = drunkQte.hi - drunkQte.lo
+  assert.ok(drunkQte.impair > 0.5, 'impairment active when drunk')
+  assert.ok(drunkWidth < width0 * 0.78, `drunk shrinks zone: ${drunkWidth.toFixed(3)} < ${width0.toFixed(3)}`)
+
+  // 4. Mode 1 never allows fightDown
   const m1 = mk({ sicknessMode: 1 })
-  const sick = new SickSystem(seeded())
-  sick.gag = 1
-  assert.equal(sick.fightDown(m1.c), false)
+  const s1 = new SickSystem(seeded())
+  s1.gag = 1
+  assert.equal(s1.fightDown(m1.c), false)
 })
 
 test('kneeling smells heavy ingredients more than standing (exposure interplay)', () => {

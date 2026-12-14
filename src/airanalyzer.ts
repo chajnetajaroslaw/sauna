@@ -6,6 +6,7 @@ import {
   exposureOf,
   fogParams,
   ingredient,
+  OIL_SCORCH_TEMP,
   profile,
   type Family,
   type Profile,
@@ -198,7 +199,9 @@ export function analyzeAir(
     drink: 0.05 * inp.A * (1 + inp.H),
     heat: 0.02 * inp.H,
   }
-  const immMult = sick.immunity > 0 ? 0.3 : 1
+  const badAir = s.outdoors || c.immuneAir ? 0 : inp.U + 0.9 * inp.smoke
+  const toxic = clamp((badAir - 1.05) / 0.85)
+  const immMult = sick.immunity > 0 ? 0.3 + 0.55 * toxic : 1
   const riseRate =
     c.sicknessMode > 0
       ? sens *
@@ -394,8 +397,8 @@ export function analyzeAir(
   // 4. Stove & Löyly prediction
   const burnRem = s.lit ? s.burnSeconds(c.draft) : 0
   const stoveDetail =
-    s.stones > 170
-      ? `Stones ${Math.round(s.stones)}°C · oils scorch >170°C`
+    s.stones > OIL_SCORCH_TEMP
+      ? `Stones ${Math.round(s.stones)}°C · oils scorch >${OIL_SCORCH_TEMP}°C`
       : s.stones >= 100
         ? `Stones ${Math.round(s.stones)}°C · ready for löyly`
         : `Stones ${Math.round(s.stones)}°C · warming up`
@@ -404,7 +407,7 @@ export function analyzeAir(
     label: s.lit ? 'Fuel burn' : 'Stove',
     value: s.lit ? formatEta(burnRem) : s.fireState,
     detail: stoveDetail,
-    tone: s.stones > 170 ? 'warn' : s.lit && burnRem < 25 ? 'warn' : 'info',
+    tone: s.stones > OIL_SCORCH_TEMP ? 'warn' : s.lit && burnRem < 25 ? 'warn' : 'info',
   })
 
   return {

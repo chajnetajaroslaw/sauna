@@ -745,6 +745,7 @@ function experienceCards() {
     '<div class="expGrid">' +
     card('fun', Flame, 'fun') +
     card('clean', Sparkles, 'clean') +
+    card('realistic', Mountain, 'realistic') +
     card('sandbox', Zap, 'sandbox') +
     '</div>'
   )
@@ -782,7 +783,7 @@ function difficulty(full: boolean) {
           'Customize',
           Shield,
           title('Resources') +
-            choose('woodSupply', ['Endless', 'Stocked rack', 'Split your own'], undefined, 3) +
+            choose('woodSupply', ['Endless', 'Stocked pile', 'Split all', 'Stocked · split'], undefined, 2) +
             hint('Stocked: every log burns away; restock from the woodpile outside.') +
             choose('waterSupply', ['Tap water', 'Gather & melt'], undefined, 2) +
             swh('hunger', 'Hunger', 'Cook and eat to stay fed.') +
@@ -1029,7 +1030,7 @@ function contents(kind: string): [string, string] {
           `</div>` +
           cat(
             'modes',
-            setItem('peaceful fun relax pure clean sandbox chaos absurd fire suffocate die mode preset experience', experienceCards()) +
+            setItem('peaceful fun relax pure clean realistic survival sandbox chaos absurd fire suffocate die mode preset experience', experienceCards()) +
               setItem('difficulty relaxed normal realistic hardcore preset custom wood water hunger fire air hazard fatal drown', difficulty(true)),
           ) +
           cat(
@@ -2978,6 +2979,13 @@ function bodyFrame(dt: number) {
     if (ev.kind === 'shock') impactAt = s.time
     if (ev.kind === 'wave') bodyHud.wave(ev.value, c)
     else if (ev.kind === 'slip') bodyHud.toast('Slipped on the wet floor', 'warn')
+    else if (ev.kind === 'scorch' && c.guideLevel > 0) {
+      const msg =
+        c.guideLevel >= 2
+          ? `Oil scorched into tar (${Math.round(ev.temp)}°C) · Cool stones with plain water, lower draft, or use snow`
+          : `Oil scorched into tar (${Math.round(ev.temp)}°C) · Cool stones below 220°C`
+      toast(msg)
+    }
     else if (ev.kind === 'iceDip' && c.progression) {
       progress.iceDips++
       for (const m of claimMilestones(progress)) bodyHud.toast(m, 'gold')
@@ -3329,6 +3337,43 @@ view.run(
               : 'Puking… · Stomach cleared · Press K to stop',
         )
       }
+      // Optional Hold-It-Down Anti-Puke QTE Bar (escalates with streak & drunkness)
+      const qte = sk.qte
+      const gHud = $('gagHud')
+      gHud.hidden = !qte.visible
+      if (qte.visible) {
+        gHud.classList.toggle('inZone', qte.inZone)
+        gHud.classList.toggle('saved', !qte.active && qte.result === 'saved')
+        gHud.classList.toggle('missed', !qte.active && qte.result === 'missed')
+        gHud.classList.toggle('drunk', qte.impair > 0.15)
+        $('gagZone').style.left = (qte.lo * 100).toFixed(2) + '%'
+        $('gagZone').style.width = ((qte.hi - qte.lo) * 100).toFixed(2) + '%'
+        $('gagCursor').style.left = (qte.cursor * 100).toFixed(2) + '%'
+        $('gagTimerFill').style.transform = `scaleX(${qte.remaining.toFixed(4)})`
+        set(
+          'gagTitle',
+          !qte.active && qte.result === 'saved'
+            ? 'Swallowed it down!'
+            : !qte.active && qte.result === 'missed'
+              ? 'Missed… losing it!'
+              : qte.inZone
+                ? 'NOW · Tap N!'
+                : 'Hold it down',
+        )
+        const badges: string[] = []
+        if (qte.streak > 0) badges.push(`<i class="gBadge streak">×${qte.streak + 1} Harder</i>`)
+        if (qte.impair > 0.15) badges.push(`<i class="gBadge drunk">Drunk</i>`)
+        const badgeHtml = badges.join('')
+        if ($('gagBadges').innerHTML !== badgeHtml) $('gagBadges').innerHTML = badgeHtml
+        set(
+          'gagSub',
+          !qte.active
+            ? qte.result === 'saved'
+              ? 'Next wave will be tighter · get fresh air'
+              : 'Stepping outside or opening the door cancels it'
+            : 'Tap N (or click bar) in the glow · ignore to puke',
+        )
+      }
       // Fire extinguisher gauge HUD when held
       const holdingExt = view.hands.holding === 'extinguisher'
       $('extHud').hidden = !holdingExt
@@ -3652,6 +3697,18 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="beerHud" hidden><div class="beerTrack"><div id="beerFill"></div></div><span id="beerHint"></span></div>
 <div id="peeHud" hidden><div class="peeTrack"><div id="peeFill"></div></div><span id="peeHint"></span></div>
 <div id="vomitHud" hidden><div class="vomitTrack"><div id="vomitFill"></div></div><span id="vomitHint"></span></div>
+<div id="gagHud" class="glass" hidden>
+  <div class="gagHead">
+    <div class="gagTitleWrap"><kbd>N</kbd><strong id="gagTitle">Hold it down</strong></div>
+    <div id="gagBadges"></div>
+  </div>
+  <div class="gagTrack">
+    <div id="gagZone"><i></i></div>
+    <div id="gagCursor"></div>
+  </div>
+  <div class="gagTimerTrack"><div id="gagTimerFill"></div></div>
+  <span id="gagSub">Tap N (or click bar) in the glow · ignore to puke</span>
+</div>
 <div id="extHud" hidden><div class="extTrack"><div id="extFill"></div></div><span id="extHint"></span></div>
 <div id="breathHud" class="glass" hidden>
   <div class="breathVisual">
@@ -3782,6 +3839,11 @@ $('breathHud').onpointerdown = (e) => {
 $('breathHud').onpointerup = $('breathHud').onpointercancel = (e) => {
   e.stopPropagation()
   view.breathUp()
+}
+$('gagHud').onpointerdown = (e) => {
+  e.stopPropagation()
+  sound.start()
+  view.fightGag()
 }
 $('guideHud').addEventListener('click', (e) => {
   const el = e.target as HTMLElement

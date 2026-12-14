@@ -1,6 +1,7 @@
 // Context-aware sauna procedure guide & exit-timing advisor (pure, no DOM/Babylon).
 // Playful, clear, and genuinely educative — supports toggleable helper levels:
 //   0 = Off, 1 = Subtle live pill + exit badge, 2 = Full step-by-step checklist + sauna science tips.
+import { OIL_SCORCH_TEMP } from './infusions.ts'
 import { clamp, sky, type Config, type Sauna } from './model.ts'
 import { scenarios } from './scenarios.ts'
 
@@ -359,6 +360,21 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
     return { level, exit, steps, tip, urgent: false,
       headline: 'Snow ritual',
       subtext: 'Let the mist gather overhead. Wave a towel or fan to draw it down over the benches.' }
+  }
+
+  if (!s.outdoors && c.aromaHeatResponse && s.lastScorchAt >= 0 && s.time - s.lastScorchAt < 12) {
+    return {
+      level,
+      exit,
+      steps,
+      urgent: false,
+      headline: `Oil scorched into tar (${Math.round(s.stones)}°C)`,
+      subtext:
+        level >= 2
+          ? `Stones above ${OIL_SCORCH_TEMP}°C burn essential oils. Cool stones with a splash of plain water first, lower the draft, or use snow.`
+          : `Stones above ${OIL_SCORCH_TEMP}°C scorch oil — cool with plain water or lower the draft.`,
+      tip: `Essential oils bloom cleanly with plain water between 110–${OIL_SCORCH_TEMP}°C (no snow needed); above ${OIL_SCORCH_TEMP}°C they burn into acrid tar.`,
+    }
   }
 
   if (inp.stainsCount > 0.08 && c.vomitCleanup && !s.outdoors) {

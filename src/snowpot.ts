@@ -125,9 +125,14 @@ export class SnowPot {
   infuse(id: string, amount: number) {
     if (!this.volume || amount <= 0 || (id !== 'beer' && ingredient(id)?.kind !== 'oil'))
       return false
-    const n = Math.min(amount, 9 - total(this.mix))
-    if (n <= 0) return false
-    this.mix[id] = (this.mix[id] || 0) + n
+    const cap = 24
+    const cur = total(this.mix)
+    const addAmt = Math.min(amount, cap)
+    if (cur + addAmt > cap && cur > 0) {
+      const scale = Math.max(0, cap - addAmt) / cur
+      for (const k of Object.keys(this.mix)) this.mix[k] *= scale
+    }
+    this.mix[id] = (this.mix[id] || 0) + addAmt
     return true
   }
   draw(ml: number) {

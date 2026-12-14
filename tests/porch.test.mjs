@@ -208,6 +208,25 @@ test('Scooping outdoor yellow snow infuses snow bucket with pee and packs pee sn
   assert.ok((pot.heldBall?.mix.pine || 0) > 0.9)
 })
 
+test('Snow bucket accepts multiple distinct aromas and rebalances cleanly above cap', () => {
+  const pot = new SnowPot()
+  pot.location = 'held'
+  pot.collect(450)
+  for (const id of ['pine', 'eucalyptus', 'citrus', 'lavender', 'birch']) {
+    assert.equal(pot.infuse(id, 3), true, 'infuse ' + id)
+  }
+  assert.equal(pot.mix.pine, 3)
+  assert.equal(pot.mix.eucalyptus, 3)
+  assert.equal(pot.mix.citrus, 3)
+  assert.equal(pot.mix.lavender, 3)
+  assert.equal(pot.mix.birch, 3)
+  // Adding even more beyond the 24-drop cap still blends new aromas in by rebalancing
+  for (let i = 0; i < 4; i++) assert.equal(pot.infuse('menthol', 3), true)
+  assert.equal(pot.infuse('juniper', 3), true)
+  assert.ok((pot.mix.juniper || 0) > 2.5, 'new aroma enters blend even at cap')
+  assert.ok((pot.mix.pine || 0) > 0, 'earlier aromas remain in blend')
+})
+
 test('Ritual fog builds over time, cools stones and never scorches or reuses ladle oil', () => {
   for (const fps of [20, 60, 144]) {
     const c = readConfig({ aromaHeatResponse: true, vent: 0.1 })

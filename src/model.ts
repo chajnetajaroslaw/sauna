@@ -64,6 +64,7 @@ export type BodyEvent =
   | { kind: 'shock'; value: number }
   | { kind: 'iceDip'; temp: number }
   | { kind: 'slip' }
+  | { kind: 'scorch'; temp: number }
 export const defaults = {
   width: 4.4,
   depth: 4,
@@ -275,7 +276,7 @@ export function readConfig(data: any): Config {
     bodyRate: [0.8, 1, 1.25],
     progressRate: [0.5, 1, 2],
     difficulty: [0, 1, 2, 3, 4],
-    woodSupply: [0, 1, 2],
+    woodSupply: [0, 1, 2, 3],
     waterSupply: [0, 1],
     chopInjury: [0, 1, 2],
     chopDifficulty: [0, 1, 2],
@@ -613,7 +614,7 @@ export class Sauna {
     this.adapt = adapt
     this.scenario = c.scenario
     this.water = rules(c).gatherWater ? 0 : 2000
-    if (rules(c).stockedRack) this.rack = 23
+    if (rules(c).prefilledRack) this.rack = 23
     this.rounds = rules(c).mustSplit ? 10 : 99
   }
   /** Open (or worsen) a wound from the axe. */
@@ -825,6 +826,9 @@ export class Sauna {
   recoveryTime = 0
   /** Round detection for adaptation (A3). */
   tracker = newTracker()
+  /** Timestamp of the most recent oil-scorching pour (for optional guide tips). */
+  lastScorchAt = -99
+  private scorchNoticeAt = -99
   /** Finished rounds and body moments for the app to celebrate. Drain each frame. */
   events: BodyEvent[] = []
   /** Pending löyly waves on their way to the head. */
@@ -2131,10 +2135,19 @@ export class Sauna {
       // Each additive perfumes the air in proportion to its share of the pour.
       const gain = (stoneBoil / 170) * this.strength(this.pourMix)
       if (c.aromaHeatResponse) {
-        // Hot stones bloom the oil; overheated ones scorch part of it into tar.
+        // Hot stones bloom the oil; overheated ones (>220 C) scorch part of it into tar.
         const { out, tar } = pourYield(this.pourMix, gain, this.stones)
         addMix(this.aromas, out)
-        if (tar > 0) this.aromas.tar = Math.min(1.4, (this.aromas.tar || 0) + tar)
+        if (tar > 0) {
+          this.aromas.tar = Math.min(1.4, (this.aromas.tar || 0) + tar)
+          if (tar > 0.002) {
+            this.lastScorchAt = this.time
+            if (this.time - this.scorchNoticeAt >= 12) {
+              this.scorchNoticeAt = this.time
+              this.events.push({ kind: 'scorch', temp: this.stones })
+            }
+          }
+        }
       } else addMix(this.aromas, this.pourMix, gain / carried)
     }
     if (c.woodMemory && (this.scentInterval += dt) >= 1) {

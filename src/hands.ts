@@ -1692,8 +1692,19 @@ export function createHands(
           }
         }
       } else if (pot.volume && oil()) {
-        add(p.x, p.y, p.z, 0.215, 'Infuse ' + pot.stage.toLowerCase() + ' · ' + ingredient(oil())?.name,
-          () => startDose(true), 1.95)
+        const oilName = ingredient(oil())?.name
+        const existing = describe(pot.mix)
+        add(
+          p.x,
+          p.y,
+          p.z,
+          0.215,
+          existing
+            ? 'Blend ' + oilName + ' into ' + pot.stage.toLowerCase() + ' · ' + existing
+            : 'Infuse ' + pot.stage.toLowerCase() + ' · ' + oilName,
+          () => startDose(true),
+          1.95,
+        )
       } else if (pot.volume && holding === 'beer' && rightBeer.opened && rightBeer.level > 0.004) {
         add(p.x, p.y, p.z, 0.215, 'Add a splash of beer to snow bucket', () => {
           const amount = Math.min(0.1, rightBeer.level)
@@ -4297,7 +4308,7 @@ export function createHands(
       if (dosing > 2.45) {
         dosing = -1
         const blend = describe(dosePot ? s.pot.mix : s.bucketMix, true)
-        if (blend) announce('Bucket · ' + blend)
+        if (blend) announce((dosePot ? 'Snow bucket · ' : 'Bucket · ') + blend)
       }
     } else reach.scaleInPlace(Math.exp(-dt * 5))
     grip.position.set(

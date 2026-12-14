@@ -116,7 +116,7 @@ const hardcore: DifficultyKeys = {
 }
 export const presets = [relaxed, normal, realistic, hardcore] as const
 
-export type ExperienceId = 'clean' | 'fun' | 'sandbox'
+export type ExperienceId = 'clean' | 'fun' | 'realistic' | 'sandbox'
 
 export type ExperiencePreset = {
   id: ExperienceId
@@ -134,13 +134,23 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
   fun: {
     id: 'fun',
     name: 'Fun',
-    blurb: 'Endless supplies, hot stove sparks, beer and mishaps. No fatal hazards.',
+    blurb: 'Endless supplies, hot stove sparks, beer and bodily mishaps. No fatal hazards.',
     rebuild: true,
     patch: {
       ...relaxed,
-      fireRisk: true, fireSpread: true, airRisk: true,
-      manualVomit: true, peeEnabled: true, fartEnabled: true, immuneSmoke: false, immuneAir: false,
-      saunaBeer: true, saunaCigarettes: false, saunaGrate: false, vomitCleanup: true,
+      fireRisk: true,
+      fireSpread: true,
+      airRisk: true,
+      manualVomit: true,
+      vomitStomachLimit: false,
+      peeEnabled: true,
+      fartEnabled: true,
+      immuneSmoke: false,
+      immuneAir: false,
+      saunaBeer: true,
+      saunaCigarettes: false,
+      saunaGrate: false,
+      vomitCleanup: true,
       aromaHeatResponse: true,
     },
   },
@@ -168,13 +178,36 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
       vomitCleanup: false,
     },
   },
+  realistic: {
+    id: 'realistic',
+    name: 'Realistic',
+    blurb: 'Start empty-handed: split wood, melt snow, light with matches, eat and survive real heat, cold & air.',
+    rebuild: true,
+    patch: {
+      ...realistic,
+      fireSpread: true,
+      aromaHeatResponse: true,
+      manualVomit: true,
+      vomitStomachLimit: true,
+      peeEnabled: true,
+      fartEnabled: true,
+      immuneSmoke: false,
+      immuneAir: false,
+      vomitCleanup: true,
+      saunaBeer: false,
+      saunaCigarettes: false,
+      saunaGrate: false,
+    },
+  },
   sandbox: {
     id: 'sandbox',
     name: 'Mad Sandbox',
-    blurb: 'Endless supplies + every absurd hazard: fire, suffocation, death, peeing, puking, beer & smokes.',
+    blurb: 'Stocked finite wood rack (chop to restock), matches required + every hazard: fire, suffocation, death, peeing, puking, beer & smokes.',
     rebuild: true,
     patch: {
       ...relaxed,
+      woodSupply: 3,
+      requireMatches: true,
       exposureRisk: true,
       fireSpread: true,
       aromaHeatResponse: true,
@@ -185,9 +218,10 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
       fatalRisk: true,
       drownRisk: true,
       chopInjury: 2,
-      chopDifficulty: 0,
+      chopDifficulty: 1,
       sicknessMode: 2,
       manualVomit: true,
+      vomitStomachLimit: false,
       peeEnabled: true,
       fartEnabled: true,
       immuneSmoke: false,
@@ -254,7 +288,9 @@ export function rules(c: Config) {
   return {
     /** The rack depletes; endless wood otherwise. */
     finiteWood: c.woodSupply > 0,
-    /** Rack starts stocked; refill from the outdoor woodpile. */
+    /** Rack starts stocked with 23 logs (either refillable from pile or must chop when empty). */
+    prefilledRack: c.woodSupply === 1 || c.woodSupply === 3,
+    /** Rack starts stocked; refill from the outdoor woodpile without chopping. */
     stockedRack: c.woodSupply === 1,
     /** Rack starts empty; only splitting refills it. */
     mustSplit: c.woodSupply === 2,

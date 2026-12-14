@@ -45,7 +45,7 @@ export type Ingredient = {
   decay: number
   /** 0..1 how much it stratifies to the ceiling (hot air) rather than lingering low */
   lift: number
-  /** bloom: yield boost on hot stones. scorch: fraction pyrolysed to tar above 170 C. */
+  /** bloom: yield boost on hot stones. scorch: fraction pyrolysed to tar above OIL_SCORCH_TEMP (220 C). */
   heat: { bloom: number; scorch: number }
   fx: FxStyle
   /** Relative particle emit rate */
@@ -203,10 +203,12 @@ export function describe(m: Mix, percent = false) {
   if (!list.length) return ''
   const recipe = recipeOf(m)?.name
   if (list.length === 1) return list[0].name
-  return (recipe ? recipe + ': ' : '') + list
-    .slice(0, 3)
+  const shown = list
+    .slice(0, 4)
     .map((s) => s.name + (percent ? ' ' + Math.round(s.share * 100) + '%' : ''))
     .join(' + ')
+  const extra = list.length > 4 ? ` +${list.length - 4}` : ''
+  return (recipe ? recipe + ': ' : '') + shown + extra
 }
 export function dominant(m: Mix) {
   const top = shares(m)[0]
@@ -242,10 +244,14 @@ export function decayMix(
   }
 }
 
+/** Stone temperature (°C) above which direct water+oil pours begin scorching into tar. */
+export const OIL_SCORCH_TEMP = 220
+
 /**
  * Per-ingredient yield of one boiled pour. `gain` is the scalar the old model
- * added in proportion to each share. Hot stones bloom the oil, overheated
- * stones scorch part of it into tar. Mass never exceeds gain*(1+bloom).
+ * added in proportion to each share. Hot stones bloom the oil cleanly up to
+ * OIL_SCORCH_TEMP (220 °C); genuinely overheated stones scorch part of it into tar.
+ * Mass never exceeds gain*(1+bloom).
  */
 export function pourYield(
   pour: Mix,
@@ -261,9 +267,9 @@ export function pourYield(
     const ing = ingredient(id)
     let g = (gain * n) / sum
     if (heatResponse && ing) {
-      g *= 1 + ing.heat.bloom * clamp01((stones - 110) / 60)
-      if (stones > 170) {
-        const pyro = ing.heat.scorch * clamp01((stones - 170) / 60)
+      g *= 1 + ing.heat.bloom * clamp01((stones - 110) / 80)
+      if (stones > OIL_SCORCH_TEMP) {
+        const pyro = ing.heat.scorch * clamp01((stones - OIL_SCORCH_TEMP) / 65)
         tar += g * pyro * 0.6
         g *= 1 - pyro
       }

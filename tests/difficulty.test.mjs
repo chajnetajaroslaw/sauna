@@ -80,7 +80,15 @@ test('Experience presets configure Pure Relax and Mad Sandbox cleanly', () => {
   const mad = { ...defaults }
   applyExperience(mad, 'sandbox')
   assert.equal(matchExperience(mad), 'sandbox')
-  assert.equal(mad.woodSupply, 0)
+  assert.equal(mad.woodSupply, 3)
+  assert.equal(mad.requireMatches, true)
+  assert.equal(rules(mad).prefilledRack, true)
+  assert.equal(rules(mad).finiteWood, true)
+  assert.equal(rules(mad).stockedRack, false)
+  const madSauna = new Sauna()
+  madSauna.start(mad)
+  assert.equal(madSauna.rack, 23, 'Mad Sandbox starts with prefilled rack')
+  assert.equal(madSauna.carryFromPile(mad), 0, 'Mad Sandbox requires chopping when rack depletes')
   assert.equal(mad.waterSupply, 0)
   assert.equal(mad.peeEnabled, true)
   assert.equal(mad.manualVomit, true)
@@ -92,6 +100,17 @@ test('Experience presets configure Pure Relax and Mad Sandbox cleanly', () => {
   assert.equal(mad.saunaBeer, true)
   assert.equal(mad.saunaCigarettes, true)
   assert.equal(mad.saunaGrate, false)
+
+  const realExp = { ...defaults }
+  applyExperience(realExp, 'realistic')
+  assert.equal(matchExperience(realExp), 'realistic')
+  assert.equal(realExp.woodSupply, 2)
+  assert.equal(realExp.waterSupply, 1)
+  assert.equal(realExp.hunger, true)
+  assert.equal(realExp.requireMatches, true)
+  assert.equal(realExp.fatalRisk, true)
+  assert.equal(realExp.vomitStomachLimit, true)
+  assert.equal(realExp.saunaBeer, false)
 
   const fun = { ...defaults, saunaGrate: true }
   applyExperience(fun, 'fun')

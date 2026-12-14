@@ -103,35 +103,40 @@ test('decayMix: citrus fades faster than lavender and tiny amounts are pruned', 
   assert.ok(Math.abs(old.citrus - Math.exp(-0.3)) < 1e-12, 'per-ingredient off = old uniform rate')
 })
 
-test('heat response: scorch above 170 C makes tar, cold stones convert nothing', () => {
+test('heat response: oils bloom cleanly up to 220 C and scorch above 220 C into tar', () => {
   const pour = { citrus: 1, pine: 1 }
   const cold = pourYield(pour, 1, 100)
   assert.equal(cold.tar, 0)
   assert.ok(Math.abs(total(cold.out) - 1) < 1e-12, 'below 110 C no bloom either')
-  const warm = pourYield(pour, 1, 140)
-  assert.equal(warm.tar, 0)
+  const warm = pourYield(pour, 1, 210)
+  assert.equal(warm.tar, 0, 'normal hot stones (210 C) bloom oil without scorching into tar')
   assert.ok(total(warm.out) > 1 && total(warm.out) <= 1 * (1 + 0.5), 'bloom, bounded by gain*(1+bloom)')
-  const hot = pourYield(pour, 1, 230)
+  const hot = pourYield(pour, 1, 275)
   assert.ok(hot.tar > 0.1)
   assert.ok(total(hot.out) < total(warm.out), 'oil lost to tar')
   assert.ok(total(hot.out) + hot.tar <= 1 * 1.5 + 1e-9, 'mass never exceeds gain*(1+bloom)')
-  assert.equal(pourYield(pour, 1, 230, false).tar, 0, 'heat response off')
+  assert.equal(pourYield(pour, 1, 275, false).tar, 0, 'heat response off')
   assert.deepEqual(pourYield(pour, 1, 120, false).out, { citrus: 0.5, pine: 0.5 })
 })
 
-test('Sauna: overheated stones put tar in the air, and the toggle disables it', () => {
-  const run = (c) => {
+test('Sauna: overheated stones (>220 C) put tar in the air and emit scorch event, toggle disables it', () => {
+  const run = (c, stones = 275) => {
     const s = new Sauna()
     s.start(c)
-    s.stones = 230
+    s.stones = stones
     s.pourMix = { citrus: 2, pine: 2 }
     s.film = 100
     s.step(1 / 60, c)
     return s
   }
-  // Whole-pile film initialization must still work with steering switched off.
-  assert.ok((run({ ...defaults, ladleSteer: false }).aromas.tar || 0) > 0)
-  assert.equal(run({ ...defaults, ladleSteer: false, aromaHeatResponse: false }).aromas.tar || 0, 0)
+  // Normal hot stones (200 C) do NOT scorch oils into tar
+  const normalHot = run({ ...defaults, ladleSteer: false }, 200)
+  assert.equal(normalHot.aromas.tar || 0, 0)
+  // Overheated stones (275 C) scorch oils into tar and raise a scorch tip event
+  const overheated = run({ ...defaults, ladleSteer: false }, 275)
+  assert.ok((overheated.aromas.tar || 0) > 0)
+  assert.ok(overheated.events.some((e) => e.kind === 'scorch'))
+  assert.equal(run({ ...defaults, ladleSteer: false, aromaHeatResponse: false }, 275).aromas.tar || 0, 0)
 })
 
 test('exposure: lift-heavy ingredients are smelled more at head height than low down', () => {

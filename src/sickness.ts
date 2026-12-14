@@ -40,9 +40,33 @@ export type SickInputs = {
   /** Swimming or diving: no vomiting. */
   diving?: boolean
 }
+export type GagQteSnapshot = {
+  /** True while the timing bar is live and accepting N / tap. */
+  active: boolean
+  /** True while active OR showing the brief hit/miss feedback flash. */
+  visible: boolean
+  /** 0..1 smooth cursor position along the bar. */
+  cursor: number
+  /** 0..1 sweet-spot start. */
+  lo: number
+  /** 0..1 sweet-spot end. */
+  hi: number
+  /** 0..1 remaining time fraction before vomiting. */
+  remaining: number
+  /** True when the cursor is currently inside [lo, hi]. */
+  inZone: boolean
+  /** Consecutive saves in the current nausea bout (0 = first try, harder each time). */
+  streak: number
+  /** 0..1 drunkness impairment modifier currently hardening the QTE. */
+  impair: number
+  /** Outcome flash after pressing N. */
+  result: '' | 'saved' | 'missed'
+  /** Seconds since outcome flash began. */
+  resultAge: number
+}
 /** Multiplier on all inputs for sicknessSens 0..3 (Tough, Normal, Delicate, Very delicate). */
 export const SENS = [0.5, 1, 1.5, 2.2]
-export const GAG_TIME = 1.6
+export const GAG_TIME = 2.4
 export const SAFE_START = 20
 
 export class SickSystem {
@@ -51,6 +75,8 @@ export class SickSystem {
   coughPulse = 0
   /** Seconds left in the warning phase, 0 = none. */
   gag = 0
+  /** Consecutive successful gag-QTE saves in the current bout (escalates difficulty). */
+  gagStreak = 0
   vomitCooldown = 0
   immunity = 0
   /** What the player is mostly reacting to, for HUD chips. */
@@ -63,7 +89,19 @@ export class SickSystem {
   private warnTimer = 7
   private gagVomits = false
   private gagForce = 1
+  private toxicDrain = 3.8
   private wasDoorOpen = false
+  private qteActive = false
+  private qtePhase = 0
+  private qteDir = 1
+  private qteSpeed = 0.92
+  private qteT = 0
+  private qteCursor = 0.5
+  private qteLo = 0.36
+  private qteHi = 0.64
+  private qteImpair = 0
+  private qteResult: '' | 'saved' | 'missed' = ''
+  private qteResultAge = 9
   private rand: () => number
   constructor(rand: () => number = Math.random) {
     this.rand = rand
@@ -71,19 +109,87 @@ export class SickSystem {
 
   reset() {
     this.nausea = this.irritation = this.coughPulse = this.gag = 0
+    this.gagStreak = 0
     this.vomitCooldown = this.immunity = 0
     this.fitTimer = -1
     this.barksLeft = this.barkTimer = 0
     this.warnTimer = 7
     this.gagVomits = false
+    this.toxicDrain = 2.2 + 3.4 * this.rand()
+    this.qteActive = false
+    this.qtePhase = 0
+    this.qteDir = 1
+    this.qteSpeed = 0.92
+    this.qteT = 0
+    this.qteCursor = 0.5
+    this.qteLo = 0.36
+    this.qteHi = 0.64
+    this.qteImpair = 0
+    this.qteResult = ''
+    this.qteResultAge = 9
     this.queasy = false
     this.cause = ''
     this.clock = 0
   }
 
+  /** Snapshot of the optional hold-it-down QTE bar for HUD & tests. */
+  qteSnapshot(): GagQteSnapshot {
+    const showingResult = !this.qteActive && !!this.qteResult && this.qteResultAge < 0.72
+    return {
+      active: this.qteActive,
+      visible: this.qteActive || showingResult,
+      cursor: this.qteCursor,
+      lo: this.qteLo,
+      hi: this.qteHi,
+      remaining: this.qteActive ? clamp(this.gag / GAG_TIME) : 0,
+      inZone: this.qteActive && this.qteCursor >= this.qteLo && this.qteCursor <= this.qteHi,
+      streak: this.gagStreak,
+      impair: this.qteImpair,
+      result: this.qteResult,
+      resultAge: this.qteResultAge,
+    }
+  }
+
+  private startQte(impair: number) {
+    const imp = clamp(impair)
+    const width = clamp(0.28 * Math.pow(0.76, this.gagStreak) * (1 - 0.42 * imp), 0.065, 0.28)
+    const span = Math.max(0.02, 0.68 - width)
+    const center = 0.16 + width * 0.5 + this.rand() * span
+    this.qteLo = clamp(center - width * 0.5, 0.08, 0.92 - width)
+    this.qteHi = this.qteLo + width
+    this.qteSpeed = (0.92 + 0.24 * Math.min(this.gagStreak, 6)) * (1 + 0.45 * imp)
+    this.qteImpair = imp
+    this.qteDir = this.rand() < 0.5 ? 1 : -1
+    this.qtePhase = this.qteDir > 0 ? 0.04 : 0.96
+    this.qteCursor = this.qtePhase
+    this.qteT = 0
+    this.qteActive = true
+    this.qteResult = ''
+    this.qteResultAge = 9
+  }
+
   /** Try to swallow it down while retching (sicknessMode 2). Returns success. */
   fightDown(c: Config) {
     if (c.sicknessMode < 2 || this.gag <= 0) return false
+    if (this.qteActive) {
+      const hit = this.qteCursor >= this.qteLo && this.qteCursor <= this.qteHi
+      this.qteActive = false
+      this.qteResult = hit ? 'saved' : 'missed'
+      this.qteResultAge = 0
+      if (hit) {
+        this.gag = 0
+        this.gagVomits = false
+        this.gagForce = 1
+        this.gagStreak++
+        this.nausea = Math.max(0, this.nausea - 0.14)
+        this.vomitCooldown = Math.max(this.vomitCooldown, 5 + 5 * this.rand())
+        return true
+      }
+      this.gagForce = 2
+      this.gagVomits = true
+      this.gag = Math.min(this.gag, 0.18)
+      return false
+    }
     if (this.rand() < 0.55) {
       this.gag = 0
       this.gagVomits = false
@@ -106,6 +212,7 @@ export class SickSystem {
       this.gag = 0
       this.gagVomits = false
       this.gagForce = 1
+      this.qteActive = false
     }
     if (heaveStarted) {
       this.nausea = Math.max(0, this.nausea - 0.28)
@@ -163,6 +270,9 @@ export class SickSystem {
 
     // Nausea
     const doorOrVent = s.doorOpen || c.vent > 0.7
+    const badAir = p.outdoors || c.immuneAir ? 0 : inp.U + 0.9 * inp.smoke
+    /** 0..1 severity of very bad / toxic cabin air that overwhelms post-puke relief. */
+    const toxic = clamp((badAir - 1.05) / 0.85)
     const recover =
       0.03 +
       0.05 * Number(p.outdoors) +
@@ -183,17 +293,21 @@ export class SickSystem {
       ['heat', 0.02 * inp.H],
     ]
     this.cause = sources.sort((a, b) => b[1] - a[1])[0][1] > 0.002 ? sources[0][0] : this.cause
+    const immMult = this.immunity > 0 ? 0.3 + 0.55 * toxic : 1
     this.nausea = clamp(
-      this.nausea + dt * ((this.immunity > 0 ? 0.3 : 1) * rise - recover),
+      this.nausea + dt * (immMult * rise - recover),
     )
     // Irritation
     const fresh = s.doorOpen ? 1 : c.vent * 0.6
     this.irritation = clamp(
       this.irritation + dt * (sens * 0.35 * inp.I - (0.12 + 0.1 * Number(p.outdoors) + 0.1 * fresh)),
     )
-    this.vomitCooldown = Math.max(0, this.vomitCooldown - dt)
-    this.immunity = Math.max(0, this.immunity - dt)
+    // Very bad cabin air drains post-puke relief & cooldown faster at a randomized pace (~8-18 s in toxic air, never spamming).
+    this.vomitCooldown = Math.max(0, this.vomitCooldown - dt * (1 + this.toxicDrain * toxic))
+    this.immunity = Math.max(0, this.immunity - dt * (1 + 3.5 * toxic))
     this.coughPulse = Math.max(0, this.coughPulse - dt * 6)
+    if (this.qteResultAge < 9) this.qteResultAge += dt
+    if (this.nausea < 0.25 && !this.gag) this.gagStreak = 0
     if (this.nausea < 0.01 && this.irritation < 0.01 && !this.gag) this.cause = ''
 
     const q = this.queasy ? this.nausea >= 0.25 : this.nausea >= 0.3
@@ -228,23 +342,46 @@ export class SickSystem {
 
     // Gagging and vomiting
     const door = s.doorOpen
+    const impair = clamp(s.impairControl ?? s.impair ?? 0)
     if (this.gag > 0) {
       if (p.outdoors || (door && !this.wasDoorOpen)) {
         this.gag = 0
         this.gagVomits = false
+        this.qteActive = false
+        this.qteResult = ''
         this.nausea = Math.max(0, this.nausea - 0.15)
         ev.gagCancelled = true
       } else {
+        if (this.qteActive) {
+          this.qteT += dt
+          this.qtePhase += this.qteDir * this.qteSpeed * dt
+          while (this.qtePhase > 1 || this.qtePhase < 0) {
+            if (this.qtePhase > 1) {
+              this.qtePhase = 2 - this.qtePhase
+              this.qteDir = -1
+            } else if (this.qtePhase < 0) {
+              this.qtePhase = -this.qtePhase
+              this.qteDir = 1
+            }
+          }
+          const wobble =
+            this.qteImpair *
+            (0.055 * Math.sin(this.qteT * 9.5) + 0.028 * Math.cos(this.qteT * 15.2))
+          this.qteCursor = clamp(this.qtePhase + wobble, 0, 1)
+        }
         this.gag -= dt
         if (this.gag <= 0) {
           this.gag = 0
+          this.qteActive = false
           if (this.gagVomits && c.sicknessMode >= 2) {
             ev.vomit = { power: clamp(0.4 + 0.6 * this.nausea) * (this.gagForce > 1 ? 1.25 : 1) }
             this.nausea = 0.25
+            this.gagStreak = 0
             s.alcohol = Math.max(0, s.alcohol - 0.12)
             s.appetite.fullness = Math.max(0, s.appetite.fullness - 0.25)
             this.vomitCooldown = 45
             this.immunity = 25
+            this.toxicDrain = 2.2 + 3.4 * this.rand()
             this.queasy = true
           } else this.nausea = Math.max(0, this.nausea - 0.06)
           this.gagVomits = false
@@ -265,6 +402,7 @@ export class SickSystem {
         this.gagVomits = willVomit
         this.gagForce = 1
         this.warnTimer = 6 + 4 * this.rand()
+        if (willVomit) this.startQte(impair)
         ev.gagStarted = true
       }
     }

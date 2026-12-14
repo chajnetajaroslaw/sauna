@@ -28,7 +28,7 @@ export type LaunchOptions = {
   explore: boolean
   difficulty?: 0 | 1 | 2 | 3
   experience?: ExperienceId
-  woodSupply?: 0 | 1 | 2
+  woodSupply?: 0 | 1 | 2 | 3
   waterSupply?: 0 | 1
   requireMatches?: boolean
   hunger?: boolean
@@ -196,6 +196,7 @@ const experienceMap: Record<string, ExperienceId> = {
   clean: 'clean',
   zen: 'clean',
   pure: 'clean',
+  realistic: 'realistic',
   sandbox: 'sandbox',
   mad: 'sandbox',
   chaos: 'sandbox',
@@ -212,7 +213,7 @@ const sicknessMap: Record<string, 0 | 1 | 2> = {
   full: 2,
 }
 
-const woodMap: Record<string, 0 | 1 | 2> = {
+const woodMap: Record<string, 0 | 1 | 2 | 3> = {
   '0': 0,
   endless: 0,
   free: 0,
@@ -223,6 +224,9 @@ const woodMap: Record<string, 0 | 1 | 2> = {
   split: 2,
   cut: 2,
   chop: 2,
+  '3': 3,
+  finite: 3,
+  prefilled: 3,
 }
 
 const waterMap: Record<string, 0 | 1> = {
@@ -338,7 +342,7 @@ export function parseLaunchParams(search: string): LaunchOptions {
   if (difficulty !== undefined) out.difficulty = difficulty
   const rawExp = rawPreset?.trim().toLowerCase()
   const experience =
-    (rawExp && experienceMap[rawExp]) ||
+    (difficulty === undefined && rawExp && experienceMap[rawExp]) ||
     (get('experience')?.trim().toLowerCase()
       ? experienceMap[get('experience')!.trim().toLowerCase()]
       : undefined)

@@ -181,3 +181,27 @@ test('readConfig validates new feature toggles and guideLevel enum', () => {
   assert.equal(readConfig({ guideLevel: 2, vomitStomachLimit: false }).guideLevel, 2)
   assert.equal(readConfig({ vomitStomachLimit: false }).vomitStomachLimit, false)
 })
+
+test('Guide shows scorched-oil tip when guideLevel > 0 and hides it when guideLevel is 0', () => {
+  const c = readConfig({ guideLevel: 2 })
+  const s = new Sauna()
+  s.start(c)
+  s.stones = 260
+  s.time = 30
+  s.lastScorchAt = 28
+  const baseInp = {
+    holding: '',
+    nausea: 0,
+    stainsCount: 0,
+    firesCount: 0,
+    towelSoil: 0,
+    breathingActive: false,
+  }
+  const full = buildGuide(c, s, baseInp)
+  assert.match(full.headline, /Oil scorched into tar/)
+  assert.match(full.subtext, /220°C/)
+
+  c.guideLevel = 0
+  const off = buildGuide(c, s, baseInp)
+  assert.equal(off.headline, '')
+})

@@ -1490,7 +1490,7 @@ export function createView(
         }
         if (ev.gagStarted) {
           sound.retch()
-          toasts.push(c.sicknessMode >= 2 ? 'Gulp… door or N to fight it' : 'Gulp… step out for air')
+          if (c.sicknessMode < 2) toasts.push('Gulp… step out for air')
         }
         if (ev.gagCancelled) toasts.push('Fresh air · stomach settles')
         if (ev.vomit) {
@@ -1834,6 +1834,7 @@ export function createView(
         nausea: sick.nausea,
         irritation: sick.irritation,
         gag: sick.gag,
+        qte: sick.qteSnapshot(),
         queasy: sick.queasy,
         cause: sick.cause,
         immune: sick.immunity > 0,
@@ -2117,11 +2118,22 @@ export function createView(
     takeToasts() {
       return toasts.splice(0)
     },
-    /** Press N while retching to try to swallow it down. */
+    /** Press N (or tap the QTE bar) while retching to swallow it down on the sweet spot. */
     fightGag() {
       if (c.sicknessMode < 2) return false
+      const hadGag = sick.gag > 0
       const ok = sick.fightDown(c)
-      if (sick.gag > 0 || ok) toasts.push(ok ? 'Swallowed it down!' : 'Losing the fight…')
+      if (ok) {
+        sound.gulp()
+        toasts.push(
+          sick.gagStreak > 1
+            ? `Swallowed it down! (×${sick.gagStreak} · next is harder)`
+            : 'Swallowed it down!',
+        )
+      } else if (hadGag) {
+        sound.retch()
+        toasts.push('Missed it… losing the fight!')
+      }
       return ok
     },
     setPee(on: boolean) {
