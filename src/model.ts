@@ -154,7 +154,15 @@ export const defaults = {
   chopInjury: 0,
   /** Log chopping: 0 Casual, 1 Skilled, 2 Master. */
   chopDifficulty: 1,
-  sicknessMode: 1,
+  sicknessMode: 2,
+  /** Toggleable manual puking with key K in Explore. */
+  manualVomit: true,
+  /** Ignore cigarette smoke irritation/nausea inside the sauna. */
+  immuneSmoke: false,
+  /** Ignore all bad air, foul scents, smoke, and stale-air distress. */
+  immuneAir: false,
+  /** Show the floating DEV panel (Air Analyzer & dev tools). */
+  devPanel: false,
   // Comfort sliders, never touched by presets.
   fxShake: 1,
   fxBlur: 1,
@@ -1258,7 +1266,9 @@ export class Sauna {
         )
       : 1
     this.distress =
-      c.airRisk && !this.outdoors ? clamp((0.81 - this.oxygen) * 1.26) : 0
+      c.airRisk && !c.immuneAir && !this.outdoors
+        ? clamp((0.81 - this.oxygen) * 1.26)
+        : 0
     this.grill.forEach((meal, i) => {
       if (!meal) return
       const power = this.cookingPower(i)

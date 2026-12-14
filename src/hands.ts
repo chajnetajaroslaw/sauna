@@ -3437,7 +3437,7 @@ export function createHands(
       )
       announce('Cigarette soaked!')
     }
-    const smokeEv = smoking.step(dt)
+    const smokeEv = smoking.step(dt, c.immuneSmoke || c.immuneAir)
     if (holding === 'cigarette') {
       current.gear.cig.update(
         smoking.burn,

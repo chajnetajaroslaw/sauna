@@ -26,6 +26,7 @@ import { Effects } from './effects'
 import { PeeSystem, type PeeStepResult } from './pee'
 import { SickSystem, GAG_TIME } from './sickness'
 import { VomitSystem } from './vomit'
+import { analyzeAir } from './airanalyzer'
 import { stains as createStains } from './stains'
 import { furnish } from './room'
 import { blend, fogParams } from './infusions'
@@ -1158,7 +1159,11 @@ export function createView(
       // Coughs from smoking and from the sickness system share one camera jolt.
       const coughPulse = Math.max(st.coughPulse, sick.coughPulse)
       const gagDip =
-        c.motion && sick.gag > 0 ? 0.18 * smooth((GAG_TIME - sick.gag) / 0.35) : 0
+        c.motion && sick.gag > 0
+          ? 0.18 * smooth((GAG_TIME - sick.gag) / 0.35)
+          : c.motion && vomit.active
+            ? 0.13
+            : 0
       const ck = c.motion && c.chopFx ? hands.chopKick : { pitch: 0, roll: 0 }
       const chopKicking = Math.abs(ck.pitch) + Math.abs(ck.roll) > 0.0005
       const drunkSwayPitch =
@@ -1308,7 +1313,12 @@ export function createView(
         }
       }
       stoneToast = Math.max(0, stoneToast - simDt)
+      if (!hands.active && vomit.manual) vomit.stop()
       const vres = vomit.step(simDt, c, s, p, dir, { x: pvx, z: pvz }, cover)
+      if (vres.manual) {
+        if (vres.heaveStarted) sound.retch()
+        sick.relieveByPuke(simDt, vres.heaveStarted, vres.heaving, s)
+      }
       if (vres.stains.length) {
         for (const st of vres.stains)
           stainMap.field.paint('vomit', st.indoors ? 'indoor' : 'yard', st.x, st.z, st.radius, 0.85, st.y)
@@ -1538,7 +1548,69 @@ export function createView(
         cause: sick.cause,
         immune: sick.immunity > 0,
         vomiting: vomit.active,
+        manualVomiting: vomit.manual,
       }
+    },
+    /** Toggleable manual puking via K in Explore: spawns mess and relieves nausea. */
+    setManualVomit(on: boolean) {
+      if (!c.manualVomit) {
+        vomit.stop()
+        return 'disabled' as const
+      }
+      if (!on) {
+        const was = vomit.manual
+        vomit.stop()
+        return was ? ('stopped' as const) : ('idle' as const)
+      }
+      if (s.paused || s.incapacitated || s.diving) return 'blocked' as const
+      const power = clamp(0.55 + 0.55 * sick.nausea, 0.55, 1.15)
+      vomit.setManual(true, power, clamp(s.alcohol * 1.5 + (s.aromas.beer || 0)))
+      return 'started' as const
+    },
+    toggleManualVomit() {
+      return this.setManualVomit(!vomit.manual)
+    },
+    /** Full Air Analyzer telemetry & predictions for the DEV panel. */
+    airReport() {
+      return analyzeAir(c, s, sick, cam.position.y, hands.smokeState().holdDanger)
+    },
+    /** Quick actions for the DEV panel (extensible). */
+    devTools: {
+      addNausea(delta: number) {
+        sick.nausea = clamp(sick.nausea + delta)
+        sick.queasy = sick.nausea >= 0.3
+        if (sick.nausea > 0.05 && !sick.cause) sick.cause = 'smell'
+      },
+      clearNausea() {
+        sick.nausea = 0
+        sick.irritation = 0
+        sick.gag = 0
+        sick.queasy = false
+        sick.cause = ''
+        vomit.stop()
+      },
+      polluteAir() {
+        s.aromas.smoke = (s.aromas.smoke || 0) + 0.85
+        s.aromas.pee = (s.aromas.pee || 0) + 0.65
+        s.smoke = Math.min(1, s.smoke + 0.7)
+        s.scent = Math.max(s.scent, 0.9)
+      },
+      ventilate() {
+        s.aromas = {}
+        s.smoke = 0
+        s.scent = 0
+        s.oxygen = 1
+        s.distress = 0
+        s.fire = 0
+      },
+      clearStains() {
+        stainMap.clear()
+        s.indoorStain = 0
+        stainMap.flush()
+      },
+      fillBladder() {
+        if (c.peeEnabled) s.bladder = 1
+      },
     },
     /** Short messages queued by the sickness system, drained by main.ts into toasts. */
     takeToasts() {

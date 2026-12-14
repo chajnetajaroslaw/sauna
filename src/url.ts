@@ -2,10 +2,13 @@
 // Pure: no DOM or Babylon dependencies, so Node tests run directly against it.
 import type { Config } from './model.ts'
 import {
+  applyExperience,
   applyPreset,
+  experiences,
   legacyRealistic,
   matchPreset,
   presetKeys,
+  type ExperienceId,
 } from './difficulty.ts'
 import { levels } from './levels.ts'
 
@@ -24,10 +27,17 @@ export type YouTubeLaunch = {
 export type LaunchOptions = {
   explore: boolean
   difficulty?: 0 | 1 | 2 | 3
+  experience?: ExperienceId
   woodSupply?: 0 | 1 | 2
   waterSupply?: 0 | 1
   requireMatches?: boolean
   hunger?: boolean
+  peeEnabled?: boolean
+  manualVomit?: boolean
+  sicknessMode?: 0 | 1 | 2
+  immuneSmoke?: boolean
+  immuneAir?: boolean
+  devPanel?: boolean
   chopDifficulty?: 0 | 1 | 2
   chopInjury?: 0 | 1 | 2
   scenario?: 0 | 1 | 2
@@ -179,6 +189,26 @@ const difficultyMap: Record<string, 0 | 1 | 2 | 3> = {
   hardcore: 3,
 }
 
+const experienceMap: Record<string, ExperienceId> = {
+  clean: 'clean',
+  zen: 'clean',
+  pure: 'clean',
+  sandbox: 'sandbox',
+  mad: 'sandbox',
+  chaos: 'sandbox',
+}
+
+const sicknessMap: Record<string, 0 | 1 | 2> = {
+  '0': 0,
+  off: 0,
+  none: 0,
+  '1': 1,
+  cough: 1,
+  '2': 2,
+  vomit: 2,
+  full: 2,
+}
+
 const woodMap: Record<string, 0 | 1 | 2> = {
   '0': 0,
   endless: 0,
@@ -300,8 +330,16 @@ export function parseLaunchParams(search: string): LaunchOptions {
         : undefined
 
   const out: LaunchOptions = { explore: explore ?? false }
-  const difficulty = parseEnum(get('difficulty', 'preset'), difficultyMap)
+  const rawPreset = get('difficulty', 'preset')
+  const difficulty = parseEnum(rawPreset, difficultyMap)
   if (difficulty !== undefined) out.difficulty = difficulty
+  const rawExp = rawPreset?.trim().toLowerCase()
+  const experience =
+    (rawExp && experienceMap[rawExp]) ||
+    (get('experience')?.trim().toLowerCase()
+      ? experienceMap[get('experience')!.trim().toLowerCase()]
+      : undefined)
+  if (experience !== undefined) out.experience = experience
   if (woodSupply !== undefined) out.woodSupply = woodSupply
   const waterSupply = parseEnum(get('water'), waterMap)
   if (waterSupply !== undefined) out.waterSupply = waterSupply
@@ -309,6 +347,18 @@ export function parseLaunchParams(search: string): LaunchOptions {
   if (requireMatches !== undefined) out.requireMatches = requireMatches
   const hunger = parseBool(get('hunger'))
   if (hunger !== undefined) out.hunger = hunger
+  const peeEnabled = parseBool(get('pee', 'peeing'))
+  if (peeEnabled !== undefined) out.peeEnabled = peeEnabled
+  const manualVomit = parseBool(get('puke', 'vomit', 'manualvomit'))
+  if (manualVomit !== undefined) out.manualVomit = manualVomit
+  const sicknessMode = parseEnum(get('sickness', 'sicknessmode'), sicknessMap)
+  if (sicknessMode !== undefined) out.sicknessMode = sicknessMode
+  const immuneSmoke = parseBool(get('immunesmoke', 'smokeimmune'))
+  if (immuneSmoke !== undefined) out.immuneSmoke = immuneSmoke
+  const immuneAir = parseBool(get('immuneair', 'airimmune'))
+  if (immuneAir !== undefined) out.immuneAir = immuneAir
+  const devPanel = parseBool(get('dev', 'devpanel', 'debug'))
+  if (devPanel !== undefined) out.devPanel = devPanel
   const chopDifficulty = parseEnum(
     get('chopdifficulty', 'chop-difficulty'),
     chopDiffMap,
@@ -341,6 +391,13 @@ export function applyLaunchParams(c: Config, search: string): LaunchResult {
     overridden.add('difficulty')
     overridden.add('realistic')
   }
+  if (opts.experience !== undefined) {
+    applyExperience(c, opts.experience)
+    for (const k of Object.keys(experiences[opts.experience].patch) as (keyof Config)[])
+      overridden.add(k)
+    overridden.add('difficulty')
+    overridden.add('realistic')
+  }
 
   const setKey = <K extends keyof Config>(key: K, val: Config[K] | undefined) => {
     if (val === undefined) return
@@ -353,6 +410,12 @@ export function applyLaunchParams(c: Config, search: string): LaunchResult {
   setKey('waterSupply', opts.waterSupply)
   setKey('requireMatches', opts.requireMatches)
   setKey('hunger', opts.hunger)
+  setKey('peeEnabled', opts.peeEnabled)
+  setKey('manualVomit', opts.manualVomit)
+  setKey('sicknessMode', opts.sicknessMode)
+  setKey('immuneSmoke', opts.immuneSmoke)
+  setKey('immuneAir', opts.immuneAir)
+  setKey('devPanel', opts.devPanel)
   setKey('chopDifficulty', opts.chopDifficulty)
   setKey('chopInjury', opts.chopInjury)
   setKey('scenario', opts.scenario)

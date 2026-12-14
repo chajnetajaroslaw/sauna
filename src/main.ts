@@ -56,6 +56,9 @@ import {
   Mountain,
   Shield,
   Skull,
+  Search,
+  Terminal,
+  Zap,
   type IconNode,
 } from 'lucide'
 import {
@@ -81,14 +84,19 @@ import { clamp } from './model'
 import { createView } from './view'
 import { describe } from './infusions'
 import {
+  applyExperience,
   applyPreset,
   difficultyBlurbs,
   difficultyNames,
+  experiences,
+  matchExperience,
   matchPreset,
   presetKeys,
   rules,
   sessionKeys,
+  type ExperienceId,
 } from './difficulty'
+import { createDevPanel } from './devpanel'
 import {
   PROGRESS_STORE,
   applyRound,
@@ -230,7 +238,7 @@ ${btn('stove', icon(Thermometer, 21) + '<b id="temp"></b>', '', 'Air temperature
 <i></i>${btn('water', icon(Droplet, 20) + '<b id="humidity"></b>', '', 'Relative humidity')}
 <i></i>${btn('timer', icon(Timer, 19) + '<b id="time"></b>', '', 'Session timer')}${btn('pause', icon(Pause, 14), 'pause', 'Pause or resume session')}</div>
 <div class="right">${btn('design', icon(LayoutGrid, 17) + '<span>Customize</span>', 'glass customize', 'Customize sauna')}
-${circle('mute', Volume2, 'Toggle sauna sound')}${circle('full', Maximize, 'Fullscreen')}${circle('settings', Settings2, 'Settings')}</div>
+${circle('devtoggle', Terminal, 'Developer panel · Air Analyzer (F9)')}${circle('mute', Volume2, 'Toggle sauna sound')}${circle('full', Maximize, 'Fullscreen')}${circle('settings', Settings2, 'Settings')}</div>
 </header>
 <footer><div class="footGroup">
 ${btn('help', icon(Keyboard, 20) + '<span>Controls</span>', 'side', 'Controls')}${btn('walk', icon(Footprints, 19) + '<span>Explore</span>', 'side', 'Explore on foot')}</div>
@@ -462,9 +470,32 @@ const rangeh = (
   text: string,
   step = 0.05,
 ) => range(key, label, from, to, step) + hint(text)
-const openGroups = new Set<string>()
+const openGroups = new Set<string>(['sickness', 'custom'])
+let settingsTab = 'all'
+let settingsQuery = ''
 const group = (id: string, label: string, ico: IconNode, html: string) =>
   `<details class="group" data-g="${id}"${openGroups.has(id) ? ' open' : ''}><summary>${icon(ico, 17)}<span>${label}</span>${icon(ChevronDown, 15)}</summary><div class="groupBody">${html}</div></details>`
+const setItem = (tags: string, html: string) =>
+  `<div class="setItem" data-tags="${tags.toLowerCase()}">${html}</div>`
+function experienceCards() {
+  const active = matchExperience(c)
+  const card = (id: ExperienceId, ico: IconNode, cls: string) => {
+    const exp = experiences[id]
+    return btn(
+      'exp-' + id,
+      `<div class="expIcon">${icon(ico, 18)}</div><div class="expText"><b>${exp.name}</b><small>${exp.blurb}</small></div>`,
+      `expCard ${cls}${active === id ? ' selected' : ''}`,
+      exp.blurb,
+    )
+  }
+  return (
+    title('Quick experiences') +
+    '<div class="expGrid">' +
+    card('clean', Sparkles, 'clean') +
+    card('sandbox', Zap, 'sandbox') +
+    '</div>'
+  )
+}
 function difficulty(full: boolean) {
   const icons = [Leaf, Flame, Mountain, Skull]
   return (
@@ -560,49 +591,43 @@ function progressCard() {
     )
   )
 }
-function bodySettings() {
-  return (
-    group(
-      'body',
-      'Body',
-      Thermometer,
-      swh('bodyModel', 'Smart body heat', 'Core and skin warm and cool separately. Off: the old simple warmth.') +
-        title('Body speed') +
-        choose('bodyRate', ['Gentle', 'Normal', 'Fast'], [0.8, 1, 1.25]) +
-        rangeh('loylyBite', 'Löyly bite', 0, 1.5, 'How hard a fresh pour hits your skin.') +
-        swh('sweatFatigue', 'Sweat fatigue', 'Long sessions dry you out and heat you faster.') +
-        swh('overheatFx', 'Overheating effects', 'Red edge, heartbeat and slower steps past your limit.') +
-        rangeh('afterdrop', 'Afterdrop', 0, 1.5, 'The core keeps cooling for a while after a dip.') +
-        rangeh('glow', 'Glow', 0, 1.5, 'The warm rebound after cold water.') +
-        rangeh('coldShock', 'Cold shock', 0, 1.5, 'The gasp when you jump into cold water.') +
-        rangeh('coldRate', 'Cold strain rate', 0.5, 1.5, 'How fast icy water wears you down.') +
-        swh('windChill', 'Wind chill', 'Wind cools you faster outdoors.') +
-        swh('wetChill', 'Wet skin chill', 'Water on your skin keeps evaporating heat away.') +
-        title('Drink') +
-        rangeh('drunkSeverity', 'Drink strength', 0, 1.5, 'Master scale for every drunk effect.') +
-        rangeh('drunkVision', 'Drunk vision', 0, 1.5, 'Blur, double vision and colour.') +
-        rangeh('drunkControl', 'Drunk control', 0, 1.5, 'Look lag, drift and a wobbly aim.') +
-        rangeh('drunkBody', 'Drunk body', 0, 1.5, 'Flushed skin, weaker shivers, feeling the heat late.') +
-        swh('drunkStumble', 'Stumbles', 'Occasional stumbles, and slips on a wet floor.') +
-        swh('absorptionDelay', 'Delayed absorption', 'A drink hits about 40 s later.') +
-        swh('plungeSobers', 'Cold plunge sobers', 'Off: cold water only clears your head briefly.'),
-    ) +
-    group(
-      'visual',
-      'Visual comfort',
-      EyeOff,
-      hint('Screen effects only. Mechanics stay as set above.') +
-        range('fxShake', 'Camera shake', 0, 1, 0.05) +
-        range('fxSway', 'Sway', 0, 1, 0.05) +
-        range('fxBlur', 'Blur & trails', 0, 1, 0.05) +
-        range('fxDoubleVision', 'Double vision', 0, 1, 0.05) +
-        range('fxTint', 'Colour & vignette', 0, 1, 0.05) +
-        title('Body status') +
-        choose('hudBody', ['Minimal', 'Standard', 'Detailed']) +
-        hint('Hold Tab in Explore for the full body readout.') +
-        swh('hints', 'Hints', 'Action chips like "Ready to cool" and the warmth tick.'),
-    )
-  )
+function filterSettings() {
+  if (current !== 'settings') return
+  const q = settingsQuery.trim().toLowerCase()
+  const words = q ? q.split(/\s+/).filter(Boolean) : []
+  let shown = 0
+  for (const cat of panel.querySelectorAll<HTMLElement>('.setCat')) {
+    const catId = cat.dataset.cat || ''
+    const inTab = words.length > 0 || settingsTab === 'all' || settingsTab === catId
+    let catMatches = 0
+    for (const item of cat.querySelectorAll<HTMLElement>('.setItem')) {
+      const hay = ((item.textContent || '') + ' ' + (item.dataset.tags || '')).toLowerCase()
+      const ok = inTab && (!words.length || words.every((w) => hay.includes(w)))
+      item.hidden = !ok
+      if (ok) {
+        catMatches++
+        shown++
+      }
+    }
+    for (const grp of cat.querySelectorAll<HTMLDetailsElement>('details.group')) {
+      const items = [...grp.querySelectorAll<HTMLElement>('.setItem')]
+      if (!items.length) continue
+      const any = items.some((i) => !i.hidden)
+      grp.hidden = !any
+      if (words.length && any) grp.open = true
+      else if (!words.length && grp.dataset.g) grp.open = openGroups.has(grp.dataset.g)
+    }
+    cat.hidden = !inTab || catMatches === 0
+  }
+  const clearBtn = $('clearSearch')
+  if (clearBtn) clearBtn.hidden = !q
+  const note = $('setMatchNote')
+  if (note) {
+    note.hidden = !q
+    note.textContent = q ? `${shown} matching section${shown === 1 ? '' : 's'} across all categories` : ''
+  }
+  const empty = $('setEmpty')
+  if (empty) empty.hidden = shown > 0
 }
 function contents(kind: string): [string, string] {
   switch (kind) {
@@ -704,96 +729,272 @@ function contents(kind: string): [string, string] {
             'Seasonal weather follows the landscape. Short winter days give way to long summer evenings.',
           ),
       ]
-    case 'settings':
+    case 'settings': {
+      const tabs: [string, string][] = [
+        ['all', 'All'],
+        ['modes', 'Modes'],
+        ['sickness', 'Sickness'],
+        ['air', 'Air'],
+        ['body', 'Body'],
+        ['sauna', 'Sauna'],
+        ['graphics', 'Visual'],
+        ['dev', 'Dev'],
+      ]
+      const cat = (id: string, html: string) =>
+        `<section class="setCat" data-cat="${id}">${html}</section>`
       return [
         'Settings',
-        difficulty(true) +
-          bodySettings() +
-          range('volume', 'Sauna sounds', 0, 1, 0.01) +
-          range('sensitivity', 'Look sensitivity', 0.3, 1.9, 0.05) +
-          sw('fahrenheit', 'Fahrenheit') +
-          sw('motion', 'Breathing motion') +
-          sw('saunaGrate', 'Sauna stove cooking grate (ruszt)') +
-          sw('saunaCigarettes', 'Cigarette pack inside sauna') +
-          sw('saunaBeer', 'Beer inside sauna') +
-          sw('peeEnabled', 'Bladder & peeing') +
-          sw('speaker', 'JBL-inspired sauna speaker') +
-          sw('requireMatches', 'Require matches in hand to light ovens') +
-          title('Löyly') +
-          sw('ladleSteer', 'Hold left mouse to steer the ladle') +
-          (c.ladleSteer
-            ? range('ladleSens', 'Ladle steering speed', 0.5, 2, 0.05) +
-              range('ladlePourSpeed', 'Manual pour speed', 0.5, 2.5, 0.05)
-            : '') +
-          desc(
-            c.ladleSteer
-              ? 'Click, E or Space pours in one go. Near the stones, hold left mouse and move to steer manually. Scroll to raise or lower the ladle (higher pours faster, lower is gentler). Release to save the rest.'
-              : 'Click, E or Space pours in one go. Mouse movement always controls your view.',
+        `<div class="setTop">` +
+          `<div class="setSearchWrap">${icon(Search, 15)}<input id="settingsSearch" type="search" placeholder="Search settings… (puke, pee, smoke, fire, fps)" aria-label="Search settings" value="${settingsQuery.replace(/"/g, '&quot;')}"><button type="button" id="clearSearch" title="Clear search"${settingsQuery ? '' : ' hidden'}>${icon(X, 14)}</button></div>` +
+          `<div class="setTabs">${tabs.map(([id, lbl]) => btn('settab-' + id, lbl, settingsTab === id ? 'selected' : '')).join('')}</div>` +
+          `<div id="setMatchNote" class="setMatchNote" hidden></div>` +
+          `</div>` +
+          cat(
+            'modes',
+            setItem('relax pure clean sandbox chaos absurd fire suffocate die mode preset experience', experienceCards()) +
+              setItem('difficulty relaxed normal realistic hardcore preset custom wood water hunger fire air hazard fatal drown', difficulty(true)),
           ) +
-          title('Beer brand') +
-          choose(
-            'beerBrand',
-            beerBrands.map((b) => b.name),
+          cat(
+            'sickness',
+            group(
+              'sickness',
+              'Puking, peeing & immunities',
+              Frown,
+              setItem(
+                'pee peeing bladder urine unzip z gross',
+                swh('peeEnabled', 'Bladder & peeing (Z)', 'Drink beer to fill bladder, press Z to unzip. Off hides bladder completely.'),
+              ) +
+                setItem(
+                  'puke vomit manual key k nausea relieve mess dirt gross',
+                  swh('manualVomit', 'Manual puke key (K)', 'Press K in Explore to toggle puking. Spawns particles & dirt and relieves nausea.'),
+                ) +
+                setItem(
+                  'sickness nausea cough vomit puke auto bad air mode',
+                  title('Sickness & auto-vomit') +
+                    choose('sicknessMode', ['Off', 'Cough only', 'Cough + vomit']) +
+                    hint('Default: fine in clean air, auto-vomits if cabin air gets very bad.'),
+                ) +
+                setItem(
+                  'sickness sensitivity stomach delicate tough nausea',
+                  title('Stomach sensitivity') +
+                    choose('sicknessSens', ['Tough', 'Normal', 'Delicate', 'Very']) +
+                    hint('How easily foul air, smoke, drink or heat turn your stomach.'),
+                ) +
+                setItem(
+                  'immune cigarette smoke tobacco cough sauna',
+                  swh('immuneSmoke', 'Immune to cigarette smoke', 'Smoking indoors never triggers coughing, irritation or nausea.'),
+                ) +
+                setItem(
+                  'immune bad air scents aroma smell foul stale oxygen suffocate',
+                  swh('immuneAir', 'Immune to bad air & scents', 'Ignore foul aromas, smoke, and stale-air distress completely.'),
+                ) +
+                setItem(
+                  'vomit stains dirt clean scrub towel ladle fade',
+                  swh('vomitCleanup', 'Stains need cleaning', 'Scrub with a towel or rinse with a ladle. Off lets stains fade on their own.'),
+                ),
+            ),
           ) +
-          title('Cigarette brand') +
-          choose(
-            'cigaretteBrand',
-            cigaretteBrands.map((b) => b.name),
+          cat(
+            'air',
+            group(
+              'air',
+              'Air, aromas & window',
+              Wind,
+              setItem(
+                'aroma particles sparkles steam tar fx',
+                title('Aroma particles') +
+                  choose('aromaFx', ['Off', 'Light', 'Full']) +
+                  hint('Sparkles, tinted steam bursts and tar wisps.'),
+              ) +
+                setItem(
+                  'realistic fog colour tint haze aroma',
+                  swh('aromaRealism', 'Realistic fog colour', 'Oils tint the haze only subtly. Off brings back the old bold tint.'),
+                ) +
+                setItem(
+                  'wood memory timber oil scent linger',
+                  swh('woodMemory', 'Let oil scents linger in the timber', 'Timber holds a subtle memory of poured essential oils.'),
+                ) +
+                setItem(
+                  'scorch tar hot stones oils heat response',
+                  swh('aromaHeatResponse', 'Oils scorch on hot stones', 'Pour on stones above 170 °C and oils turn into harsh tar.'),
+                ) +
+                setItem(
+                  'window wipe rmb glass fog',
+                  swh('rmbWipe', 'Right-click wide window wipe', 'RMB on foggy glass in reach wipes a wide swath. Off keeps zoom on RMB.'),
+                ) +
+                setItem(
+                  'fog regrowth condensation window glass',
+                  title('Window fog regrowth') +
+                    choose('fogRegrowth', ['Slow', 'Normal', 'Fast']) +
+                    hint('How fast wiped glass fogs over again.'),
+                ),
+            ),
           ) +
-          progressCard() +
-          title('Air') +
-          choose('aromaFx', ['Off', 'Light', 'Full']) +
-          desc('Aroma particles: sparkles, tinted steam bursts and tar wisps.') +
-          sw('aromaRealism', 'Realistic fog colour') +
-          desc('Oils tint the haze only subtly. Off brings back the old bold tint.') +
-          sw('woodMemory', 'Let oil scents linger in the timber') +
-          sw('aromaHeatResponse', 'Oils scorch on hot stones') +
-          desc('Pour on stones above 170 °C and oils turn into harsh tar.') +
-          choose('sicknessMode', ['Off', 'Cough', 'Cough + vomit']) +
-          desc('Foul air, smoke, drink and heat make you cough or queasy. Vomit is opt-in.') +
-          choose('sicknessSens', ['Tough', 'Normal', 'Delicate', 'Very']) +
-          desc('How easily your stomach turns.') +
-          title('Visual') +
-          sw('rmbWipe', 'Right-click wide window wipe') +
-          desc('RMB on foggy glass in reach wipes a wide swath. Off keeps zoom on RMB.') +
-          choose('fogRegrowth', ['Slow', 'Normal', 'Fast']) +
-          desc('How fast wiped glass fogs over again.') +
-          title('Comedy') +
-          sw('vomitCleanup', 'Stains need cleaning') +
-          desc('Scrub with a towel or rinse with a ladle. Off lets stains fade on their own.') +
-          title('Work') +
-          choose('chopDifficulty', ['Casual', 'Skilled', 'Master']) +
-          desc(
-            'Casual centres the round and forgives timing. Master brings knots, green oak and a tight power band.',
+          cat(
+            'body',
+            group(
+              'body',
+              'Body, drink & adaptation',
+              Thermometer,
+              setItem('body heat smart core skin warmth', swh('bodyModel', 'Smart body heat', 'Core and skin warm and cool separately. Off: the old simple warmth.')) +
+                setItem('body speed rate gentle fast', title('Body speed') + choose('bodyRate', ['Gentle', 'Normal', 'Fast'], [0.8, 1, 1.25])) +
+                setItem('loyly bite steam pour skin', rangeh('loylyBite', 'Löyly bite', 0, 1.5, 'How hard a fresh pour hits your skin.')) +
+                setItem('sweat fatigue dehydration dry', swh('sweatFatigue', 'Sweat fatigue', 'Long sessions dry you out and heat you faster.')) +
+                setItem('overheat effects heartbeat red', swh('overheatFx', 'Overheating effects', 'Red edge, heartbeat and slower steps past your limit.')) +
+                setItem('afterdrop cold dip cooling', rangeh('afterdrop', 'Afterdrop', 0, 1.5, 'The core keeps cooling for a while after a dip.')) +
+                setItem('glow warm rebound cold water', rangeh('glow', 'Glow', 0, 1.5, 'The warm rebound after cold water.')) +
+                setItem('cold shock gasp icy water', rangeh('coldShock', 'Cold shock', 0, 1.5, 'The gasp when you jump into cold water.')) +
+                setItem('cold strain rate icy water', rangeh('coldRate', 'Cold strain rate', 0.5, 1.5, 'How fast icy water wears you down.')) +
+                setItem('wind chill outdoors cooling', swh('windChill', 'Wind chill', 'Wind cools you faster outdoors.')) +
+                setItem('wet skin chill evaporating', swh('wetChill', 'Wet skin chill', 'Water on your skin keeps evaporating heat away.')) +
+                setItem(
+                  'drink drunk alcohol beer strength vision control stumble absorption plunge sober',
+                  title('Drink') +
+                    rangeh('drunkSeverity', 'Drink strength', 0, 1.5, 'Master scale for every drunk effect.') +
+                    rangeh('drunkVision', 'Drunk vision', 0, 1.5, 'Blur, double vision and colour.') +
+                    rangeh('drunkControl', 'Drunk control', 0, 1.5, 'Look lag, drift and a wobbly aim.') +
+                    rangeh('drunkBody', 'Drunk body', 0, 1.5, 'Flushed skin, weaker shivers, feeling the heat late.') +
+                    swh('drunkStumble', 'Stumbles', 'Occasional stumbles, and slips on a wet floor.') +
+                    swh('absorptionDelay', 'Delayed absorption', 'A drink hits about 40 s later.') +
+                    swh('plungeSobers', 'Cold plunge sobers', 'Off: cold water only clears your head briefly.'),
+                ) +
+                setItem('progress rounds adaptation heat cold xp detraining reset', progressCard()),
+            ),
           ) +
-          choose('chopInjury', ['No cuts', 'Cuts', 'Hazardous']) +
-          desc(
-            'A bad swing can nick you. Bandage at the outdoor table. Hazardous allows deep cuts. Fatal outcomes require fatal risk.',
+          cat(
+            'sauna',
+            group(
+              'sauna',
+              'Sauna, gear & controls',
+              Flame,
+              setItem('volume sound audio', range('volume', 'Sauna sounds', 0, 1, 0.01)) +
+                setItem('look sensitivity mouse aim', range('sensitivity', 'Look sensitivity', 0.3, 1.9, 0.05)) +
+                setItem('fahrenheit celsius temperature units', sw('fahrenheit', 'Fahrenheit')) +
+                setItem('breathing motion camera bob', sw('motion', 'Breathing motion')) +
+                setItem('stove cooking grate ruszt grill steak sausage', sw('saunaGrate', 'Sauna stove cooking grate (ruszt)')) +
+                setItem('cigarette pack smoke klubowe marlboro inside sauna', sw('saunaCigarettes', 'Cigarette pack inside sauna')) +
+                setItem('beer bottle alcohol inside sauna', sw('saunaBeer', 'Beer inside sauna')) +
+                setItem('speaker jbl music bluetooth', sw('speaker', 'JBL-inspired sauna speaker')) +
+                setItem('matches light oven stove', sw('requireMatches', 'Require matches in hand to light ovens')) +
+                setItem(
+                  'ladle loyly steer mouse pour speed',
+                  title('Löyly ladle') +
+                    sw('ladleSteer', 'Hold left mouse to steer the ladle') +
+                    (c.ladleSteer
+                      ? range('ladleSens', 'Ladle steering speed', 0.5, 2, 0.05) +
+                        range('ladlePourSpeed', 'Manual pour speed', 0.5, 2.5, 0.05)
+                      : '') +
+                    hint(
+                      c.ladleSteer
+                        ? 'Click, E or Space pours in one go. Hold LMB near stones to steer; scroll raises/lowers.'
+                        : 'Click, E or Space pours in one go. Mouse movement always controls your view.',
+                    ),
+                ) +
+                setItem(
+                  'beer brand bottle',
+                  title('Beer brand') +
+                    choose(
+                      'beerBrand',
+                      beerBrands.map((b) => b.name),
+                    ),
+                ) +
+                setItem(
+                  'cigarette brand pack klubowe',
+                  title('Cigarette brand') +
+                    choose(
+                      'cigaretteBrand',
+                      cigaretteBrands.map((b) => b.name),
+                    ),
+                ) +
+                setItem(
+                  'chop wood axe difficulty casual skilled master injury cuts blood',
+                  title('Wood chopping') +
+                    choose('chopDifficulty', ['Casual', 'Skilled', 'Master']) +
+                    hint('Casual centres the round and forgives timing. Master brings knots, green oak and a tight power band.') +
+                    choose('chopInjury', ['No cuts', 'Cuts', 'Hazardous']) +
+                    hint('A bad swing can nick you. Bandage at the outdoor table. Fatal outcomes require fatal risk.') +
+                    sw('chopFx', 'Axe hit-stop & camera kick'),
+                ),
+            ),
           ) +
-          sw('chopFx', 'Axe hit-stop & camera kick') +
-          title('Performance presets') +
-          sw('autoQuality', 'Auto quality · adapt to frame rate') +
-          (c.autoQuality
-            ? desc('Currently ' + ['Eco', 'Balanced', 'High'][c.quality] + ' at ' +
-                Math.round(c.renderScale * 100) + '%. Choose a preset to switch to manual settings.')
-            : '') +
-          choose('quality', ['Eco', 'Balanced', 'High']) +
-          (c.autoQuality ? '' : range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
-          title('Steam detail') +
-          choose('steamQuality', ['Light', 'Standard', 'Full']) +
-          title('Forest, water & weather') +
-          choose('outsideQuality', ['Light', 'Standard', 'Full'])) +
-          sw('showFPS', 'Show frame rate') +
-          desc(
-            'Eco cuts resolution and effects detail. Steam still builds just as thickly. High uses full particles and device resolution up to 175%.',
+          cat(
+            'graphics',
+            group(
+              'visual',
+              'Visual comfort & HUD',
+              EyeOff,
+              setItem(
+                'visual comfort camera shake sway blur double vision tint vignette',
+                hint('Screen effects only. Mechanics stay as set above.') +
+                  range('fxShake', 'Camera shake', 0, 1, 0.05) +
+                  range('fxSway', 'Sway', 0, 1, 0.05) +
+                  range('fxBlur', 'Blur & trails', 0, 1, 0.05) +
+                  range('fxDoubleVision', 'Double vision', 0, 1, 0.05) +
+                  range('fxTint', 'Colour & vignette', 0, 1, 0.05),
+              ) +
+                setItem(
+                  'hud body status minimal standard detailed hints tab',
+                  title('Body status') +
+                    choose('hudBody', ['Minimal', 'Standard', 'Detailed']) +
+                    hint('Hold Tab in Explore for the full body readout.') +
+                    swh('hints', 'Hints', 'Action chips like "Ready to cool" and the warmth tick.'),
+                ),
+            ) +
+              group(
+                'perf',
+                'Performance & graphics',
+                LayoutGrid,
+                setItem(
+                  'performance quality auto eco balanced high resolution scale steam outside weather fps',
+                  sw('autoQuality', 'Auto quality · adapt to frame rate') +
+                    (c.autoQuality
+                      ? hint(
+                          'Currently ' +
+                            ['Eco', 'Balanced', 'High'][c.quality] +
+                            ' at ' +
+                            Math.round(c.renderScale * 100) +
+                            '%. Choose a preset to switch to manual settings.',
+                        )
+                      : '') +
+                    choose('quality', ['Eco', 'Balanced', 'High']) +
+                    (c.autoQuality
+                      ? ''
+                      : range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
+                        title('Steam detail') +
+                        choose('steamQuality', ['Light', 'Standard', 'Full']) +
+                        title('Forest, water & weather') +
+                        choose('outsideQuality', ['Light', 'Standard', 'Full'])) +
+                    sw('showFPS', 'Show frame rate') +
+                    hint('Eco cuts resolution and effects detail. High uses full particles and higher resolution.'),
+                ),
+              ),
           ) +
-          action('home', 'Reset view', RotateCcw) +
-          action('hide', 'Hide interface', EyeOff) +
-          action('reset', 'New session', Flame) +
-          desc(
-            'Tap the scene or press H to bring the interface back. Your room and preferences are saved on this device.',
-          ),
+          cat(
+            'dev',
+            group(
+              'dev',
+              'Developer & session',
+              Terminal,
+              setItem(
+                'dev developer debug panel air analyzer predictions telemetry f9 tools',
+                swh(
+                  'devPanel',
+                  'Developer panel · Air Analyzer (F9)',
+                  'Floating debug overlay with live air telemetry, aroma table, predictions & dev tools.',
+                ),
+              ) +
+                setItem(
+                  'reset view hide interface new session restart',
+                  action('home', 'Reset view', RotateCcw) +
+                    action('hide', 'Hide interface', EyeOff) +
+                    action('reset', 'New session', Flame) +
+                    hint('Tap the scene or press H to bring the interface back. Preferences save automatically.'),
+                ),
+            ),
+          ) +
+          `<div id="setEmpty" class="setEmpty" hidden>No settings match that search.</div>`,
       ]
+    }
     case 'timer':
       return [
         'Session',
@@ -990,6 +1191,9 @@ function contents(kind: string): [string, string] {
             ['Drink beer (sip / chug)', 'Tap or hold LMB / E'],
             ['Set beer down / aim placement', 'Tap / hold G'],
             ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
+            ['Toggle puke (relieves nausea)', 'K'],
+            ['Fight down gag warning', 'B'],
+            ['Developer panel (Air Analyzer)', 'F9'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
             ['Toss or return', 'Q'],
@@ -1098,6 +1302,27 @@ function renderPanel(keep = false) {
     `<div class="panelHead"><h2>${name}</h2>${btn('close', icon(X, 21), '', 'Close')}</div>` +
     html
   panel.scrollTop = scroll
+  if (current === 'settings') {
+    const inp = panel.querySelector<HTMLInputElement>('#settingsSearch')
+    if (inp) {
+      inp.oninput = () => {
+        settingsQuery = inp.value
+        filterSettings()
+      }
+    }
+    const clr = panel.querySelector<HTMLButtonElement>('#clearSearch')
+    if (clr) {
+      clr.onclick = () => {
+        settingsQuery = ''
+        if (inp) {
+          inp.value = ''
+          inp.focus()
+        }
+        filterSettings()
+      }
+    }
+    filterSettings()
+  }
   refresh()
 }
 function open(kind = '') {
@@ -1340,6 +1565,7 @@ function refresh() {
               : 'Empty bucket · R to refill'
             : '',
   )
+  devPanel.render()
   if (!current) return
   set('elapsed', time(s.timer))
   set('lit', s.fireState)
@@ -1419,6 +1645,13 @@ function change(key: Key, value: string | boolean) {
   if (key === 'peeEnabled' && !c.peeEnabled) {
     view.setUnzipped(false)
     s.bladder = 0
+  }
+  if (key === 'manualVomit' && !c.manualVomit) {
+    view.setManualVomit(false)
+  }
+  if (key === 'devPanel') {
+    devPanel.sync()
+    hud.querySelector('[data-a=devtoggle]')?.classList.toggle('active', c.devPanel)
   }
   if (key === 'speaker' || key === 'speakerColor') view.syncSpeaker()
   if (key === 'cigaretteBrand') view.syncCigaretteBrand()
@@ -1671,6 +1904,49 @@ function handle(a: string) {
     })
     toast(recipe.name + ' · 3 drops')
     refresh()
+    return
+  }
+  if (op === 'devtoggle') {
+    change('devPanel', !c.devPanel)
+    hud.querySelector('[data-a=devtoggle]')?.classList.toggle('active', c.devPanel)
+    if (current === 'settings') renderPanel(true)
+    toast(c.devPanel ? 'DEV panel · Air Analyzer on (F9)' : 'DEV panel closed')
+    return
+  }
+  if (op === 'settab') {
+    settingsTab = key || 'all'
+    for (const b of panel.querySelectorAll<HTMLButtonElement>('.setTabs button')) {
+      b.classList.toggle('selected', b.dataset.a === 'settab-' + settingsTab)
+    }
+    if (settingsTab !== 'all' && openGroups.size >= 0) {
+      // Auto-open groups inside the selected tab so the player sees options immediately.
+      for (const grp of panel.querySelectorAll<HTMLDetailsElement>(
+        `.setCat[data-cat="${settingsTab}"] details.group`,
+      )) {
+        if (grp.dataset.g) openGroups.add(grp.dataset.g)
+      }
+    }
+    filterSettings()
+    return
+  }
+  if (op === 'exp') {
+    const id = key as ExperienceId
+    if (!(id in experiences)) return
+    const { needsNewSession, rebuild, preset } = applyExperience(c, id)
+    for (const k of Object.keys(preset.patch) as Key[]) launch.overridden.delete(k)
+    launch.overridden.delete('difficulty')
+    launch.overridden.delete('realistic')
+    if (!c.peeEnabled) {
+      view.setUnzipped(false)
+      s.bladder = 0
+    }
+    if (!c.manualVomit) view.setManualVomit(false)
+    if (!c.saunaGrate) s.grill[0] = null
+    if (rebuild) view.rebuild()
+    if (needsNewSession) pendingRestart = true
+    save()
+    renderPanel(true)
+    toast(preset.name + ' · ' + preset.blurb)
     return
   }
   if (op === 'preset') {
@@ -1958,6 +2234,13 @@ document.addEventListener('keydown', (e) => {
   )
     return
   if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return
+  if (e.code === 'F9' && !e.repeat) {
+    e.preventDefault()
+    change('devPanel', !c.devPanel)
+    if (current === 'settings') renderPanel(true)
+    toast(c.devPanel ? 'DEV panel · Air Analyzer on (F9)' : 'DEV panel closed')
+    return
+  }
   if (e.code === 'KeyU' && !e.repeat) return handle('unstuck')
   if (view.hands.active && current) {
     if (e.code === 'KeyM' && !e.repeat) {
@@ -1980,6 +2263,8 @@ document.addEventListener('keydown', (e) => {
         'KeyG',
         'KeyC',
         'KeyZ',
+        'KeyK',
+        'KeyB',
         'KeyP',
         'KeyV',
         'KeyX',
@@ -2043,6 +2328,7 @@ document.addEventListener('keydown', (e) => {
         else if (res === 'empty') toast('Bladder empty · Drink a beer first')
         else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
       }
+      if (e.code === 'KeyK') toggleManualPuke()
       if (e.code === 'KeyB') view.fightGag()
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
@@ -2135,7 +2421,47 @@ let acc = 0,
   peeStoneToastCd = 0,
   peeBucketToastCd = 0,
   peeAromaCoughCd = 3,
+  pukeStartNausea = 0,
   pendingLaunchToast = ''
+const devPanel = createDevPanel({
+  c,
+  s,
+  view,
+  temp,
+  toast,
+  onClose: () => {
+    change('devPanel', false)
+    if (current === 'settings') renderPanel(true)
+  },
+  onToggleKey: (key) => {
+    change(key, !c[key])
+    if (current === 'settings') renderPanel(true)
+    toast(key + ': ' + (c[key] ? 'ON' : 'OFF'))
+  },
+})
+devPanel.sync()
+hud.querySelector('[data-a=devtoggle]')?.classList.toggle('active', c.devPanel)
+function toggleManualPuke() {
+  if (!c.manualVomit) {
+    toast('Manual puking is disabled · Enable in Settings → Sickness')
+    return
+  }
+  const before = view.sickState().nausea
+  const res = view.toggleManualVomit()
+  if (res === 'started') {
+    pukeStartNausea = before
+    toast(before > 0.15 ? 'Puking… relieving nausea · K to stop' : 'Puking… · Press K to stop')
+  } else if (res === 'stopped') {
+    const after = view.sickState().nausea
+    toast(
+      pukeStartNausea - after > 0.15
+        ? 'Whew… stomach feels much better'
+        : 'Stopped puking',
+    )
+  } else if (res === 'blocked') {
+    toast(s.diving ? 'Surface first to puke' : 'Cannot puke right now')
+  }
+}
 refresh()
 view.run(
   (dt) => {
@@ -2358,9 +2684,38 @@ view.run(
       } else if (ps.relieved) {
         toast('Ahh… sweet relief')
       }
+      const sk = view.sickState()
+      const showVomitBar = sk.manualVomiting
+      $('vomitHud').hidden = !showVomitBar
+      if (showVomitBar) {
+        const stackLevel =
+          Number(showSmokeBar) + Number(showBeerBar) + Number(showPeeBar)
+        $('vomitHud').classList.toggle('stacked1', stackLevel === 1)
+        $('vomitHud').classList.toggle('stacked2', stackLevel >= 2)
+        const nPct = Math.round(sk.nausea * 100)
+        $('vomitFill').style.width = nPct + '%'
+        set(
+          'vomitHint',
+          nPct > 4
+            ? `Puking… · Relieving nausea ${nPct}% · K to stop`
+            : 'Puking… · Stomach cleared · Press K to stop',
+        )
+      }
+      $('pukeBtn').hidden =
+        !c.manualVomit || s.diving || (!sk.manualVomiting && sk.nausea < 0.25 && sk.gag <= 0)
+      $('pukeBtn').classList.toggle('urgent', sk.manualVomiting || sk.gag > 0 || sk.nausea >= 0.65)
+      set(
+        'pukeBtnLabel',
+        sk.manualVomiting
+          ? 'Stop puking'
+          : sk.nausea >= 0.25
+            ? 'Puke (relief) · ' + Math.round(sk.nausea * 100) + '%'
+            : 'Puke',
+      )
       // Legacy pee-aroma cough: only when the sickness system is switched off.
       if (
         c.sicknessMode === 0 &&
+        !c.immuneAir &&
         !s.outdoors &&
         !s.paused &&
         (s.aromas.pee || 0) > 0.58 &&
@@ -2516,6 +2871,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
 <div id="beerHud" hidden><div class="beerTrack"><div id="beerFill"></div></div><span id="beerHint"></span></div>
 <div id="peeHud" hidden><div class="peeTrack"><div id="peeFill"></div></div><span id="peeHint"></span></div>
+<div id="vomitHud" hidden><div class="vomitTrack"><div id="vomitFill"></div></div><span id="vomitHint"></span></div>
 <div id="pourHud" class="glass" hidden><div class="pourMeters"><div class="pourMeter"><div class="pourLabel"><span>Ladle</span><b id="pourWater"></b></div><div class="pourTrack"><div id="pourWaterFill"></div></div></div><div class="pourMeter"><div class="pourLabel"><span>Height · Speed</span><b id="pourRate"></b></div><div class="pourTrack"><div id="pourHeightFill"></div></div></div></div><span id="pourHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
@@ -2524,6 +2880,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <button id="ashBtn" class="glass" hidden><kbd id="ashKey">F</kbd><span id="ashLabel">Flick ash</span></button>
 <button id="putBeerBtn" class="glass" hidden><kbd>G</kbd><span id="putBeerLabel">Set beer down</span></button>
 <button id="peeBtn" class="glass" hidden><kbd>Z</kbd><span id="peeBtnLabel">Pee</span></button>
+<button id="pukeBtn" class="glass" hidden><kbd>K</kbd><span id="pukeBtnLabel">Puke</span></button>
 <button id="walkDrop" class="glass" hidden><kbd>Q</kbd><span id="throwLabel">Toss log</span></button></div>
 <div id="joystick"><div></div></div>`
 walkUI.hidden = true
@@ -2565,6 +2922,7 @@ function exploreHint() {
 function explore(on: boolean, interactive = true) {
   cancelDoorHold()
   view.setUnzipped(false)
+  view.setManualVomit(false)
   exploreModal = false
   open()
   hidden = false
@@ -2691,6 +3049,10 @@ $('peeBtn').onclick = () => {
   else if (res === 'zipped') toast('Zipped up')
   else if (res === 'empty') toast('Bladder empty · Drink a beer first')
   else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
+}
+$('pukeBtn').onclick = () => {
+  sound.start()
+  toggleManualPuke()
 }
 $('walkDrop').onclick = () => {
   if (!view.hands.toggleAimedDoor()) view.hands.toss()

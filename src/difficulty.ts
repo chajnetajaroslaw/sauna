@@ -62,7 +62,7 @@ const relaxed: DifficultyKeys = {
   drownRisk: false,
   chopInjury: 0,
   chopDifficulty: 0,
-  sicknessMode: 1,
+  sicknessMode: 2,
   drunkSeverity: 0.7,
   plungeSobers: true,
   bodyRate: 0.8,
@@ -113,6 +113,89 @@ const hardcore: DifficultyKeys = {
   hints: false,
 }
 export const presets = [relaxed, normal, realistic, hardcore] as const
+
+export type ExperienceId = 'clean' | 'sandbox'
+
+export type ExperiencePreset = {
+  id: ExperienceId
+  name: string
+  blurb: string
+  patch: Partial<Config>
+  rebuild?: boolean
+}
+
+/**
+ * Curated experience profiles that also configure bodily/sandbox options
+ * (peeing, puking, immunities, in-sauna gear) on top of difficulty hazards.
+ */
+export const experiences: Record<ExperienceId, ExperiencePreset> = {
+  clean: {
+    id: 'clean',
+    name: 'Pure Relax',
+    blurb: 'Pure relaxing sauna. No peeing, no puking, no hazards, immune to bad air.',
+    rebuild: true,
+    patch: {
+      ...relaxed,
+      sicknessMode: 0,
+      manualVomit: false,
+      peeEnabled: false,
+      immuneSmoke: true,
+      immuneAir: true,
+      saunaBeer: false,
+      saunaCigarettes: false,
+      vomitCleanup: false,
+    },
+  },
+  sandbox: {
+    id: 'sandbox',
+    name: 'Mad Sandbox',
+    blurb: 'Endless supplies + every absurd hazard: fire, suffocation, death, peeing, puking, beer & smokes.',
+    rebuild: true,
+    patch: {
+      ...relaxed,
+      exposureRisk: true,
+      heatRisk: true,
+      fireRisk: true,
+      airRisk: true,
+      blackoutRisk: true,
+      fatalRisk: true,
+      drownRisk: true,
+      chopInjury: 2,
+      chopDifficulty: 0,
+      sicknessMode: 2,
+      manualVomit: true,
+      peeEnabled: true,
+      immuneSmoke: false,
+      immuneAir: false,
+      vomitCleanup: true,
+      drunkSeverity: 1.4,
+      saunaBeer: true,
+      saunaCigarettes: true,
+      saunaGrate: true,
+    },
+  },
+}
+
+export function matchExperience(c: Config): ExperienceId | null {
+  for (const exp of Object.values(experiences)) {
+    const entries = Object.entries(exp.patch) as [keyof Config, unknown][]
+    if (entries.every(([k, v]) => c[k] === v)) return exp.id
+  }
+  return null
+}
+
+export function applyExperience(c: Config, id: ExperienceId) {
+  const exp = experiences[id]
+  const before = sessionKeys.map((k) => c[k])
+  Object.assign(c, exp.patch)
+  c.difficulty = matchPreset(c)
+  c.realistic = legacyRealistic(c)
+  return {
+    needsNewSession: sessionKeys.some((k, i) => c[k] !== before[i]),
+    rebuild: !!exp.rebuild,
+    preset: exp,
+  }
+}
 
 /** Keys whose change only makes sense with a fresh session. */
 export const sessionKeys = ['woodSupply', 'waterSupply', 'hunger'] as const

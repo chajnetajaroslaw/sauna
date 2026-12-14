@@ -59,7 +59,9 @@ export type VomitStain = {
 }
 export type VomitStepResult = {
   active: boolean
+  manual: boolean
   heaving: boolean
+  heaveStarted: boolean
   stoneAmount: number
   bucketAmount: number
   stains: VomitStain[]
@@ -74,6 +76,8 @@ export const MAX_WISPS = 60
 /** Heave pulses: start times (s) and width. */
 export const HEAVES = [0, 0.42, 0.85]
 export const PULSE = 0.28
+/** Period between rhythmic heaves when manual puking is toggled on (s). */
+export const MANUAL_CYCLE = 0.52
 const EXPECTED = 90
 
 export class VomitSystem {
@@ -82,6 +86,8 @@ export class VomitSystem {
   wisps: VomitWisp[] = []
   /** Seconds since start(), -1 when idle. */
   t = -1
+  /** True while manual puking is toggled on via key. */
+  manual = false
   power = 0
   emitted = 0
   private emitAcc = 0
@@ -89,6 +95,8 @@ export class VomitSystem {
   private seed = 4242
   private wispAcc = 0
   private beer = 0
+  private manualT = 0
+  private lastHeaveIdx = -1
 
   constructor(seed = 4242) {
     this.seed = seed
@@ -98,23 +106,52 @@ export class VomitSystem {
     return this.seed / 4294967296
   }
   get active() {
-    return this.t >= 0
+    return this.t >= 0 || this.manual
   }
   reset() {
     this.parcels = []
     this.splashes = []
     this.wisps = []
     this.t = -1
+    this.manual = false
+    this.manualT = 0
+    this.lastHeaveIdx = -1
     this.emitAcc = 0
     this.emitted = 0
   }
-  /** Begin a vomit of strength 0..1. `beerLean` 0..1 pushes the hue toward ale yellow. */
+  /** Stop emitting new parcels while letting in-flight ones finish landing. */
+  stop() {
+    this.manual = false
+    this.t = -1
+    this.lastHeaveIdx = -1
+  }
+  /** Begin a finite 3-heave vomit of strength 0..1. `beerLean` 0..1 pushes the hue toward ale yellow. */
   start(power: number, beerLean = 0) {
+    this.manual = false
     this.t = 0
+    this.lastHeaveIdx = -1
     this.power = clamp(power, 0.2, 1.25)
     this.emitAcc = 0
     this.emitted = 0
     this.beer = clamp(beerLean)
+  }
+  /** Toggle or set continuous manual puking (stops cleanly when toggled off). */
+  setManual(on: boolean, power = 0.75, beerLean = 0): boolean {
+    if (!on) {
+      this.stop()
+      return false
+    }
+    this.manual = true
+    this.t = -1
+    this.manualT = 0
+    this.lastHeaveIdx = -1
+    this.power = clamp(power, 0.2, 1.25)
+    this.emitAcc = 0
+    this.beer = clamp(beerLean)
+    return true
+  }
+  toggleManual(power = 0.75, beerLean = 0): boolean {
+    return this.setManual(!this.manual, power, beerLean)
   }
 
   step(
@@ -128,7 +165,9 @@ export class VomitSystem {
   ): VomitStepResult {
     const res: VomitStepResult = {
       active: this.active || this.parcels.length > 0,
+      manual: this.manual,
       heaving: false,
+      heaveStarted: false,
       stoneAmount: 0,
       bucketAmount: 0,
       stains: [],
@@ -136,13 +175,38 @@ export class VomitSystem {
       finished: false,
     }
     if (dt <= 0 || s.paused) return res
-    if (this.t >= 0) {
+    if (this.manual && (!c.manualVomit || s.incapacitated || s.diving)) {
+      this.stop()
+      res.manual = false
+    }
+    if (this.manual) {
+      const idx = Math.floor(this.manualT / MANUAL_CYCLE)
+      const u = (this.manualT % MANUAL_CYCLE) / PULSE
+      const pulse = u >= 0 && u <= 1 ? Math.max(0, Math.sin(Math.PI * u)) : 0
+      res.heaving = pulse > 0
+      if (pulse > 0) {
+        if (idx !== this.lastHeaveIdx) {
+          this.lastHeaveIdx = idx
+          res.heaveStarted = true
+        }
+        this.emit(dt, pulse, eye, forward, playerVel)
+      }
+      this.manualT += dt
+    } else if (this.t >= 0) {
       const pulse = this.pulseAt(this.t)
       res.heaving = pulse > 0
-      if (pulse > 0) this.emit(dt, pulse, eye, forward, playerVel)
+      if (pulse > 0) {
+        const idx = HEAVES.findIndex((k) => this.t >= k && this.t <= k + PULSE)
+        if (idx >= 0 && idx !== this.lastHeaveIdx) {
+          this.lastHeaveIdx = idx
+          res.heaveStarted = true
+        }
+        this.emit(dt, pulse, eye, forward, playerVel)
+      }
       this.t += dt
       if (this.t > HEAVES[HEAVES.length - 1] + PULSE + 0.05) {
         this.t = -1
+        this.lastHeaveIdx = -1
         res.finished = true
       }
     }
@@ -240,6 +304,7 @@ export class VomitSystem {
     }
     this.wisps = wp
     res.active = this.active || this.parcels.length > 0
+    res.manual = this.manual
     return res
   }
 

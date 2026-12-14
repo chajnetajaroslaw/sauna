@@ -95,14 +95,43 @@ export class SickSystem {
     return false
   }
 
-  /** Per-second pressure from each source, exposed for tests and the HUD. */
+  /**
+   * Relieve nausea during manual puking. Each heave drops nausea sharply,
+   * cancels any pending gag warning, trims a little alcohol/fullness, and
+   * grants brief post-puke relief immunity. Returns total nausea dropped.
+   */
+  relieveByPuke(dt: number, heaveStarted: boolean, heaving: boolean, s: Sauna): number {
+    const before = this.nausea
+    if (this.gag > 0) {
+      this.gag = 0
+      this.gagVomits = false
+      this.gagForce = 1
+    }
+    if (heaveStarted) {
+      this.nausea = Math.max(0, this.nausea - 0.28)
+      s.alcohol = Math.max(0, s.alcohol - 0.04)
+      s.appetite.fullness = Math.max(0, s.appetite.fullness - 0.08)
+      this.immunity = Math.max(this.immunity, 12)
+      this.vomitCooldown = Math.max(this.vomitCooldown, 15)
+    }
+    if (heaving && dt > 0) {
+      this.nausea = Math.max(0, this.nausea - dt * 0.22)
+    }
+    if (this.nausea < 0.25) this.queasy = false
+    if (this.nausea < 0.01 && this.irritation < 0.01) this.cause = ''
+    return Math.max(0, before - this.nausea)
+  }
+
+  /** Per-second pressure from each source, exposed for tests, HUD and Air Analyzer. */
   inputs(c: Config, s: Sauna, p: SickInputs) {
     // Aromas only hang in the cabin air.
-    const exp = p.outdoors ? {} : s.smellAt(p.headY)
+    const exp = p.outdoors || c.immuneAir ? {} : s.smellAt(p.headY)
+    const noSmoke = c.immuneSmoke || c.immuneAir
     let U = 0,
       I = 0,
       over = 0
     for (const [id, e] of Object.entries(exp)) {
+      if (noSmoke && id === 'smoke') continue
       const ing = ingredient(id)
       if (!ing) continue
       U += e * Math.max(0, -ing.valence) * ing.nauseant
@@ -110,11 +139,14 @@ export class SickSystem {
       over += Math.max(0, e / ing.pungency - 1)
     }
     U += 0.6 * over
-    I += 0.9 * Math.min(1, s.smoke) + 0.4 * (p.holdDanger ?? 0) + (c.airRisk ? 0.8 * s.distress : 0)
+    const smokeVal = noSmoke ? 0 : Math.min(1, s.smoke)
+    const holdVal = noSmoke ? 0 : (p.holdDanger ?? 0)
+    const airDistress = c.airRisk && !c.immuneAir ? 0.8 * s.distress : 0
+    I += 0.9 * smokeVal + 0.4 * holdVal + airDistress
     const A = smooth((s.alcohol - 0.6) / 0.4) * 0.5
     const H = clamp((s.air - 68) / 25) * clamp(s.bodyHeat - 0.7)
     const F = s.appetite.poison ? 1 : 0
-    return { U, I, A, H, F, smoke: Math.min(1, s.smoke) }
+    return { U, I, A, H, F, smoke: smokeVal }
   }
 
   step(dt: number, c: Config, s: Sauna, p: SickInputs): SickEvents {

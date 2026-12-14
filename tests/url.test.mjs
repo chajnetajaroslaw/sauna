@@ -196,3 +196,27 @@ test('YouTube URL params accept bare video IDs, playlist IDs, combined pairs and
     assert.equal(parseLaunchParams(bad).youtube, undefined, bad)
   }
 })
+
+test('Experience presets and bodily/immunity/dev URL params apply cleanly', () => {
+  const c1 = readConfig({})
+  applyLaunchParams(c1, '?preset=sandbox&dev=1')
+  assert.equal(c1.fireRisk, true)
+  assert.equal(c1.fatalRisk, true)
+  assert.equal(c1.peeEnabled, true)
+  assert.equal(c1.manualVomit, true)
+  assert.equal(c1.devPanel, true)
+
+  const c2 = readConfig({})
+  applyLaunchParams(c2, '?preset=clean')
+  assert.equal(c2.peeEnabled, false)
+  assert.equal(c2.manualVomit, false)
+  assert.equal(c2.sicknessMode, 0)
+  assert.equal(c2.immuneAir, true)
+
+  const c3 = readConfig({})
+  applyLaunchParams(c3, '?pee=0&puke=0&immuneSmoke=1&sickness=cough')
+  assert.equal(c3.peeEnabled, false)
+  assert.equal(c3.manualVomit, false)
+  assert.equal(c3.immuneSmoke, true)
+  assert.equal(c3.sicknessMode, 1)
+})

@@ -327,7 +327,7 @@ export class Smoking {
     }
   }
 
-  step(dt: number): SmokeEvents {
+  step(dt: number, immune = false): SmokeEvents {
     const ev = emptyEvents()
     if (this.pendingSnap !== null) {
       ev.snapLaunch = this.pendingSnap
@@ -477,8 +477,8 @@ export class Smoking {
         this.crackleAcc = 0
         ev.crackle = 0.5 + 0.5 * this.cherry
       }
-      // Over-inhaling past full lungs triggers a harsh drag cough.
-      if (this.lung >= 0.995 && this.inhaleDuration > 2.55) {
+      // Over-inhaling past full lungs triggers a harsh drag cough (unless immune to smoke).
+      if (!immune && this.lung >= 0.995 && this.inhaleDuration > 2.55) {
         this.startCough('drag', 1.9)
         ev.coughStarted = true
         ev.coughReason = 'drag'
@@ -529,7 +529,7 @@ export class Smoking {
       // Holding breath with smoke in lungs!
       const speed = 1 + (this.lung > 0.75 ? 0.28 : 0)
       this.holdTime += dt * speed
-      if (this.holdTime >= 3.85) {
+      if (!immune && this.holdTime >= 3.85) {
         this.startCough('hold', 1.65 + this.lung * 0.95)
         ev.coughStarted = true
         ev.coughReason = 'hold'

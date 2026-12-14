@@ -204,12 +204,94 @@ test('kneeling smells heavy ingredients more than standing (exposure interplay)'
   assert.ok(nz(0.9) > nz(1.7))
 })
 
-test('config: sicknessMode falls back and defaults are cough-only', () => {
-  assert.equal(readConfig({ sicknessMode: 7 }).sicknessMode, 1)
-  assert.equal(readConfig({}).sicknessMode, 1)
+test('config: sicknessMode falls back and defaults allow vomit in very bad air', () => {
+  assert.equal(readConfig({ sicknessMode: 7 }).sicknessMode, 2)
+  assert.equal(readConfig({}).sicknessMode, 2)
+  assert.equal(readConfig({ sicknessMode: 1 }).sicknessMode, 1)
   assert.equal(readConfig({ sicknessMode: 2 }).sicknessMode, 2)
   assert.equal(readConfig({ sicknessSens: 9 }).sicknessSens, 1)
   assert.equal(readConfig({}).vomitCleanup, true)
+  assert.equal(readConfig({}).manualVomit, true)
+  assert.equal(readConfig({}).immuneSmoke, false)
+  assert.equal(readConfig({}).immuneAir, false)
+  assert.equal(readConfig({}).devPanel, false)
+})
+
+test('manual puking toggles on/off, spawns particles and dirt, and relieves nausea', () => {
+  const { c, s } = mk({ manualVomit: true })
+  s.start(c)
+  s.alcohol = 0.7
+  s.appetite.fullness = 0.8
+  const sick = new SickSystem(seeded())
+  sick.nausea = 0.78
+  sick.queasy = true
+  sick.gag = 1.0
+  const v = new VomitSystem(29)
+  assert.equal(v.toggleManual(0.85, 0.5), true)
+  assert.equal(v.manual, true)
+  const stains = []
+  let heaves = 0
+  let totalDropped = 0
+  for (let i = 0; i < 80; i++) {
+    const r = v.step(1 / 60, c, s, { x: 0, y: 1.4, z: 0.4 }, { x: 0, y: -0.2, z: 1 }, { x: 0, z: 0 }, 0)
+    stains.push(...r.stains)
+    if (r.heaveStarted) heaves++
+    if (r.manual) totalDropped += sick.relieveByPuke(1 / 60, r.heaveStarted, r.heaving, s)
+  }
+  assert.ok(heaves >= 2, 'manual mode fires rhythmic heave pulses: ' + heaves)
+  assert.ok(stains.length > 0, 'manual puking creates dirt/stains')
+  assert.ok(totalDropped > 0.5, 'manual puking relieves nausea: ' + totalDropped)
+  assert.ok(sick.nausea < 0.25, 'nausea dropped substantially: ' + sick.nausea)
+  assert.equal(sick.gag, 0, 'manual puking clears pending gag warning')
+  assert.ok(s.alcohol < 0.7, 'slightly trims alcohol')
+  assert.ok(s.appetite.fullness < 0.8, 'slightly trims fullness')
+
+  // Toggling off stops emitting immediately while letting parcels finish landing.
+  assert.equal(v.toggleManual(), false)
+  assert.equal(v.manual, false)
+  for (let i = 0; i < 180; i++) {
+    v.step(1 / 60, c, s, { x: 0, y: 1.4, z: 0.4 }, { x: 0, y: -0.2, z: 1 }, { x: 0, z: 0 }, 0)
+  }
+  assert.equal(v.parcels.length, 0)
+  assert.equal(v.active, false)
+
+  // Disabling manualVomit stops an active manual puke immediately.
+  v.setManual(true, 0.8)
+  c.manualVomit = false
+  const stopped = v.step(1 / 60, c, s, { x: 0, y: 1.4, z: 0.4 }, { x: 0, y: -0.2, z: 1 }, { x: 0, z: 0 }, 0)
+  assert.equal(stopped.manual, false)
+  assert.equal(v.manual, false)
+})
+
+test('immuneSmoke ignores cigarette smoke; immuneAir ignores all bad air, scents and stale-air distress', () => {
+  // Smoke immunity: heavy cabin smoke produces zero nausea and zero irritation.
+  const mSmoke = mk({ immuneSmoke: true })
+  mSmoke.s.aromas.smoke = 1.4
+  mSmoke.s.smoke = 1
+  const sickSmoke = new SickSystem(seeded())
+  run(sickSmoke, mSmoke.s, mSmoke.c, 25)
+  assert.equal(sickSmoke.nausea, 0, 'immuneSmoke prevents smoke nausea')
+  assert.equal(sickSmoke.irritation, 0, 'immuneSmoke prevents smoke irritation')
+  // Yet foul non-smoke aroma (pee) still affects a smoke-only immune player.
+  mSmoke.s.aromas.pee = 1.2
+  run(sickSmoke, mSmoke.s, mSmoke.c, 15)
+  assert.ok(sickSmoke.nausea > 0.1, 'pee still causes nausea when only smoke-immune')
+
+  // Bad air immunity: smoke + pee + vomit + stale air cause zero nausea, zero irritation, zero distress.
+  const mAir = mk({ immuneAir: true, airRisk: true, fatalRisk: true })
+  mAir.s.aromas.pee = 1.5
+  mAir.s.aromas.vomit = 1.5
+  mAir.s.aromas.smoke = 1.5
+  mAir.s.smoke = 1
+  mAir.s.air = 92
+  mAir.c.vent = 0
+  mAir.s.oxygen = 0.2
+  mAir.s.step(0.1, mAir.c)
+  assert.equal(mAir.s.distress, 0, 'immuneAir prevents stale-air distress')
+  const sickAir = new SickSystem(seeded())
+  run(sickAir, mAir.s, mAir.c, 25)
+  assert.equal(sickAir.nausea, 0, 'immuneAir prevents aroma/smoke nausea')
+  assert.equal(sickAir.irritation, 0, 'immuneAir prevents aroma/smoke/air irritation')
 })
 
 // ---------------------------------------------------------------------------

@@ -6,6 +6,8 @@ import {
   presetKeys,
   matchPreset,
   applyPreset,
+  applyExperience,
+  matchExperience,
   rules,
 } from '../src/difficulty.ts'
 
@@ -59,8 +61,36 @@ test('matchPreset after applyPreset returns the preset; edits become Custom', ()
 test('Presets write the shared chop and sickness keys', () => {
   assert.deepEqual(presets.map((p) => p.chopInjury), [0, 1, 1, 2])
   assert.deepEqual(presets.map((p) => p.chopDifficulty), [0, 1, 2, 2])
-  assert.deepEqual(presets.map((p) => p.sicknessMode), [1, 1, 2, 2])
+  assert.deepEqual(presets.map((p) => p.sicknessMode), [2, 2, 2, 2])
   assert.deepEqual(presets.map((p) => p.bodyRate), [0.8, 1, 1, 1.25])
+})
+
+test('Experience presets configure Pure Relax and Mad Sandbox cleanly', () => {
+  const clean = { ...defaults }
+  applyExperience(clean, 'clean')
+  assert.equal(matchExperience(clean), 'clean')
+  assert.equal(clean.peeEnabled, false)
+  assert.equal(clean.manualVomit, false)
+  assert.equal(clean.sicknessMode, 0)
+  assert.equal(clean.immuneSmoke, true)
+  assert.equal(clean.immuneAir, true)
+  assert.equal(clean.fireRisk, false)
+  assert.equal(clean.fatalRisk, false)
+
+  const mad = { ...defaults }
+  applyExperience(mad, 'sandbox')
+  assert.equal(matchExperience(mad), 'sandbox')
+  assert.equal(mad.woodSupply, 0)
+  assert.equal(mad.waterSupply, 0)
+  assert.equal(mad.peeEnabled, true)
+  assert.equal(mad.manualVomit, true)
+  assert.equal(mad.sicknessMode, 2)
+  assert.equal(mad.fireRisk, true)
+  assert.equal(mad.airRisk, true)
+  assert.equal(mad.blackoutRisk, true)
+  assert.equal(mad.fatalRisk, true)
+  assert.equal(mad.saunaBeer, true)
+  assert.equal(mad.saunaCigarettes, true)
 })
 
 test('Stocked rack: starts at 23, every log counts, restock from the woodpile', () => {
@@ -102,6 +132,6 @@ test('Validation clamps ranges and rejects bad enums', () => {
   assert.equal(c.fxShake, 0)
   assert.equal(c.hudBody, 1)
   assert.equal(c.chopInjury, 0)
-  assert.equal(c.sicknessMode, 1)
+  assert.equal(c.sicknessMode, 2)
   assert.equal(rules(readConfig({ difficulty: 3, ...presets[3] })).timeScale, 6.25)
 })
