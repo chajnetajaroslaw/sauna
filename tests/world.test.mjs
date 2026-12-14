@@ -76,7 +76,8 @@ test('Tub fuel, bathing and creek cooling are independent of sauna combustion', 
   s.bathing = false
   s.swimming = true
   advance(10)
-  assert.ok(s.bodyHeat < warm / 3)
+  // Two-node body: the skin crashes, the core lags (IDEAS.md A1/A2).
+  assert.ok(s.bodyHeat < warm - 0.2)
   advance(20)
   assert.equal(s.tubLit, false)
 })
@@ -214,7 +215,8 @@ test('Realistic cold, open fire and suffocation can end a run. Disabling fatalit
         fuel: 4,
         hatchOpen: cause === 'Cabin fire',
       })
-    advance(55)
+    // Cold strain is slow but real: Exposure after ~2.5 min in ice water.
+    advance(cause === 'Exposure' ? 240 : 55)
     assert.equal(s.death, cause)
     assert.ok(s.paused)
     s.start(c)

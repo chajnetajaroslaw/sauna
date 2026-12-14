@@ -50,6 +50,9 @@ import {
   Star,
   ListMusic,
   Beer,
+  Mountain,
+  Shield,
+  Skull,
   type IconNode,
 } from 'lucide'
 import {
@@ -72,6 +75,29 @@ import { scenarios } from './scenarios'
 import { splitImpact } from './model'
 import { createView } from './view'
 import { describe } from './infusions'
+import {
+  applyPreset,
+  difficultyBlurbs,
+  difficultyNames,
+  matchPreset,
+  presetKeys,
+  rules,
+  sessionKeys,
+} from './difficulty'
+import {
+  PROGRESS_STORE,
+  applyRound,
+  claimMilestones,
+  detrain,
+  emptyProgress,
+  levels as adaptLevels,
+  localDay,
+  nextMilestone,
+  readProgress,
+} from './progress'
+import { createBodyHud } from './bodyhud'
+import { impairmentChannels, soberChannels } from './impairment'
+import { cssScreen } from './postfx'
 import { Sound, tracks, youtubeSource } from './audio'
 import {
   YT_STORE,
@@ -110,6 +136,40 @@ const save = () => {
   } catch {}
 }
 const view = createView($<HTMLCanvasElement>('room'), c, s, sound)
+// Adaptation progress lives in its own key so resetting it never touches config.
+let progress = (() => {
+  try {
+    return readProgress(localStorage.getItem(PROGRESS_STORE))
+  } catch {
+    return readProgress(null)
+  }
+})()
+if (c.detraining) detrain(progress, localDay())
+let dayBonus = progress.lastPlayedDay !== localDay(),
+  progressSavedAt = 0,
+  progressDirty = false,
+  resetArmed = 0,
+  pendingRestart = false,
+  lastSweat = 0
+const syncAdapt = () => {
+  s.adapt = c.progression ? adaptLevels(progress) : { heatA: 0, coldA: 0 }
+}
+syncAdapt()
+const saveProgress = (force = false) => {
+  progressDirty = true
+  const t = performance.now()
+  if (!force && t - progressSavedAt < 5000) return
+  progressSavedAt = t
+  progressDirty = false
+  try {
+    localStorage.setItem(PROGRESS_STORE, JSON.stringify(progress))
+  } catch {}
+}
+const flushProgress = () => progressDirty && saveProgress(true)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushProgress()
+})
+window.addEventListener('beforeunload', flushProgress)
 let ytHistory = (() => {
   try {
     return readHistory(localStorage.getItem(YT_STORE))
@@ -165,7 +225,7 @@ ${btn('help', icon(Keyboard, 20) + '<span>Controls</span>', 'side', 'Controls')}
 <button class="main" data-a="primary" id="primary"></button>
 ${toolbar('aroma', Leaf, 'Aroma')}${toolbar('music', Music2, 'Music')}</div>
 <div class="footGroup">${btn('unstuck', icon(LifeBuoy, 19) + '<span>Unstuck</span>', 'side', 'Unstuck (U)')}${btn('seats', icon(Armchair, 21) + '<span id="seat">Seating</span>', 'side', 'Seating')}</div></footer>
-<div id="status"></div><div id="condition" hidden class="glass"></div>
+<div id="status"></div><div id="condition" hidden class="glass"><div id="bodyRows" class="vRows"></div><div id="condRows"></div><div id="bodyChips" class="vTags"></div><div id="condTags"></div></div><div id="bodyToasts" aria-live="polite"></div>
 <section id="stoveInfo" class="glass" hidden aria-label="Stove status">
   <div class="stoveTitle">${icon(Flame, 18)} <span id="stoveName">Wood stove</span> <strong id="fireState"></strong></div>
   <div class="stoveReadings"><div><b id="stoneHeat"></b><small id="reading1Label">Stones</small></div>
@@ -176,6 +236,20 @@ ${toolbar('aroma', Leaf, 'Aroma')}${toolbar('music', Music2, 'Music')}</div>
   <div id="fireAdvice"></div>
 </section>`
 const stoveInfo = $('stoveInfo')
+const bodyHud = createBodyHud({
+  rows: $('bodyRows'),
+  chips: $('bodyChips'),
+  toasts: $('bodyToasts'),
+  sound,
+  onceEver: (id) => {
+    if (progress.milestones.includes(id)) return false
+    progress.milestones.push(id)
+    saveProgress()
+    return true
+  },
+})
+let tabHeld = false,
+  lastHudAt = performance.now() / 1000
 const stoveTool = hud.querySelector<HTMLButtonElement>('.tool[data-a=stove]')!
 function stoveOverview(remaining: number) {
   const manual = view.hands.active
@@ -362,17 +436,156 @@ const recipes = [
   { name: 'Midnight sun', oils: ['citrus', 'citrus', 'birch'] },
   { name: 'Dusk', oils: ['lavender', 'lavender', 'pine'] },
 ]
-function modes() {
+/** One-line plain-language hint under a control. */
+const hint = (t: string) => '<small class="hint">' + t + '</small>'
+const swh = (key: Key, label: string, text: string) => sw(key, label) + hint(text)
+const rangeh = (
+  key: Key,
+  label: string,
+  from: number,
+  to: number,
+  text: string,
+  step = 0.05,
+) => range(key, label, from, to, step) + hint(text)
+const openGroups = new Set<string>()
+const group = (id: string, label: string, ico: IconNode, html: string) =>
+  `<details class="group" data-g="${id}"${openGroups.has(id) ? ' open' : ''}><summary>${icon(ico, 17)}<span>${label}</span>${icon(ChevronDown, 15)}</summary><div class="groupBody">${html}</div></details>`
+function difficulty(full: boolean) {
+  const icons = [Leaf, Flame, Mountain, Skull]
   return (
-    title('Play mode') +
-    '<div class="choices" style="--cols:2">' +
-    btn('mode-fun', 'Fun', !c.realistic ? 'selected' : '') +
-    btn('mode-real', 'Realistic', c.realistic ? 'selected' : '') +
+    title('Difficulty · <span id="diffName">' + difficultyNames[c.difficulty] + '</span>') +
+    '<div class="choices presets" style="--cols:4">' +
+    [0, 1, 2, 3]
+      .map((i) =>
+        btn(
+          'preset-' + i,
+          icon(icons[i], 18) + '<b>' + difficultyNames[i] + '</b>',
+          c.difficulty === i ? 'selected' : '',
+          difficultyBlurbs[i],
+        ),
+      )
+      .join('') +
     '</div>' +
     desc(
-      c.realistic
-        ? 'Split wood and gather water at the porch pail. Melt snow with stove heat. Cook both sides on a stove to stay fed. Wet skin cools faster. Switching modes starts a new session.'
-        : 'Unlimited rack wood and tap water. Realistic starts a new survival session with an empty rack and bucket, freezing and lethal hazards.',
+      c.difficulty < 4
+        ? difficultyBlurbs[c.difficulty]
+        : 'Custom mix. Pick a preset to start from, or fine-tune below.',
+    ) +
+    (pendingRestart
+      ? '<div class="restartNote">' +
+        hint('Wood, water and hunger apply to the next session.') +
+        action('reset', 'Restart now', RotateCcw, true) +
+        '</div>'
+      : '') +
+    (full
+      ? group(
+          'custom',
+          'Customize',
+          Shield,
+          title('Resources') +
+            choose('woodSupply', ['Endless', 'Stocked rack', 'Split your own'], undefined, 3) +
+            hint('Stocked: every log burns away; restock from the woodpile outside.') +
+            choose('waterSupply', ['Tap water', 'Gather & melt'], undefined, 2) +
+            swh('hunger', 'Hunger', 'Cook and eat to stay fed.') +
+            swh('requireMatches', 'Require matches', 'Hold matches to light the stoves.') +
+            title('Hazards') +
+            swh('exposureRisk', 'Cold exposure', 'Long icy swims strain your body.') +
+            swh('heatRisk', 'Heat exhaustion', 'Staying far past your limit can make you faint.') +
+            swh('fireRisk', 'Fire from an open firebox', 'Close the stove door to contain sparks.') +
+            swh('airRisk', 'Stale air & coughing', 'Open the vent or door for fresh air.') +
+            swh('blackoutRisk', 'Blackouts with stale air', 'Needs stale air to be on.') +
+            swh('drownRisk', 'Drowning', 'Diving drunk into a cold shock is dangerous.') +
+            swh('fatalRisk', 'Fatal hazards', 'Exposure, fire, heat stroke and more can end a run.'),
+        )
+      : '')
+  )
+}
+/** Small SVG sparkline of adaptation history. */
+function spark() {
+  const h = progress.history
+  if (h.length < 2) return ''
+  const pts = (k: 'h' | 'c') =>
+    h
+      .map((e, i) => ((i / (h.length - 1)) * 100).toFixed(1) + ',' + (22 - e[k] * 20).toFixed(1))
+      .join(' ')
+  return `<svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none"><polyline points="${pts('c')}" class="sc"/><polyline points="${pts('h')}" class="sh"/></svg>`
+}
+function progressCard() {
+  const l = adaptLevels(progress)
+  const ring = (v: number, cls: string, label: string) =>
+    `<div class="ring ${cls}" style="--v:${(v * 100).toFixed(1)}"><b>${Math.round(v * 100)}%</b><small>${label}</small></div>`
+  const armed = performance.now() - resetArmed < 3000
+  return (
+    title('Body & progress') +
+    '<div class="progressCard">' +
+    '<div class="rings">' +
+    ring(l.heatA, 'heat', 'Heat') +
+    ring(l.coldA, 'cold', 'Cold') +
+    '<div class="pStats">' +
+    line('Rounds', String(progress.rounds)) +
+    line('Sauna time', Math.round(progress.saunaMinutes) + ' min') +
+    line('Ice dips', String(progress.iceDips)) +
+    '</div></div>' +
+    spark() +
+    (nextMilestone(progress)
+      ? '<div class="pNext">Next · ' + nextMilestone(progress) + '</div>'
+      : '') +
+    '</div>' +
+    swh('progression', 'Track rounds & adaptation', 'Each hot-to-cold round slowly makes you hardier.') +
+    choose('progressRate', ['Slow', 'Normal', 'Fast'], [0.5, 1, 2]) +
+    swh('adaptationFx', 'Adaptation changes the body', 'Off: keep the stats, feel no difference.') +
+    swh('detraining', 'Detraining', 'After 10 days away, adaptation slowly fades.') +
+    btn(
+      'progressreset',
+      icon(RotateCcw, 18) +
+        (armed
+          ? 'Tap again within 3 s to erase ' + progress.rounds + ' rounds'
+          : 'Reset adaptation'),
+      'wide' + (armed ? ' danger' : ''),
+    )
+  )
+}
+function bodySettings() {
+  return (
+    group(
+      'body',
+      'Body',
+      Thermometer,
+      swh('bodyModel', 'Smart body heat', 'Core and skin warm and cool separately. Off: the old simple warmth.') +
+        title('Body speed') +
+        choose('bodyRate', ['Gentle', 'Normal', 'Fast'], [0.8, 1, 1.25]) +
+        rangeh('loylyBite', 'Löyly bite', 0, 1.5, 'How hard a fresh pour hits your skin.') +
+        swh('sweatFatigue', 'Sweat fatigue', 'Long sessions dry you out and heat you faster.') +
+        swh('overheatFx', 'Overheating effects', 'Red edge, heartbeat and slower steps past your limit.') +
+        rangeh('afterdrop', 'Afterdrop', 0, 1.5, 'The core keeps cooling for a while after a dip.') +
+        rangeh('glow', 'Glow', 0, 1.5, 'The warm rebound after cold water.') +
+        rangeh('coldShock', 'Cold shock', 0, 1.5, 'The gasp when you jump into cold water.') +
+        rangeh('coldRate', 'Cold strain rate', 0.5, 1.5, 'How fast icy water wears you down.') +
+        swh('windChill', 'Wind chill', 'Wind cools you faster outdoors.') +
+        swh('wetChill', 'Wet skin chill', 'Water on your skin keeps evaporating heat away.') +
+        title('Drink') +
+        rangeh('drunkSeverity', 'Drink strength', 0, 1.5, 'Master scale for every drunk effect.') +
+        rangeh('drunkVision', 'Drunk vision', 0, 1.5, 'Blur, double vision and colour.') +
+        rangeh('drunkControl', 'Drunk control', 0, 1.5, 'Look lag, drift and a wobbly aim.') +
+        rangeh('drunkBody', 'Drunk body', 0, 1.5, 'Flushed skin, weaker shivers, feeling the heat late.') +
+        swh('drunkStumble', 'Stumbles', 'Occasional stumbles, and slips on a wet floor.') +
+        swh('absorptionDelay', 'Delayed absorption', 'A drink hits about 40 s later.') +
+        swh('plungeSobers', 'Cold plunge sobers', 'Off: cold water only clears your head briefly.'),
+    ) +
+    group(
+      'visual',
+      'Visual comfort',
+      EyeOff,
+      hint('Screen effects only. Mechanics stay as set above.') +
+        range('fxShake', 'Camera shake', 0, 1, 0.05) +
+        range('fxSway', 'Sway', 0, 1, 0.05) +
+        range('fxBlur', 'Blur & trails', 0, 1, 0.05) +
+        range('fxDoubleVision', 'Double vision', 0, 1, 0.05) +
+        range('fxTint', 'Colour & vignette', 0, 1, 0.05) +
+        title('Body status') +
+        choose('hudBody', ['Minimal', 'Standard', 'Detailed']) +
+        hint('Hold Tab in Explore for the full body readout.') +
+        swh('hints', 'Hints', 'Action chips like "Ready to cool" and the warmth tick.'),
     )
   )
 }
@@ -479,7 +692,8 @@ function contents(kind: string): [string, string] {
     case 'settings':
       return [
         'Settings',
-        modes() +
+        difficulty(true) +
+          bodySettings() +
           range('volume', 'Sauna sounds', 0, 1, 0.01) +
           range('sensitivity', 'Look sensitivity', 0.3, 1.9, 0.05) +
           sw('fahrenheit', 'Fahrenheit') +
@@ -503,16 +717,7 @@ function contents(kind: string): [string, string] {
             'beerBrand',
             beerBrands.map((b) => b.name),
           ) +
-          title('Optional hazards') +
-          sw('fireRisk', 'Fire from an open firebox') +
-          sw('airRisk', 'Stale air & coughing') +
-          sw('blackoutRisk', 'Blackouts with stale air') +
-          (c.realistic
-            ? sw('fatalRisk', 'Fatal exposure, fire & suffocation')
-            : '') +
-          desc(
-            'Blackouts require stale air. Open the cabin door or the vent for fresh air. Close the stove door to contain sparks.',
-          ) +
+          progressCard() +
           title('Performance presets') +
           choose('quality', ['Eco', 'Balanced', 'High']) +
           range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
@@ -534,7 +739,8 @@ function contents(kind: string): [string, string] {
     case 'timer':
       return [
         'Session',
-        modes() +
+        difficulty(false) +
+          progressCard() +
           title('Scenario') +
           choose(
             'scenario',
@@ -864,16 +1070,17 @@ function refresh() {
   const badges: string[] = []
   const meta: string[] = []
 
+  // Warmth, cold, hydration and alcohol live in the persistent body HUD.
+  const bodyShown = bodyHud.render(
+    s,
+    c,
+    view.hands.active,
+    tabHeld,
+    (n: number) => (c.fahrenheit ? (n * 1.8 + 32).toFixed(1) + '°F' : n.toFixed(1) + '°'),
+    performance.now() / 1000 - lastHudAt,
+  )
+  lastHudAt = performance.now() / 1000
   if (view.hands.active) {
-    const warmthPct = s.bodyHeat * 100
-    vRows.push(
-      vital(
-        warmthPct < 20 ? 'vCold' : 'vWarmth',
-        Thermometer,
-        'Warmth',
-        warmthPct,
-      ),
-    )
     if (c.peeEnabled && (s.bladder > 0.03 || view.peeState().unzipped)) {
       const bPct = s.bladder * 100
       vRows.push(
@@ -883,16 +1090,6 @@ function refresh() {
           s.bladder >= 0.9 ? 'Bursting' : 'Bladder',
           bPct,
           s.bladder >= 0.85 ? 'vUrgent' : '',
-        ),
-      )
-    }
-    if (s.alcohol >= 0.05) {
-      vRows.push(
-        vital(
-          'vDrunk',
-          Sparkles,
-          s.alcoholStage || 'Buzz',
-          s.alcohol * 100,
         ),
       )
     }
@@ -908,7 +1105,7 @@ function refresh() {
       ),
     )
   }
-  if (c.realistic) {
+  if (rules(c).hunger) {
     const { fullness, poison } = s.appetite
     vRows.push(
       vital(
@@ -919,30 +1116,23 @@ function refresh() {
         fullness < 0.18 ? 'vDanger' : '',
       ),
     )
-    if (s.cold > 0.18) {
-      vRows.push(
-        vital(
-          'vCold',
-          Snowflake,
-          s.cold > 0.74 ? 'Freezing' : 'Cold',
-          s.cold * 100,
-          s.cold > 0.74 ? 'vDanger' : '',
-        ),
-      )
-    }
-    if (s.injury > 0) {
-      vRows.push(vital('vDanger', Flame, 'Danger', s.injury * 100, 'vDanger'))
-    }
     if (poison) badges.push(`<span class="vTag vWarn">Food poisoning · ${Math.ceil(poison)}s</span>`)
-    meta.push(
-      'Rack ' +
-        s.rack +
-        ' · Reserve ' +
+  }
+  if (c.fatalRisk && s.injury > 0)
+    vRows.push(vital('vDanger', Flame, 'Danger', s.injury * 100, 'vDanger'))
+  const res: string[] = []
+  if (rules(c).finiteWood) res.push('Rack ' + s.rack)
+  if (rules(c).gatherWater)
+    res.push(
+      'Reserve ' +
         Math.floor(s.melted) +
         ' ml' +
         (s.snow > 0 ? ' · Snow ' + Math.ceil(s.snow) + ' ml' : ''),
     )
-  }
+  if (res.length) meta.push(res.join(' · '))
+  const round = bodyHud.meta(s, c, progress)
+  if (round && view.hands.active) meta.unshift(round)
+  if (tabHeld && view.hands.active && c.bodyModel) meta.push(...bodyHud.drivers(s))
   if (
     !s.outdoors &&
     (s.aromas.steak ||
@@ -989,15 +1179,18 @@ function refresh() {
   }
   if (c.showFPS) meta.push(Math.round(view.fps) + ' FPS')
 
-  const condHtml =
-    (vRows.length ? `<div class="vRows">${vRows.join('')}</div>` : '') +
+  const rowsHtml = vRows.length ? `<div class="vRows">${vRows.join('')}</div>` : ''
+  const tagsHtml =
     (badges.length ? `<div class="vTags">${badges.join('')}</div>` : '') +
-    (meta.length ? `<div class="vMeta">${meta.join(' · ')}</div>` : '')
-  const info = $('condition')
-  info.hidden = !condHtml
+    (meta.length
+      ? `<div class="vMeta">${(tabHeld ? meta.map((m) => '<div>' + m + '</div>') : [meta.join(' · ')]).join('')}</div>`
+      : '')
+  const condHtml = rowsHtml + '\u0000' + tagsHtml
+  $('condition').hidden = !rowsHtml && !tagsHtml && !bodyShown
   if (condHtml !== lastConditionHtml) {
     lastConditionHtml = condHtml
-    info.innerHTML = condHtml
+    $('condRows').innerHTML = rowsHtml
+    $('condTags').innerHTML = tagsHtml
   }
   set('humidity', Math.round(s.humidity) + '%')
   set('time', time(s.timer))
@@ -1134,6 +1327,14 @@ function change(key: Key, value: string | boolean) {
     c.steamQuality = c.outsideQuality = c.quality
   }
   if (key === 'quality' || key === 'renderScale') view.resize()
+  // Any manual edit of a preset key turns the header to Custom (or back).
+  if ((presetKeys as readonly string[]).includes(key)) {
+    c.difficulty = matchPreset(c)
+    set('diffName', difficultyNames[c.difficulty])
+  }
+  if ((sessionKeys as readonly string[]).includes(key)) pendingRestart = true
+  c.realistic = c.woodSupply === 2 && c.waterSupply === 1
+  if (key === 'progression' || key === 'adaptationFx') syncAdapt()
   if (current !== 'design') save()
 }
 function clampVideoPosition() {
@@ -1247,6 +1448,17 @@ function playYouTube(raw: string) {
       : 'YouTube playing · Drag bar to move',
   )
 }
+// Remember which settings groups are open across re-renders.
+panel.addEventListener(
+  'toggle',
+  (e) => {
+    const d = e.target as HTMLDetailsElement
+    if (!d.dataset?.g) return
+    if (d.open) openGroups.add(d.dataset.g)
+    else openGroups.delete(d.dataset.g)
+  },
+  true,
+)
 panel.onsubmit = (e) => {
   e.preventDefault()
   playYouTube(panel.querySelector<HTMLInputElement>('input[type=url]')!.value)
@@ -1267,19 +1479,29 @@ function handle(a: string) {
     refresh()
     return
   }
-  if (op === 'mode') {
-    const real = key === 'real'
-    if (real === c.realistic) return
-    c.realistic = c.fireRisk = c.airRisk = c.blackoutRisk = c.fatalRisk = real
+  if (op === 'preset') {
+    const p = Number(key) as 0 | 1 | 2 | 3
+    if (!(p >= 0 && p <= 3)) return
+    const { needsNewSession } = applyPreset(c, p)
+    if (needsNewSession) pendingRestart = true
     save()
-    const previousPanel = current
-    handle('reset')
-    open(previousPanel)
-    toast(
-      real
-        ? 'Realistic · gather wood and water outside'
-        : 'Fun · unlimited firewood and water',
-    )
+    renderPanel(true)
+    toast(difficultyNames[p] + ' · ' + difficultyBlurbs[p].split('.')[0])
+    return
+  }
+  if (op === 'progressreset') {
+    if (performance.now() - resetArmed > 3000) {
+      resetArmed = performance.now()
+      renderPanel(true)
+      setTimeout(() => current && renderPanel(true), 3050)
+      return
+    }
+    resetArmed = 0
+    progress = emptyProgress()
+    saveProgress(true)
+    syncAdapt()
+    renderPanel(true)
+    toast('Adaptation reset')
     return
   }
   if (op === 'unstuck') {
@@ -1389,6 +1611,9 @@ function handle(a: string) {
     return
   }
   if (op === 'reset') {
+    pendingRestart = false
+    dayBonus = progress.lastPlayedDay !== localDay()
+    lastSweat = 0
     s.start(c)
     view.reset()
     $('result').hidden = true
@@ -1495,6 +1720,11 @@ function quickToggleMusic() {
 document.addEventListener('keydown', (e) => {
   if (s.death) {
     if (e.code === 'Enter') handle('reset')
+    return
+  }
+  if (e.code === 'Tab' && view.hands.active && !current) {
+    e.preventDefault()
+    tabHeld = true
     return
   }
   if (e.code === 'Escape') {
@@ -1632,6 +1862,7 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('keyup', (e) => {
   view.keys.delete(e.code)
+  if (e.code === 'Tab') tabHeld = false
   if ((e.code === 'KeyE' || e.code === 'Space') && doorHoldDown) {
     releaseDoorHold()
     return
@@ -1657,6 +1888,42 @@ document.addEventListener('keyup', (e) => {
     view.hands.beerSpill(false)
   }
 })
+/** Per-frame body bookkeeping: events → sounds, toasts, XP and stats. */
+function bodyFrame(dt: number) {
+  bodyHud.tick(dt, s, c)
+  if (!s.paused && c.progression && c.bodyModel) {
+    const sweat = s.body.sweatL
+    if (sweat > lastSweat) progress.totalSweatL += sweat - lastSweat
+    lastSweat = sweat
+    if (!s.outdoors && s.air >= 50) progress.saunaMinutes += dt / 60
+    saveProgress()
+  }
+  for (const ev of s.events.splice(0)) {
+    if (ev.kind === 'wave') bodyHud.wave(ev.value, c)
+    else if (ev.kind === 'slip') bodyHud.toast('Slipped on the wet floor', 'warn')
+    else if (ev.kind === 'iceDip' && c.progression) {
+      progress.iceDips++
+      for (const m of claimMilestones(progress)) bodyHud.toast(m, 'gold')
+      saveProgress()
+    } else if (ev.kind === 'round' && c.progression) {
+      const before = adaptLevels(progress)
+      const xp = applyRound(progress, ev.round, ev.index, dayBonus, c.progressRate, localDay())
+      const after = adaptLevels(progress)
+      syncAdapt()
+      bodyHud.toast(
+        'Round ' + (ev.index + 1) + ' complete · +' + xp.heat.toFixed(1) + ' heat · +' + xp.cold.toFixed(1) + ' cold',
+      )
+      const up = (a: number, b: number) => Math.floor(b * 10) > Math.floor(a * 10)
+      if (up(before.heatA, after.heatA))
+        bodyHud.toast('Heat tolerance ' + Math.floor(after.heatA * 10) * 10 + '%', 'gold')
+      if (up(before.coldA, after.coldA))
+        bodyHud.toast('Cold tolerance ' + Math.floor(after.coldA * 10) * 10 + '%', 'gold')
+      for (const m of claimMilestones(progress)) bodyHud.toast(m, 'gold')
+      saveProgress(true)
+      if (current === 'timer' || current === 'settings') renderPanel(true)
+    }
+  }
+}
 let acc = 0,
   peeStoneToastCd = 0,
   peeBucketToastCd = 0,
@@ -1891,6 +2158,7 @@ view.run(
       set('cause', s.death + ' · ' + time(s.timer))
       $('result').hidden = false
     }
+    bodyFrame(dt)
     const dark = s.incapacitated ? 1 : 0
     const coughStress =
       sm.coughing > 0
@@ -1901,15 +2169,30 @@ view.run(
       s.appetite.poison ? 0.12 + 0.07 * Math.sin(s.time * 3) : 0,
       coughStress,
     )
-    const drunkVis = smooth((s.alcohol - 0.18) / 0.82)
-    const drunkBlur =
-      smooth((s.alcohol - 0.42) / 0.58) *
-      (1.05 + 0.4 * Math.sin(s.time * 1.35))
+    // One impairment pipeline (IDEAS.md A4): post-process on top of the frame,
+    // or the original CSS filter + veil path at Eco quality.
+    const ch = c.bodyModel || s.impair > 0
+      ? impairmentChannels(
+          {
+            impair: s.impair,
+            t: s.time,
+            heatOver: s.heatOver,
+            skin: c.bodyModel ? s.body.skin : 33,
+            shock: s.body.shock * (c.bodyModel ? 1 : 0),
+            flash: bodyHud.flash,
+          },
+          c,
+        )
+      : soberChannels()
+    const usePost = c.quality > 0 && view.screenFx.supported && !dark
+    view.screenFx.apply(usePost ? ch : null, view.turn)
+    const css = cssScreen(ch)
+    const cssOn = !usePost && (ch.blur > 0.04 || ch.vignette > 0.01 || Math.abs(ch.saturation - 1) > 0.01)
     $('room').style.filter = dark
       ? 'brightness(0)'
       : stress > 0.02
         ? 'blur(' +
-          (stress * 3 + drunkBlur * 0.6) +
+          (stress * 3 + (usePost ? 0 : ch.blur * 0.6)) +
           'px) saturate(' +
           (1 - stress * 0.8) +
           ') brightness(' +
@@ -1917,21 +2200,19 @@ view.run(
           ')'
         : s.diving
           ? 'saturate(1.34) blur(.72px)'
-          : drunkVis > 0.01
-            ? (drunkBlur > 0.04 ? 'blur(' + drunkBlur.toFixed(2) + 'px) ' : '') +
-              'saturate(' +
-              (1 + drunkVis * 0.22).toFixed(3) +
-              ') brightness(' +
-              (1 + drunkVis * 0.04).toFixed(3) +
-              ')'
+          : cssOn
+            ? css.filter
             : ''
-    $('frost').style.opacity = String(Math.max(0, (s.cold - 0.25) * 1.22))
+    const chill = c.bodyModel
+      ? Math.max(0, Math.min(1, (20 - s.body.skin) / 18)) * c.fxTint
+      : s.cold
+    $('frost').style.opacity = String(Math.max(0, (chill - 0.25) * 1.22))
     $('veil').style.opacity = String(
       Math.max(
         stress,
         s.diving ? 0.47 : 0,
         s.fire * 0.48 * Number(!s.outdoors),
-        drunkVis * 0.26,
+        usePost ? 0 : css.veil,
       ),
     )
     $('veil').style.setProperty(
@@ -1942,8 +2223,8 @@ view.run(
           ? '#a82e05'
           : coughStress > 0.12
             ? '#4c160b'
-            : drunkVis > 0.12 && stress <= 0.02
-              ? '#6b3a12'
+            : !usePost && css.veil > 0.01 && stress <= 0.02
+              ? css.rim
               : '#050306',
     )
     sound.update(c, s, dt)
@@ -2023,7 +2304,7 @@ function explore(on: boolean) {
     set('look', hasFinePointer() ? 'Click · Look' : 'Drag · Look')
     lockExplorePointer()
     toast(
-      c.realistic
+      rules(c).gatherWater || rules(c).mustSplit
         ? 'Turn around · gather water on the porch and split wood outside'
         : 'E to interact · tap door for quick exit, hold to keep open',
     )

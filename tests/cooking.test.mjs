@@ -65,7 +65,7 @@ test('Hunger and sickness only affect Realistic and pause with play', () => {
     c = { ...defaults }
   s.bite(new Meal('steak'), c)
   assert.equal(s.appetite.poison, 0)
-  c.realistic = true
+  c.hunger = true // difficulty key (IDEAS.md A5); realistic is derived now
   s.bite(new Meal('steak'), c)
   assert.ok(s.pace < 1)
   s.paused = true

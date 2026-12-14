@@ -14,6 +14,25 @@ import {
 import { scenarios, type Activity } from './scenarios.ts'
 import { levels, yard, yardClear } from './levels.ts'
 import { StoneGrid, HIT_STONE, HIT_STEEL, HIT_BUCKET } from './ladle.ts'
+import {
+  newBody,
+  stepBody,
+  heatLimit,
+  enterWater,
+  hydration,
+  WATER_H,
+  type BodyState,
+  type Exposure,
+  type Traits,
+} from './body.ts'
+import {
+  presets,
+  matchPreset,
+  legacyRealistic,
+  rules,
+} from './difficulty.ts'
+import { newTracker, updateTracker, type RoundResult } from './progress.ts'
+import { impairmentOf } from './impairment.ts'
 export const seasons = ['Winter', 'Spring', 'Summer', 'Autumn']
 export const scents = ['Pure water', ...ingredients.map((i) => i.name)]
 /** Drops per bottle tip. */
@@ -31,6 +50,14 @@ export type PlacedBeer = {
   level: number
   outdoors: boolean
 }
+export type BodyActivity = 'seated' | 'stand' | 'walk' | 'sprint' | 'chop' | 'swim'
+/** Moments the app turns into sounds, toasts and XP. */
+export type BodyEvent =
+  | { kind: 'round'; round: RoundResult; index: number }
+  | { kind: 'wave'; value: number }
+  | { kind: 'shock'; value: number }
+  | { kind: 'iceDip'; temp: number }
+  | { kind: 'slip' }
 export const defaults = {
   width: 4.4,
   depth: 4,
@@ -79,6 +106,53 @@ export const defaults = {
   /** Steer the ladle over the stones with the mouse; false = scripted pour. */
   ladleSteer: true,
   ladleSens: 1,
+  // Body heat (A1). bodyModel false = legacy one-number warmth.
+  bodyModel: true,
+  bodyRate: 1,
+  loylyBite: 1,
+  sweatFatigue: true,
+  overheatFx: true,
+  heatRisk: false,
+  // Cooling (A2).
+  afterdrop: 1,
+  glow: 1,
+  coldShock: 1,
+  windChill: true,
+  wetChill: true,
+  exposureRisk: false,
+  coldRate: 1,
+  // Adaptation (A3).
+  progression: true,
+  progressRate: 1,
+  adaptationFx: true,
+  detraining: false,
+  // Drink (A4).
+  drunkSeverity: 1,
+  drunkVision: 1,
+  drunkControl: 1,
+  drunkBody: 1,
+  drunkStumble: true,
+  absorptionDelay: true,
+  plungeSobers: true,
+  drownRisk: false,
+  // Difficulty (A5). Presets only write keys; 4 = Custom.
+  difficulty: 0,
+  woodSupply: 0,
+  waterSupply: 0,
+  hunger: false,
+  // Owned by the chopping and sickness features; presets write them.
+  chopInjury: 0,
+  chopDifficulty: 1,
+  sicknessMode: 1,
+  // Comfort sliders, never touched by presets.
+  fxShake: 1,
+  fxBlur: 1,
+  fxSway: 1,
+  fxDoubleVision: 1,
+  fxTint: 1,
+  // Body HUD: 0 Minimal, 1 Standard, 2 Detailed.
+  hudBody: 1,
+  hints: true,
 }
 export type Config = typeof defaults
 export function readConfig(data: any): Config {
@@ -104,6 +178,20 @@ export function readConfig(data: any): Config {
     ['music', 0, 1],
     ['sensitivity', 0.3, 1.9],
     ['ladleSens', 0.5, 2],
+    ['loylyBite', 0, 1.5],
+    ['afterdrop', 0, 1.5],
+    ['glow', 0, 1.5],
+    ['coldShock', 0, 1.5],
+    ['coldRate', 0.5, 1.5],
+    ['drunkSeverity', 0, 1.5],
+    ['drunkVision', 0, 1.5],
+    ['drunkControl', 0, 1.5],
+    ['drunkBody', 0, 1.5],
+    ['fxShake', 0, 1],
+    ['fxBlur', 0, 1],
+    ['fxSway', 0, 1],
+    ['fxDoubleVision', 0, 1],
+    ['fxTint', 0, 1],
   ] as const)
     c[name] = clamp(c[name], min, max)
   for (const [name, values] of Object.entries({
@@ -121,6 +209,15 @@ export function readConfig(data: any): Config {
     beerBrand: [0, 1],
     dose: [100, 200, 350],
     speed: [0, 1, 4, 12],
+    bodyRate: [0.8, 1, 1.25],
+    progressRate: [0.5, 1, 2],
+    difficulty: [0, 1, 2, 3, 4],
+    woodSupply: [0, 1, 2],
+    waterSupply: [0, 1],
+    chopInjury: [0, 1, 2],
+    chopDifficulty: [0, 1, 2],
+    sicknessMode: [0, 1, 2],
+    hudBody: [0, 1, 2],
   })) {
     const key = name as keyof Config
     if (!values.includes(Number(c[key])))
@@ -130,6 +227,23 @@ export function readConfig(data: any): Config {
   if (data?.renderScale === undefined) c.renderScale = [0.65, 1, 1][c.quality]
   if (data?.steamQuality === undefined) c.steamQuality = c.quality
   if (data?.outsideQuality === undefined) c.outsideQuality = c.quality
+  // Saves from before difficulty presets: Fun becomes Relaxed, Realistic
+  // becomes Realistic, and every hazard switch the player stored survives.
+  if (data?.difficulty === undefined) {
+    const legacyReal = data?.realistic === true
+    Object.assign(c, presets[legacyReal ? 2 : 0])
+    for (const k of [
+      'fireRisk',
+      'airRisk',
+      'blackoutRisk',
+      'fatalRisk',
+      'requireMatches',
+    ] as const)
+      if (typeof data?.[k] === 'boolean') c[k] = data[k]
+    if (!legacyReal) c.fatalRisk = false // fatal was only reachable in realistic
+    c.difficulty = matchPreset(c)
+  }
+  c.realistic = legacyRealistic(c) // derived, kept only for old readers
   return c
 }
 export const clamp = (n: number, min = 0, max = 1) =>
@@ -308,12 +422,20 @@ export class Sauna {
   injury = 0
   death = ''
   start(c: Config) {
+    // Adaptation belongs to the player, not the session.
+    const adapt = this.adapt
     Object.assign(this, new Sauna())
+    this.adapt = adapt
     this.scenario = c.scenario
-    this.water = c.realistic ? 0 : 2000
+    this.water = rules(c).gatherWater ? 0 : 2000
+    if (rules(c).stockedRack) this.rack = 23
   }
   collect(c: Config) {
-    if (this.paused || !c.realistic || this.snow + this.melted >= 1999.999)
+    if (
+      this.paused ||
+      !rules(c).gatherWater ||
+      this.snow + this.melted >= 1999.999
+    )
       return false
     const amount = Math.min(1000, 2000 - this.snow - this.melted)
     if (c.season === 0 || sky(c).weather === 2) this.snow += amount
@@ -322,10 +444,17 @@ export class Sauna {
   }
   takeWood(c: Config) {
     if (this.paused || this.carried >= 4 || this.transfer) return false
-    if (c.realistic && !this.rack) return false
+    if (rules(c).finiteWood && !this.rack) return false
     if (this.rack) this.rack--
     this.carried++
     return true
+  }
+  /** Stocked-rack mode: carry ready logs from the outdoor woodpile (up to 4). */
+  carryFromPile(c: Config) {
+    if (this.paused || this.transfer || !rules(c).stockedRack) return 0
+    const n = Math.max(0, 4 - this.carried)
+    this.carried += n
+    return n
   }
   returnWood() {
     if (this.paused || this.transfer) return 0
@@ -396,7 +525,170 @@ export class Sauna {
   kneeling = false
   lowSeat = false
   hat = false
-  bodyHeat = 0.28
+  /** Legacy one-number warmth (bodyModel = false). */
+  legacyHeat = 0.28
+  /** Two-node body (core/skin), see body.ts. */
+  body: BodyState = newBody()
+  /** Long-term adaptation, injected by the app from the progress save. */
+  adapt = { heatA: 0, coldA: 0 }
+  /** What the player is doing, for metabolism. Set by the view each frame. */
+  activity: BodyActivity = 'seated'
+  /** Clothing insulation, m²K/W (towel held outdoors 0.08). Set by the view. */
+  insulation = 0
+  /** Standing barefoot in snow (set by the view). */
+  onSnow = false
+  /** Eye position, for the löyly wave travel time. Set by the view. */
+  head = { x: 0.6, y: 1.6, z: 1.2 }
+  /** Unabsorbed alcohol, same units as `alcohol`. */
+  stomach = 0
+  /** 0..1 alertness from a cold shock; masks impairment. */
+  clarity = 0
+  /** Alcohol diuresis volume (bladder units), counted as fluid lost. */
+  diuresis = 0
+  /** Seconds under water while diving. */
+  underwater = 0
+  /** Coldest-water immersion this dip, seconds (progress stats). */
+  plungeTime = 0
+  /** Round detection for adaptation (A3). */
+  tracker = newTracker()
+  /** Finished rounds and body moments for the app to celebrate. Drain each frame. */
+  events: BodyEvent[] = []
+  /** Pending löyly waves on their way to the head. */
+  waves: { at: number; amount: number }[] = []
+  private useBody = true
+  private cfg: Config | null = null
+  get bodyHeat() {
+    return this.useBody ? this.body.warmth : this.legacyHeat
+  }
+  set bodyHeat(v: number) {
+    this.legacyHeat = v
+  }
+  /** Ready-to-cool core, °C, with the current traits. */
+  get heatLimit() {
+    return heatLimit(this.traits())
+  }
+  /** One impairment value for vision, control and physiology (A4). */
+  get impairment() {
+    return impairmentOf(
+      this.alcohol,
+      this.cfg?.drunkSeverity ?? 1,
+      this.clarity,
+    )
+  }
+  /**
+   * Stable public read for other features (ladle, chopping): impairment
+   * 0..1, already scaled by drunkSeverity; 0 when drunk effects are off.
+   */
+  get impair() {
+    return clamp(this.impairment)
+  }
+  /** The control channel: `impair` × drunkControl, 0..1. */
+  get impairControl() {
+    return clamp(this.impairment * (this.cfg?.drunkControl ?? 1))
+  }
+  /** Shivering 0..1 (drives the jitter). */
+  get shiver() {
+    return this.useBody
+      ? clamp(this.body.shiv / 250)
+      : clamp((this.cold - 0.38) * 1.6)
+  }
+  get hydration() {
+    return hydration(this.body.sweatL, this.drinks, this.diuresis)
+  }
+  /** 0..1 how far past "Overheating" (limit + 0.5) the core is. */
+  get heatOver() {
+    if (!this.useBody || this.cfg?.overheatFx === false) return 0
+    return clamp((this.body.core - (this.heatLimit + 0.5)) / 1.1)
+  }
+  /** Physiology traits for the body model. */
+  traits(c: Config | null = this.cfg): Traits {
+    const fx = c?.adaptationFx ?? true
+    return {
+      heatA: fx ? this.adapt.heatA : 0,
+      coldA: fx ? this.adapt.coldA : 0,
+      alcohol: clamp(this.impairment * (c?.drunkBody ?? 1)),
+      timeScale: 5 * (c?.bodyRate ?? 1),
+      heatSens: 1,
+      coldSens: c?.coldRate ?? 1,
+      loylyBite: c?.loylyBite ?? 1,
+      afterdrop: c?.afterdrop ?? 1,
+      glow: c?.glow ?? 1,
+      sweatFatigue: c?.sweatFatigue ?? true,
+      wetChill: c?.wetChill ?? true,
+    }
+  }
+  /** Creek or lake temperature (moves to the environment definition later). */
+  waterTemp(c: Config) {
+    return [1, 4, 16, 7][c.season] ?? 7
+  }
+  /** What the skin is exposed to right now (A1 table). */
+  exposure(c: Config, outdoor = sky(c).outdoor): Exposure {
+    const met = {
+      seated: 60,
+      stand: 70,
+      walk: 110,
+      sprint: 180,
+      chop: 220,
+      swim: 220,
+    }[this.activity]
+    if (this.bathing)
+      return {
+        kind: 'water',
+        temp: this.tubWater,
+        radiant: this.tubWater,
+        vapour: 0,
+        hc: WATER_H.tub,
+        insulation: 0,
+        metabolic: 60,
+      }
+    if (this.swimming)
+      return {
+        kind: 'water',
+        temp: this.waterTemp(c),
+        radiant: 0,
+        vapour: 0,
+        hc: this.diving ? WATER_H.dive : WATER_H.swim,
+        insulation: 0,
+        metabolic: Math.max(met, 220),
+      }
+    if (this.outdoors) {
+      const { weather } = sky(c)
+      const wind = c.windChill
+        ? [3, 2, 1, 2][c.season] + (weather > 1 ? 1 : 0)
+        : 0
+      return {
+        kind: 'air',
+        temp: outdoor,
+        radiant: weather === 1 ? outdoor - 4 : outdoor,
+        vapour: 4,
+        hc: 3 + 6 * Math.sqrt(wind),
+        insulation: this.insulation,
+        metabolic: met,
+        extra: this.onSnow ? -25 : 0,
+      }
+    }
+    const off = this.kneeling ? 18 : this.lowSeat ? 12 : 0
+    const level = this.kneeling ? 0.4 : this.lowSeat ? 0.6 : 1
+    const wave = this.kneeling ? 0.3 : this.lowSeat ? 0.5 : 1
+    const stone = clamp((this.stones - this.air) * 0.025, 0, 10) * level
+    return {
+      kind: 'air',
+      temp: this.air - off,
+      radiant: 0.6 * (this.wall - off) + 0.4 * (this.air - off) + stone - (this.hat ? 4 : 0),
+      vapour: this.vapour * (1 - (1 - level) * 0.5) + this.body.burst * wave,
+      hc: (4 + 7 * this.breeze + 2.5 * clamp(this.steam)) * (this.hat ? 0.92 : 1),
+      insulation: 0,
+      metabolic: met,
+    }
+  }
+  /** Entering cold water: the gasp. Returns the shock level. */
+  enterWater(c: Config, temp = this.waterTemp(c)) {
+    if (!this.useBody || c.coldShock <= 0) return 0
+    const shock = enterWater(this.body, temp, this.traits(c), c.coldShock)
+    this.clarity = Math.max(this.clarity, shock)
+    if (shock > 0.3) this.events.push({ kind: 'shock', value: shock })
+    return shock
+  }
   oxygen = 1
   distress = 0
   blackout = 0
@@ -428,20 +720,33 @@ export class Sauna {
     if (this.bladder < 0.92) return 'Full bladder'
     return 'Bursting!'
   }
-  drinkBeer(amount: number, abv = 5.5, fillBladder = true) {
+  /**
+   * `absorb` (c.absorptionDelay) routes the alcohol through the stomach so it
+   * hits ~40 s later; off keeps the old instant effect.
+   */
+  drinkBeer(amount: number, abv = 5.5, fillBladder = true, absorb = false) {
     if (this.paused || amount <= 0) return
     const frac = clamp(amount, 0, 1)
-    this.bodyHeat = Math.max(0, this.bodyHeat - frac * 0.14)
+    // A cold beer is a heat sink: 0.5 L at 6 °C ≈ 65 kJ over 1.9 m² of Cc.
+    if (this.useBody) this.body.core -= frac * 0.27
+    else this.legacyHeat = Math.max(0, this.legacyHeat - frac * 0.14)
     this.drinks += frac
     // Gradual, fun accumulation: ~25% per 5.2% lager, ~33% per 7% Mocny Full.
     const gain = frac * (abv / 5.5) * 0.26
-    this.alcohol = clamp(this.alcohol + gain, 0, 1)
+    if (absorb) this.stomach = clamp(this.stomach + gain, 0, 1)
+    else this.alcohol = clamp(this.alcohol + gain, 0, 1)
     // Drinking beer fills the bladder (~68% per full 500 ml bottle) when pee system is enabled.
     if (fillBladder) this.bladder = clamp(this.bladder + frac * 0.68, 0, 1)
   }
   /** Jumping into the cold creek gives an immediate sobering shock. */
   coldPlunge(c: Config) {
-    if (this.paused || this.alcohol <= 0.01) return 0
+    if (this.paused) return 0
+    // Realistic: cold water clears the head for a while, not the blood.
+    if (!c.plungeSobers) {
+      this.clarity = Math.max(this.clarity, 0.6)
+      return 0
+    }
+    if (this.alcohol <= 0.01) return 0
     const { outdoor } = sky(c)
     const chill = clamp((16 - outdoor) / 26)
     const drop = Math.min(this.alcohol, 0.22 + 0.16 * chill)
@@ -557,17 +862,19 @@ export class Sauna {
     this.scent = clamp(total(this.aromas))
   }
   get pace() {
-    const drunkPace = 1 - smooth((this.alcohol - 0.35) / 0.65) * 0.16
+    const drunkPace =
+      1 - smooth((this.impairControl - 0.35) / 0.65) * 0.16
     return (
       (this.appetite.poison ? 0.68 : 1) *
       (this.appetite.fullness < 0.18 ? 0.75 : 1) *
+      (this.heatOver > 0 ? 0.85 : 1) *
       drunkPace
     )
   }
   bite(meal: Meal, c: Config) {
     if (this.paused || !meal.bites) return
     meal.bites--
-    if (!c.realistic) return
+    if (!rules(c).hunger) return
     const a = this.appetite
     if (meal.state !== 'Ready')
       a.poison = Math.max(a.poison, meal.state === 'Burnt' ? 20 : 36)
@@ -708,40 +1015,22 @@ export class Sauna {
     if (this.diving) this.record('dive')
     this.smoke = Math.max(0, this.smoke - dt * 0.42)
     this.breeze *= Math.exp(-dt * 1.35)
-    const source = this.bathing
-      ? this.tubWater * 1.85
-      : this.swimming
-        ? 0
-        : this.outdoors
-          ? outdoor
-          : this.air - (this.kneeling ? 18 : this.lowSeat ? 12 : 0)
-    const target =
-      clamp((source + 5) / 96) * (this.hat && !this.outdoors ? 0.82 : 1)
-    this.bodyHeat +=
-      (target - this.bodyHeat) *
-      (1 -
-        Math.exp(-dt * (this.swimming ? 0.24 : this.bathing ? 0.085 : 0.028)))
-    // Exposure is accelerated for play. A wet player cools faster in wind.
-    if (
-      this.bathing ||
-      this.swimming ||
-      (this.outdoors && sky(c).weather === 3)
-    )
-      this.wetSkin = 1
-    else
-      this.wetSkin = Math.max(
-        0,
-        this.wetSkin -
-          dt * (this.outdoors ? 0.004 : this.air > 55 ? 0.053 : 0.013),
-      )
-    const chill = this.swimming
-      ? 0.049
-      : this.bathing
-        ? (24 - this.tubWater) * 0.0019
-        : this.outdoors
-          ? (9 - outdoor) * 0.00034 * (1 + 1.12 * this.wetSkin)
-          : (14.3 - this.air) * 0.00053
-    this.cold = c.realistic ? clamp(this.cold + dt * chill) : 0
+    this.cfg = c
+    this.useBody = c.bodyModel
+    // Delayed absorption: the stomach empties into the blood over ~40 s.
+    if (this.stomach > 0) {
+      const x =
+        c.absorptionDelay === false
+          ? this.stomach
+          : this.stomach * (1 - Math.exp(-dt / 40))
+      this.stomach = Math.max(0, this.stomach - x)
+      if (this.stomach < 1e-5) this.stomach = 0
+      this.alcohol = clamp(this.alcohol + x)
+    }
+    this.clarity *= Math.exp(-dt / 30)
+    const rained = this.outdoors && sky(c).weather === 3
+    if (c.bodyModel) this.bodyStep(dt, c, outdoor, rained)
+    else this.legacyBody(dt, c, outdoor, rained)
     const unsafe = this.hatchOpen && this.lit && this.burn > 0.85
     this.fire = c.fireRisk
       ? clamp(this.fire + dt * (unsafe ? 0.047 : -0.13))
@@ -768,22 +1057,29 @@ export class Sauna {
         )
       }
     })
-    if (c.realistic) {
+    if (rules(c).hunger) {
       const a = this.appetite
       a.fullness = Math.max(0, a.fullness - (dt / 390) * (a.poison ? 2 : 1))
       a.poison = Math.max(0, a.poison - dt)
     }
     // Alcohol metabolizes slowly; cold lake plunges sober you up much faster!
     if (this.alcohol > 0) {
-      const soberRate = this.diving
-        ? 0.095
-        : this.swimming
-          ? 0.055
-          : this.outdoors
-            ? 0.0028
-            : 0.0018
-      this.alcohol = Math.max(0, this.alcohol - soberRate * dt)
+      // Without plungeSobers (Realistic) water does not burn alcohol.
+      const water = c.plungeSobers !== false
+      const soberRate =
+        this.diving && water
+          ? 0.095
+          : this.swimming && water
+            ? 0.055
+            : this.outdoors || this.swimming
+              ? 0.0028
+              : 0.0018
+      // The liver works on blood alcohol once the stomach has mostly emptied,
+      // so a delayed drink peaks later but about as high as an instant one.
+      const absorbing = clamp(1 - this.stomach / 0.03)
+      this.alcohol = Math.max(0, this.alcohol - soberRate * absorbing * dt)
       // Beer is a mild diuretic: keeps slowly topping up bladder while buzzed.
+      if (this.alcohol > 0.08) this.diuresis += dt * 0.0022 * this.alcohol
       if (c.peeEnabled && !this.peeing && this.alcohol > 0.08) {
         this.bladder = clamp(this.bladder + dt * 0.0022 * this.alcohol, 0, 1)
       }
@@ -812,6 +1108,13 @@ export class Sauna {
     } else {
       this.hiccupTimer = Math.max(this.hiccupTimer, 8)
     }
+    const core = this.body.core
+    const drowning =
+      c.drownRisk &&
+      this.diving &&
+      this.underwater > 4 &&
+      this.body.shock > 0.3 &&
+      this.impair > 0.6
     const danger =
       this.cold > 0.96
         ? 'Exposure'
@@ -819,11 +1122,15 @@ export class Sauna {
           ? 'Cabin fire'
           : this.distress > 0.93
             ? 'Suffocation'
-            : !this.appetite.fullness
-              ? 'Starvation'
-              : ''
+            : c.bodyModel && c.heatRisk && core >= 40.6
+              ? 'Heat stroke'
+              : drowning
+                ? 'Drowning'
+                : !this.appetite.fullness
+                  ? 'Starvation'
+                  : ''
     this.injury =
-      c.realistic && c.fatalRisk
+      c.fatalRisk
         ? clamp(
             this.injury +
               dt *
@@ -841,7 +1148,14 @@ export class Sauna {
       this.paused = true
       return
     }
-    if (!c.airRisk || !c.blackoutRisk) this.blackout = 0
+    const airFaint = c.airRisk && c.blackoutRisk
+    // Heat exhaustion, or drunk in the heat (A1/A4), only with heatRisk.
+    const heatFaint =
+      c.bodyModel &&
+      c.heatRisk &&
+      !this.outdoors &&
+      (core >= 39.6 || (this.impair > 0.7 && core > 39.3))
+    if (!airFaint && !c.heatRisk) this.blackout = 0
     else if (this.blackout > 0) {
       this.blackout = Math.max(0, this.blackout - dt)
       if (!this.blackout) {
@@ -849,8 +1163,88 @@ export class Sauna {
         this.doorOpen = true
         this.hatchOpen = false
         this.distress = 0
+        // You come to on the cooler floor, a little below your limit.
+        if (c.bodyModel && core > this.heatLimit) {
+          this.body.core = this.heatLimit - 0.2
+          this.kneeling = true
+        }
       }
-    } else if (this.distress > 0.97) this.blackout = 4
+    } else if ((airFaint && this.distress > 0.97) || heatFaint)
+      this.blackout = 4
+  }
+  /** Two-node body model (A1/A2) and round tracking (A3). */
+  private bodyStep(dt: number, c: Config, outdoor: number, rained: boolean) {
+    const b = this.body
+    const t = this.traits(c)
+    if (rained) b.wet = 1
+    // Löyly waves arrive at the head a moment after the pour.
+    while (this.waves.length && this.waves[0].at <= this.time) {
+      const w = this.waves.shift()!
+      b.burst += w.amount
+      if (w.amount > 4) this.events.push({ kind: 'wave', value: w.amount })
+    }
+    stepBody(b, this.exposure(c, outdoor), t, dt)
+    this.wetSkin = b.wet
+    this.cold = c.exposureRisk ? b.strain : 0
+    this.underwater = this.diving ? this.underwater + dt : 0
+    const water = this.bathing
+      ? this.tubWater
+      : this.swimming
+        ? this.waterTemp(c)
+        : null
+    this.plungeTime = water !== null && water <= 15 ? this.plungeTime + dt : 0
+    const round = updateTracker(this.tracker, {
+      dt,
+      indoors: !this.outdoors,
+      air: this.air,
+      core: b.core,
+      skin: b.skin,
+      limit: heatLimit(t),
+      warmth: b.warmth,
+      dTs: b.dTs,
+      water,
+      heatDose: b.heatDose,
+      coldDose: b.coldDose,
+      strain: b.strain,
+      glow: b.glow,
+    })
+    if (round) {
+      this.events.push({ kind: 'round', round, index: this.tracker.done - 1 })
+      this.record('round')
+    }
+    if (this.events.length > 24) this.events.splice(0, this.events.length - 24)
+  }
+  /** The original single-number warmth and flat chill (bodyModel = false). */
+  private legacyBody(dt: number, c: Config, outdoor: number, rained: boolean) {
+    const source = this.bathing
+      ? this.tubWater * 1.85
+      : this.swimming
+        ? 0
+        : this.outdoors
+          ? outdoor
+          : this.air - (this.kneeling ? 18 : this.lowSeat ? 12 : 0)
+    const target =
+      clamp((source + 5) / 96) * (this.hat && !this.outdoors ? 0.82 : 1)
+    this.legacyHeat +=
+      (target - this.legacyHeat) *
+      (1 -
+        Math.exp(-dt * (this.swimming ? 0.24 : this.bathing ? 0.085 : 0.028)))
+    // Exposure is accelerated for play. A wet player cools faster in wind.
+    if (this.bathing || this.swimming || rained) this.wetSkin = 1
+    else
+      this.wetSkin = Math.max(
+        0,
+        this.wetSkin -
+          dt * (this.outdoors ? 0.004 : this.air > 55 ? 0.053 : 0.013),
+      )
+    const chill = this.swimming
+      ? 0.049
+      : this.bathing
+        ? (24 - this.tubWater) * 0.0019
+        : this.outdoors
+          ? (9 - outdoor) * 0.00034 * (1 + 1.12 * this.wetSkin)
+          : (14.3 - this.air) * 0.00053
+    this.cold = c.exposureRisk ? clamp(this.cold + dt * chill) : 0
   }
   time = 0
   timer = 0
@@ -975,8 +1369,11 @@ export class Sauna {
     if (a === 'wood') {
       if (this.transfer || this.woodAge < 1.1) return ''
       if (this.fuel > 4.01) return 'The firebox is full'
-      if (c.realistic) {
-        if (!this.rack) return 'Split wood outside and stock the rack'
+      if (rules(c).finiteWood) {
+        if (!this.rack)
+          return rules(c).stockedRack
+            ? 'Rack empty · fetch logs from the woodpile'
+            : 'Split wood outside and stock the rack'
         this.rack--
       }
       this.fuel += 1
@@ -988,15 +1385,16 @@ export class Sauna {
       if (this.pourAge < 2.1) return 'Wait for the ladle'
       if (this.water >= 2000) return 'Bucket full'
       if (this.refillAge < 1.5) return 'Filling bucket'
-      if (c.realistic && this.melted < 1)
+      const gather = rules(c).gatherWater
+      if (gather && this.melted < 1)
         return this.snow
           ? 'Waiting for snow to melt'
           : 'Gather water by the porch'
       this.refillLeft = Math.min(
         2000 - this.water,
-        c.realistic ? Math.floor(this.melted) : 2000,
+        gather ? Math.floor(this.melted) : 2000,
       )
-      if (c.realistic) this.melted -= this.refillLeft
+      if (gather) this.melted -= this.refillLeft
       this.refillAge = 0
       return 'Filling bucket'
     }
@@ -1110,6 +1508,18 @@ export class Sauna {
     this.ripple = Math.max(this.ripple, 0.35)
     return true
   }
+  /** The felt löyly wave: steam reaches the head 0.8 s + 0.6 s/m later. */
+  private pushWave(boiled: number, vol: number, c: Config) {
+    const { sx, sz } = dimensions(c)
+    const h = this.head
+    const dist = Math.hypot(h.x - sx, h.y - 1.1, h.z - sz)
+    const at = this.time + 0.8 + 0.6 * dist
+    const amount = ((boiled * 3.4) / vol) * 6 * c.loylyBite
+    const last = this.waves[this.waves.length - 1]
+    if (last && Math.abs(last.at - at) < 0.15) last.amount += amount
+    else if (this.waves.length < 6) this.waves.push({ at, amount })
+    else this.waves[this.waves.length - 1].amount += amount
+  }
   /** Drops per litre in the bucket. */
   get concentration() {
     return this.water > 1 ? total(this.bucketMix) / (this.water / 1000) : 0
@@ -1201,6 +1611,7 @@ export class Sauna {
         (0.009 + c.vent * 0.036 + (this.doorOpen ? 0.12 : 0))
     if (this.humidity >= 100) this.vapour *= Math.exp(-dt * 0.3)
     this.lastVapor = boiled / dt
+    if (boiled > 0 && c.bodyModel && c.loylyBite > 0) this.pushWave(boiled, vol, c)
     this.steam =
       this.steam * Math.exp(-dt * (0.25 + vent * 0.42)) + boiled / 185
     // The local jet carries vapour upward. It spreads across the ceiling

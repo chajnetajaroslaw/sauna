@@ -198,7 +198,7 @@ export function createPourMode(d: PourDeps) {
       tw -= tw * k
     }
     // Drunk hands wander: slow noise on the target.
-    const impair = clamp((s.alcohol - 0.15) / 0.85)
+    const impair = s.impairControl
     const nu = 0.03 * impair * Math.sin(clock * 4.4) + 0.015 * impair * Math.sin(clock * 9.1 + 1)
     const nw = 0.03 * impair * Math.cos(clock * 3.7 + 2)
     critStep(u, tu + nu, 16, dt)

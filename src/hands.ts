@@ -29,6 +29,8 @@ import { yard, ground, waterline } from './levels'
 import type { furnish } from './room'
 import { DROPS, splitImpact } from './model'
 import { createPourMode } from './pourmode'
+import { rules } from './difficulty'
+import { aimJitter } from './impairment'
 
 export type Drop = { pos: V; vel: V; id: string; color: RGB }
 const STEPS = [0, 0.25, 0.5, 0.75, 1]
@@ -884,8 +886,12 @@ export function createHands(
   }
   function target() {
     const { w, rear, door, bx, bz, sx, sz, seats } = dimensions(c)
+    // Drunk aim: the interaction ray wanders slowly (IDEAS.md A4).
+    const jit = aimJitter(s.time, 0.02 * s.impairControl)
     const eye = cam.position,
-      dir = cam.getDirection(V.Forward())
+      dir = jit.yaw || jit.pitch
+        ? cam.getDirection(new V(jit.yaw, jit.pitch, 1)).normalize()
+        : cam.getDirection(V.Forward())
     type Hit = {
       text: string
       go: () => void
@@ -925,7 +931,7 @@ export function createHands(
       go,
       score: 1,
     })
-    const { tub, stove, stump } = yard(c.level)
+    const { tub, stove, stump, stack } = yard(c.level)
     const seat = getSeat()
     if (s.transfer)
       return offer(
@@ -1043,6 +1049,10 @@ export function createHands(
       }
       return consume ?? offer('Step out of the tub', leaveTub)
     }
+    if (s.swimming && !s.diving && s.body.shock > 0.3 && s.impair <= 0.6)
+      return offer('Catch your breath…', () =>
+        announce('Cold shock · breathe, then dive'),
+      )
     if (s.swimming)
       return offer(s.diving ? 'Surface' : 'Dive under the ice water', () => {
         s.diving = !s.diving
@@ -1436,7 +1446,7 @@ export function createHands(
       return fallback
     }
     if (s.outdoors) {
-      if (c.realistic && !holding)
+      if (rules(c).gatherWater && !holding)
         add(
           -1.16,
           0.33,
@@ -1456,6 +1466,25 @@ export function createHands(
             } else announce('Reserve full · use the tap')
           },
           2.38,
+        )
+      if (rules(c).stockedRack && (!holding || holding === 'log') && s.carried < 4)
+        add(
+          stack.x,
+          0.62,
+          stack.z,
+          0.62,
+          'Carry logs from the woodpile',
+          () => {
+            const n = s.carryFromPile(c)
+            if (!n) return
+            if (!holding) {
+              age = 0
+              holding = 'log'
+            }
+            sound.burst(540, 0.29, 0.26)
+            announce('Carrying ' + s.carried + ' logs · stock the rack')
+          },
+          2.1,
         )
       if (holding === 'axe' || !holding)
         add(
@@ -1632,15 +1661,21 @@ export function createHands(
           0.49,
           rear + 0.556,
           0.535,
-          c.realistic && !s.rack
-            ? 'Empty rack · split wood outside'
+          rules(c).finiteWood && !s.rack
+            ? rules(c).stockedRack
+              ? 'Empty rack · fetch logs from the woodpile'
+              : 'Empty rack · split wood outside'
             : s.carried >= 4
               ? 'Arms full · aim at stove'
               : 'Take split wood',
           () => {
             if (!s.takeWood(c))
               return announce(
-                s.carried === 4 ? 'Arms full' : 'Split wood outside',
+                s.carried === 4
+                  ? 'Arms full'
+                  : rules(c).stockedRack
+                    ? 'Fetch logs from the woodpile'
+                    : 'Split wood outside',
               )
             if (!holding) {
               age = 0
@@ -3100,7 +3135,7 @@ export function createHands(
       drinking.level = Math.max(0, drinking.level - drain)
       beerPullAmount += drain
       const abv = parseFloat(getBeerBrand(c.beerBrand).abv) || 5.5
-      s.drinkBeer(drain, abv, c.peeEnabled)
+      s.drinkBeer(drain, abv, c.peeEnabled, c.absorptionDelay)
       beerGlugAcc += dt
       if (beerGlugAcc >= 0.33) {
         beerGlugAcc = 0
@@ -3394,7 +3429,7 @@ export function createHands(
       s.bite(meal, c)
       displayFood()
       announce(
-        c.realistic && meal.state !== 'Ready'
+        rules(c).hunger && meal.state !== 'Ready'
           ? 'Food poisoning · ' + meal.state
           : meal.bites
             ? meal.bites + ' bites left'
@@ -3603,7 +3638,10 @@ export function createHands(
         const sp = smooth(beerSpillPose)
         const glugBob =
           activelyDrinking && dp > 0.4 ? Math.sin(handTime * 19) * 0.012 * dp : 0
-        const drunkSway = smooth((s.alcohol - 0.25) / 0.75) * (1 - dp * 0.7)
+        const drunkSway =
+          smooth((s.alcohol - 0.25) / 0.75) *
+          (1 - dp * 0.7) *
+          (c.motion ? c.fxSway : 0)
         const extraTilt = (1 - rightBeer.level) * 0.44
         // Pouring: reach forward and tip the neck down, wobbling slightly as it glugs out.
         const pourWobble = sp > 0.5 ? Math.sin(handTime * 23) * 0.025 * sp : 0
@@ -3711,7 +3749,10 @@ export function createHands(
           const dp = smooth(drinkHand === 'left' ? beerPose : 0)
           const glugBob =
             activelyDrinking && dp > 0.4 ? Math.sin(handTime * 19) * 0.012 * dp : 0
-          const drunkSway = smooth((s.alcohol - 0.25) / 0.75) * (1 - dp * 0.7)
+          const drunkSway =
+          smooth((s.alcohol - 0.25) / 0.75) *
+          (1 - dp * 0.7) *
+          (c.motion ? c.fxSway : 0)
           const extraTilt = (1 - leftBeer.level) * 0.44
           leftGrip.position.addInPlaceFromFloats(
             0.132 * dp + Math.cos(handTime * 1.6) * 0.012 * drunkSway,

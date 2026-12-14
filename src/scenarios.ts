@@ -9,6 +9,7 @@ export const activities = [
   'swim',
   'dive',
   'bathe',
+  'round',
 ] as const
 export type Activity = (typeof activities)[number]
 type Goal = { label: string; event: Activity; when?: (s: Sauna) => boolean }

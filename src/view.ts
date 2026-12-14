@@ -24,6 +24,15 @@ import { Effects } from './effects'
 import { PeeSystem, type PeeStepResult } from './pee'
 import { furnish } from './room'
 import { blend } from './infusions'
+import { rules } from './difficulty'
+import { createScreenFx } from './postfx'
+import {
+  driftNoise,
+  newLookSpring,
+  stepLookSpring,
+  stumbleRate,
+  swayAmount,
+} from './impairment'
 import {
   dimensions,
   sky,
@@ -134,6 +143,24 @@ export function createView(
     zoomBlend = 0,
     smokeCamPitch = 0,
     smokeCamRoll = 0
+  // Drunk control (IDEAS.md A4): look lag spring, stumbles, turn speed.
+  const lookLag = newLookSpring()
+  const screenFx = createScreenFx(cam, engine)
+  let stumble = { t: 1, dx: 0, roll: 0 },
+    slipLeft = 0,
+    lastYaw = 0,
+    lastPitch = 0,
+    turn = { x: 0, y: 0 }
+  /** Mouse look, routed through the lag spring while impaired. */
+  function look(dYaw: number, dPitch: number) {
+    if (s.impairControl > 0.15 && !s.paused) {
+      lookLag.ex += dYaw
+      lookLag.ey += dPitch
+      return
+    }
+    cam.rotation.y += dYaw
+    cam.rotation.x = clamp(cam.rotation.x + dPitch, -1.47, 1.47)
+  }
   const keys = new Set<string>(),
     hands = createHands(cam, m, s, c, sound, glass, effects, (x, z, p, r) => {
       prints.paintPee(x, z, p, r)
@@ -183,6 +210,7 @@ export function createView(
     zoomBlend = 0
     smokeCamPitch = 0
     smokeCamRoll = 0
+    Object.assign(lookLag, newLookSpring())
     cam.rotationQuaternion = null
     cam.upVector.set(0, 1, 0)
     const { x, z } = floor.spawn
@@ -240,6 +268,7 @@ export function createView(
     cam.upVector.set(0, 1, 0)
     cam.position.set(q.x, q.height + 0.815, q.z)
     cam.rotation.set(0.19, q.yaw, 0)
+    Object.assign(lookLag, newLookSpring())
   }
   const move = (dx: number, dz: number) => {
     if (s.incapacitated || s.bathing) return
@@ -393,8 +422,7 @@ export function createView(
     const [lx, ly] = hands.active
       ? hands.pourMode.look(mx, my, lookScale())
       : [mx, my]
-    cam.rotation.y += lx * sens
-    cam.rotation.x = clamp(cam.rotation.x + ly * sens, -1.47, 1.47)
+    look(lx * sens, ly * sens)
   })
   function pen(x: number, y: number) {
     const dir =
@@ -543,8 +571,7 @@ export function createView(
     px = e.clientX
     py = e.clientY
     const sens = 0.003 * c.sensitivity * lookScale()
-    cam.rotation.y -= x * sens
-    cam.rotation.x = clamp(cam.rotation.x - y * sens, -1.47, 1.47)
+    look(-x * sens, -y * sens)
   }
   canvas.onpointerup = (e) => {
     if (e.button === 0 && ladleLmb) {
@@ -757,12 +784,52 @@ export function createView(
           hands.clearDoorPass()
           quickDoorAngle = 0
         }
-      } else if ((x || z) && !s.paused) {
-        const drift =
-          c.motion && s.alcohol > 0.32
-            ? Math.sin(s.time * 1.45) * 0.16 * smooth((s.alcohol - 0.32) / 0.68)
-            : 0
+      } else if ((x || z) && !s.paused && slipLeft <= 0) {
+        const imp = s.impairControl
+        const drift = driftNoise(s.time) * 0.25 * imp
         move((x + drift) * stride, z * stride)
+        // Stumbles: Poisson events while moving, a shove sideways and a roll kick.
+        const sprint = keys.has('ShiftLeft')
+        if (
+          c.drunkStumble &&
+          stumble.t >= 0.25 &&
+          Math.random() < stumbleRate(imp, sprint) * dt
+        ) {
+          const { sx, sz } = dimensions(c)
+          const near = !s.outdoors && Math.hypot(cam.position.x - sx, cam.position.z - sz) < 1
+          // Lateral (camera-right) direction; near the stove, lean away from it.
+          let side = Math.random() < 0.5 ? -1 : 1
+          if (near) {
+            const a = cam.rotation.y
+            const rx = Math.cos(a),
+              rz = -Math.sin(a)
+            side = (cam.position.x - sx) * rx + (cam.position.z - sz) * rz >= 0 ? 1 : -1
+          }
+          stumble = { t: 0, dx: side * 0.35, roll: side * 0.06 }
+          sound.burst(380, 0.16, 0.2)
+          sound.burst(820, 0.09, 0.08, 0.05)
+          if (imp > 0.85 && !s.outdoors && s.wet > 0.4 && Math.random() < 0.2) {
+            slipLeft = 1.5
+            s.kneeling = true
+            sound.burst(240, 0.35, 0.3, 0.08)
+            s.events.push({ kind: 'slip' })
+          }
+        }
+      }
+      if (slipLeft > 0 && !s.paused) {
+        slipLeft -= dt
+        if (slipLeft <= 0) s.kneeling = false
+      }
+      if (stumble.t < 0.25 && !s.paused) {
+        const d = Math.min(dt, 0.25 - stumble.t)
+        stumble.t += d
+        move((stumble.dx * d) / 0.25, 0)
+      }
+      // The look-lag spring chases the mouse (underdamped when drunk).
+      if (lookLag.ex || lookLag.ey || lookLag.vx || lookLag.vy) {
+        const m = stepLookSpring(lookLag, s.impairControl, dt)
+        cam.rotation.y += m.dx
+        cam.rotation.x = clamp(cam.rotation.x + m.dy, -1.47, 1.47)
       }
       const arrowRate = dt * lookScale()
       cam.rotation.y += arrowRate * axis('ArrowRight', 'ArrowLeft')
@@ -784,6 +851,15 @@ export function createView(
       if (wasSwimming !== s.swimming) {
         sound.burst(950, 0.89, 0.52)
         if (s.swimming) {
+          const temp = s.waterTemp(c)
+          if (temp <= 4) s.events.push({ kind: 'iceDip', temp })
+          // The gasp: a sharp inhale, then fast shallow breaths.
+          const shock = s.enterWater(c, temp)
+          if (shock > 0.3) {
+            sound.burst(2300, 0.42, 0.22 * shock, 0.05, 0.02)
+            for (let i = 0; i < 4; i++)
+              sound.burst(1500, 0.18, 0.07 * shock, 0.6 + i * 0.42, 0.03)
+          }
           const sobered = s.coldPlunge(c)
           if (sobered > 0.05) {
             sound.burst(1450, 0.48, 0.18, 0.08)
@@ -791,6 +867,24 @@ export function createView(
         }
       }
       s.lowSeat = seat >= 0 && seats[seat]?.height < 0.6
+      // Body inputs: metabolism, towel insulation, snow, head position.
+      s.activity = s.swimming
+        ? 'swim'
+        : hands.prep || hands.swing >= 0
+          ? 'chop'
+          : seat >= 0 || s.kneeling || s.bathing
+            ? 'seated'
+            : distance > 0.0001
+              ? keys.has('ShiftLeft')
+                ? 'sprint'
+                : 'walk'
+              : 'stand'
+      s.insulation = s.outdoors && hands.holding === 'towel' ? 0.08 : 0
+      s.onSnow =
+        s.outdoors && !porch && !s.swimming && !s.bathing && (c.season === 0 || weather === 2)
+      s.head.x = p.x
+      s.head.y = p.y
+      s.head.z = p.z
       const simDt = s.paused ? 0 : dt
       if (s.swimming || s.bathing || seat >= 0 || !hands.active)
         s.kneeling = false
@@ -811,8 +905,8 @@ export function createView(
         (c.motion
           ? (s.swimming || s.bathing ? 0.033 : 0.004) * Math.sin(s.time * 1.94)
           : 0)
-      if (s.cold > 0.38 && c.motion && !s.paused)
-        p.y += Math.sin(s.time * 36) * 0.012 * (s.cold - 0.38)
+      if (s.shiver > 0.24 && c.motion && !s.paused)
+        p.y += Math.sin(s.time * 36) * 0.012 * (s.shiver - 0.2) * c.fxShake
       // Subtle breathing focus, drinking head tilt, cough shake & gentle alcohol sway.
       const st = hands.smokeState()
       const bs = hands.beerState()
@@ -821,8 +915,15 @@ export function createView(
         sound.tone(360, 0.06, 0.038, 0, false, 0.008, 610)
         sound.burst(1100, 0.045, 0.055, 0.015)
       }
+      // Visual sway: impairment and overheating dizziness, comfort-scaled.
       const drunkCurve =
-        c.motion && !s.paused ? smooth((s.alcohol - 0.12) / 0.88) : 0
+        c.motion && !s.paused
+          ? clamp(
+              swayAmount(s.impair * c.drunkVision) + s.heatOver * 0.6,
+              0,
+              1.3,
+            ) * c.fxSway
+          : 0
       const drunkSwayPitch =
         (0.013 * Math.sin(s.time * 0.78) + 0.007 * Math.cos(s.time * 1.41)) *
         drunkCurve
@@ -830,7 +931,12 @@ export function createView(
         (0.024 * Math.sin(s.time * 0.92) + 0.014 * Math.sin(s.time * 1.63)) *
         drunkCurve
       const coughingNow = c.motion && !s.paused && st.coughPulse > 0.015
-      const activeMotion = coughingNow || drunkCurve > 0.01 || bs.pose > 0.01 || s.hiccupPulse > 0.01
+      const activeMotion =
+        coughingNow ||
+        drunkCurve > 0.01 ||
+        bs.pose > 0.01 ||
+        s.hiccupPulse > 0.01 ||
+        stumble.t < 0.25
       const targetPitch =
         c.motion && !s.paused
           ? st.coughPulse * 0.055 -
@@ -844,9 +950,13 @@ export function createView(
           ? clamp(
               (coughingNow
                 ? st.coughPulse * 0.024 * Math.sin(s.time * 29)
-                : 0) + drunkSwayRoll,
-              -0.048,
-              0.048,
+                : 0) +
+                drunkSwayRoll +
+                (c.motion && stumble.t < 0.25
+                  ? stumble.roll * Math.sin((stumble.t / 0.25) * Math.PI) * c.fxShake
+                  : 0),
+              -0.075,
+              0.075,
             )
           : 0
       const rollDt = activeMotion ? simDt : dt
@@ -857,7 +967,7 @@ export function createView(
         smokeCamRoll +
         (targetRoll - smokeCamRoll) * (1 - Math.exp(-rollDt * 14))
       if (!activeMotion && Math.abs(nextRoll) < 0.0008) nextRoll = 0
-      nextRoll = clamp(Number.isFinite(nextRoll) ? nextRoll : 0, -0.05, 0.05)
+      nextRoll = clamp(Number.isFinite(nextRoll) ? nextRoll : 0, -0.08, 0.08)
       // Smart camera horizon & orientation guards (never allow diagonal/tilted lock or NaN).
       cam.rotationQuaternion = null
       cam.upVector.set(0, 1, 0)
@@ -963,7 +1073,12 @@ export function createView(
         .setVector4('perfume', new Vector4(...tint, Math.sqrt(s.scent) * 0.83))
         .setVector4(
           'experience',
-          new Vector4(+s.doorOpen, s.fire, s.breeze, c.realistic ? s.rack : 40),
+          new Vector4(
+            +s.doorOpen,
+            s.fire,
+            s.breeze,
+            rules(c).finiteWood ? s.rack : 40,
+          ),
         )
         .setVector4(
           'site',
@@ -991,9 +1106,9 @@ export function createView(
             i,
         ),
       )
-      props.exterior.pail.setEnabled(c.realistic)
-      props.pot.setEnabled(c.realistic)
-      props.snow.setEnabled(c.realistic && s.snow > 0)
+      props.exterior.pail.setEnabled(rules(c).gatherWater)
+      props.pot.setEnabled(rules(c).gatherWater)
+      props.snow.setEnabled(rules(c).gatherWater && s.snow > 0)
       props.snow.scaling.y = Math.max(0.08, s.snow / 2000)
       m.setTexture('land', panoramas[c.season])
         .setVector3('eye', cam.position)
@@ -1051,6 +1166,15 @@ export function createView(
       )
       if (!hands.active) props.ladle.setEnabled(true)
       hands.update(dt, distance > 0.0001, props)
+      // Camera turn this frame in uv units (ghost trails in the screen fx).
+      const fovX = 2 * Math.atan(Math.tan(cam.fov / 2) * (innerWidth / innerHeight))
+      const lim = (v: number) => (Number.isFinite(v) ? clamp(v, -0.05, 0.05) : 0)
+      turn = {
+        x: lim(-(cam.rotation.y - lastYaw) / fovX),
+        y: lim((cam.rotation.x - lastPitch) / cam.fov),
+      }
+      lastYaw = cam.rotation.y
+      lastPitch = cam.rotation.x
       scene.render()
       if (!ready && props.room.isReady(true) && m.getEffect()?.isReady()) {
         ready = true
@@ -1139,6 +1263,10 @@ export function createView(
     },
     pee,
     prints,
+    screenFx,
+    get turn() {
+      return turn
+    },
     get fps() {
       return engine.getFps()
     },
