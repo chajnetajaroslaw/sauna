@@ -708,8 +708,10 @@ vec3 shade(){
          vec4 sr=texture2D(stainsRoom,su);
          if(sr.r+sr.g+sr.b>.01&&abs(P.y-sr.a*1.275)<.11){
            wood=stainTint(sr,wood,.5+.5*gr);
+           wood=mix(wood,vec3(.62,.44,.065),sr.b*.54);
            if(scanFX.x>.01){
              float sp=.75+.25*sin(T*6.5);
+             fireEmit+=vec3(.98,.68,.08)*smoothstep(.03,.25,sr.b)*scanFX.x*sp*.55;
              fireEmit+=vec3(.65,1.05,.16)*smoothstep(.03,.25,sr.g)*scanFX.x*sp*.55;
              fireEmit+=vec3(1.05,.12,.28)*smoothstep(.03,.25,sr.r)*scanFX.x*sp*.55;
            }
@@ -808,7 +810,7 @@ vec3 shade(){
    float hem=min(st.y,1.-st.y);
    float stripe=step(.041,hem)-step(.069,hem)+step(.081,hem)-step(.094,hem);
    vec3 cotton=mix(vec3(.99,.936,.852),vec3(.11,.35,.37),stripe);
-   if(detail.w>.001)cotton=mix(cotton,vec3(.35,.24,.13),detail.w*smoothstep(.4,.96,st.y)*(.24+.73*fbm(st*8.)));
+   if(id.z<.5 && detail.w>.001)cotton=mix(cotton,vec3(.35,.24,.13),detail.w*smoothstep(.4,.96,st.y)*(.24+.73*fbm(st*8.)));
    col=cotton*(light+.085)*(.8+.24*noise(st*vec2(215.,390.)))*(.66+.34*abs(n.z));
  }else if(k==7){
    col=vec3(.99,.936,.852)*light*id.y*(.88+.23*gr)*(.58+.42*sat(n.y+.39));

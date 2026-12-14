@@ -32,6 +32,7 @@ export type GuideStep = {
 }
 
 export type GuideInput = {
+  exploring?: boolean
   holding: string
   towelSoil: number
   nausea: number
@@ -67,15 +68,25 @@ const EDU_TIPS = [
  * Evaluate when to exit the sauna (or head back in).
  * Encourages healthy, earlier exits ("Can exit now") before hitting 100% strain.
  */
-export function evaluateExit(_c: Config, s: Sauna, inp: GuideInput): ExitAdvice {
+export function evaluateExit(c: Config, s: Sauna, inp: GuideInput): ExitAdvice {
   const warmth = s.bodyHeat
+  if (c.peaceful && !s.outdoors && (s.lit || s.air > 45))
+    return { level: 'warming', badge: 'Peaceful', reason: 'Rest on the bench as long as you like.', urgent: false }
 
   if (s.outdoors) {
-    if (s.body.shock > 0.35 || s.swimming) {
+    if (s.swimming || s.bathing) {
       return {
         level: 'cooling',
-        badge: 'Cold plunge · breathe!',
-        reason: 'Slow rhythmic breaths (N) calm cold shock and unlock the post-plunge glow.',
+        badge: s.bathing ? 'In the tub' : 'In the creek',
+        reason: s.bathing ? 'Step out of the tub when ready.' : 'Swim toward the cabin and walk up the bank.',
+        urgent: s.cold > 0.72,
+      }
+    }
+    if (s.shiver > 0.24 || s.cold > 0.35 || s.recoveryTime > 0) {
+      return {
+        level: 'reenter',
+        badge: s.shiver > 0.24 || s.cold > 0.35 ? 'Time to warm up' : 'After your dip',
+        reason: 'Return to the sauna and rest on the lower bench.',
         urgent: s.cold > 0.72,
       }
     }
@@ -119,7 +130,7 @@ export function evaluateExit(_c: Config, s: Sauna, inp: GuideInput): ExitAdvice 
     return {
       level: 'exit-now',
       badge: 'STEP OUT NOW!',
-      reason: 'About to vomit — open the door for fresh air or press B to fight it down!',
+      reason: c.sicknessMode >= 2 ? 'Step outside or press N to fight nausea.' : 'Step outside for fresh air.',
       urgent: true,
     }
   }
@@ -154,7 +165,7 @@ export function evaluateExit(_c: Config, s: Sauna, inp: GuideInput): ExitAdvice 
     return {
       level: 'warming',
       badge: 'Warming up',
-      reason: 'Soak in the cedar heat, pour löyly on hot stones, or try Breathing (N).',
+      reason: 'Rest on the bench or pour water on hot stones.',
       urgent: false,
     }
   }
@@ -204,7 +215,8 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
     const warmed = s.stones >= 105 && s.air >= 52
     const steamed = s.ceilingSteam + s.mist > 0.25 || s.streak > 0
     const readyOut = exit.level === 'can-exit' || exit.level === 'exit-soon' || exit.level === 'exit-now'
-    const cooled = s.outdoors || s.body.glow > 0.2 || s.rounds > 0
+    const cooled = s.outdoors || s.body.glow > 0.2 || s.recoveryTime > 0
+    const breathe = c.breathingGame && inp.exploring !== false
     steps.push(
       {
         id: 'fire',
@@ -229,8 +241,8 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
       {
         id: 'sweat',
         title: 'Sit, breathe & build warmth',
-        detail: 'Sit on the upper bench for hotter air, or press N for the calming Breathing QTE.',
-        key: 'N',
+        detail: breathe ? 'Press B to breathe. Hold Space and release when the ring reaches gold.' : 'Sit on the upper bench for hotter air.',
+        key: breathe ? 'B' : undefined,
         done: readyOut || cooled,
         active: steamed && !readyOut && !cooled,
       },
@@ -239,18 +251,17 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
         title: 'Step outside & cool off',
         detail: 'You can exit anytime from 55%+ warmth! Plunge in the creek for a post-cold glow.',
         key: 'E',
-        done: s.outdoors && (s.swimming || s.body.glow > 0.25),
+        done: s.recoveryTime > 0 || s.body.glow > 0.25,
         active: readyOut && !s.outdoors,
         targetLabel: 'Exit Door',
       },
       {
         id: 'recover',
-        title: 'Breathe through cold shock & recover',
-        detail: 'Use Breathing (N) or warm up by the tub / towel before your next round.',
-        key: 'N',
-        done: s.body.glow > 0.4 || s.rounds > 0,
-        active: s.outdoors && !(s.body.glow > 0.4 || s.rounds > 0),
-        targetLabel: 'Cold Creek',
+        title: 'Rest between rounds',
+        detail: 'Take a break on the porch or walk back inside for another round.',
+        done: !s.outdoors && s.tracker.done > 0,
+        active: s.outdoors,
+        targetLabel: 'Sauna Door',
       },
     )
   }
@@ -303,11 +314,29 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
     }
   }
 
+  if (inp.holding === 'basket' || inp.holding === 'round' || inp.holding === 'axe') {
+    const basket = inp.holding === 'basket'
+    const full = s.basket.length === s.basketSize
+    return { level, exit, steps, tip, urgent: false,
+      key: basket || inp.holding === 'round' ? 'E' : 'Q',
+      headline: basket ? (s.outdoors && !full ? 'Gather split wood' : 'Unload at the indoor rack')
+        : inp.holding === 'round' ? 'Set the wood on the block' : 'Split wood or gather it',
+      subtext: basket ? 'Aim at a piece to collect a group. Press E at the rack to stack the load.'
+        : 'The axe returns after placement. Press Q to put it away and take the basket beside the block.' }
+  }
+  if (inp.holding === 'pot') {
+    const collect = s.outdoors && !s.pot.full && !s.pot.water
+    return { level, exit, steps, tip, urgent: false, key: collect ? 'LMB' : 'E',
+      headline: collect ? 'Scoop snow beyond the porch' : 'Set the bucket on the stove',
+      subtext: collect ? 'Look down and sweep across the snow, or tap E to scoop.'
+        : 'Add drops of oil or a splash of beer. Leave it to simmer, or press R at the pot for a ladleful.' }
+  }
+
   if (inp.stainsCount > 0.08 && c.vomitCleanup && !s.outdoors) {
     const hasTool = inp.holding === 'towel' || inp.holding === 'water'
     const headline = hasTool
       ? 'Scrub cabin stains (hold LMB)'
-      : 'Grab a towel to clean cabin stains'
+      : c.towels ? 'Grab a towel to clean cabin stains' : 'Rinse cabin stains with a ladleful of water'
     const subtext = hasTool
       ? 'Sweep across the stain to clean faster. Press T to find leftover spots.'
       : 'Indoor messes keep the cabin smelling bad until scrubbed with a towel or rinsed.'
@@ -347,27 +376,52 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
     }
   }
 
-  if (s.body.shock > 0.4 && c.breathingGame && !inp.breathingActive) {
+  if (s.diving) {
+    return { level, exit, steps, tip, urgent: true, key: 'E',
+      headline: 'Surface', subtext: 'Come up for air, then swim toward the cabin.' }
+  }
+  if (s.swimming || s.bathing) {
+    if (exit.urgent || s.bathing || !c.breathingGame || s.shiver > 0.24) {
+      return { level, exit, steps, tip, urgent: exit.urgent,
+        key: s.bathing ? 'E' : 'W',
+        headline: s.bathing ? 'Step out when ready' : 'Swim back to shore',
+        subtext: s.bathing ? 'Look away from the rim to step out.' : exit.reason }
+    }
+  }
+  const onLand = !s.swimming && !s.bathing
+  const recovering = onLand && (s.recoveryTime > 0 || s.shiver > 0.24 || s.cold > 0.35)
+  if (onLand && s.wetSkin > 0 && c.towels && (recovering || inp.holding === 'towel') && !exit.urgent) {
+    const rain = s.outdoors && sky(c).weather === 3
+    if (rain) return { level, exit, steps, tip, urgent: false, key: 'E',
+      headline: 'Get inside to dry off', subtext: 'Aim at the sauna door to get out of the rain.', highlightLabel: 'Sauna Door' }
+    if (inp.holding === 'towel' && !inp.towelSoil)
+      return { level, exit, steps, tip, urgent: false, key: 'H',
+        headline: 'Hold H to towel off', subtext: 'Keep holding until dry. The towel slows cooling outside.' }
+    const place = s.outdoors ? 'left of the sauna door' : 'on the long bench'
+    return { level, exit, steps, tip, urgent: false, key: inp.holding ? 'Q' : 'E',
+      headline: inp.holding ? 'Free your hands for a towel' : 'Take a clean towel',
+      subtext: 'Look for the towels ' + place + '. Press E to take one, then hold H.',
+      highlightLabel: s.outdoors ? 'Porch Towels' : 'Towels' }
+  }
+  if (s.outdoors && recovering) {
+    const cold = s.shiver > 0.24 || s.cold > 0.35
+    return { level, exit, steps, tip, urgent: exit.urgent, key: 'E',
+      headline: cold ? 'Head inside to warm up' : 'Rest or start another round',
+      subtext: cold ? 'Use the sauna door. Rest on the lower bench while you warm up.'
+        : 'Enjoy the fresh air or use the sauna door to return to the benches.',
+      highlightLabel: 'Sauna Door' }
+  }
+  if (c.breathingGame && !inp.breathingActive && inp.exploring !== false &&
+      (s.swimming || s.body.shock > 0.3 || inp.nausea > 0.4 || exit.level === 'warming' && s.scenario === 0 && !inp.holding && s.stones >= 105)) {
     return {
       level,
       exit,
-      headline: 'Cold shock! Press N to steady your breath',
-      subtext: 'Release on the gold ring, tap the spark on gold, then catch the mint ring for bonus points.',
-      key: 'N',
+      headline: s.swimming ? 'Breathe through the cold' : inp.nausea > 0.4 ? 'Breathe to settle nausea' : 'Try a breathing round',
+      subtext: 'Press B, then hold Space or left mouse. Release on gold and tap when the spark reaches gold.',
+      key: 'B',
       urgent: false,
       steps,
-      tip: 'Cold shock peaks in the first 30 seconds — controlled exhales calm the gasp reflex!',
-    }
-  }
-
-  if (s.wetSkin > 0.05 && !s.swimming && !s.bathing && !s.diving && c.towels &&
-      !inp.breathingActive && inp.holding === 'towel' && !inp.towelSoil) {
-    const rain = s.outdoors && sky(c).weather === 3
-    return {
-      level, exit, steps, tip, urgent: false,
-      headline: rain ? 'Get out of the rain' : 'Hold H to towel off',
-      subtext: 'Dry your skin to slow cooling after a dip. You can stop and resume at any time.',
-      key: rain ? undefined : 'H',
+      tip: 'During the exhale, tap on mint for 75 extra points. Press B again to stop.',
     }
   }
 

@@ -3,7 +3,7 @@ export const MAX_RECENT = 3
 export const MAX_FAVOURITES = 12
 export const YT_STORE = 'loyly-youtube-v1'
 
-export type YtHistory = { recent: string[]; favourites: string[] }
+export type YtHistory = { recent: string[]; favourites: string[]; titles?: Record<string, string> }
 export type YtInfo = { kind: 'video' | 'playlist'; id: string }
 
 export const emptyHistory = (): YtHistory => ({ recent: [], favourites: [] })
@@ -28,15 +28,26 @@ export function ytInfo(input: string): YtInfo | undefined {
   return undefined
 }
 
-const key = (url: string) => {
+export const ytKey = (url: string) => {
   const info = ytInfo(url)
   return info ? info.kind + ':' + info.id : ''
 }
-const same = (a: string, b: string) => !!key(a) && key(a) === key(b)
+const same = (a: string, b: string) => !!ytKey(a) && ytKey(a) === ytKey(b)
+
+/** Never retain titles of forgotten songs. */
+export function withTitles(h: YtHistory, titles = h.titles): YtHistory {
+  const keep: Record<string, string> = {}
+  for (const url of [...h.recent, ...h.favourites]) {
+    const k = ytKey(url)
+    const label = titles?.[k]
+    if (typeof label === 'string' && label.trim()) keep[k] = label.trim().slice(0, 140)
+  }
+  return Object.keys(keep).length ? { ...h, titles: keep } : { recent: h.recent, favourites: h.favourites }
+}
 
 /** Put a just-played link at the top of the recent list (deduplicated, capped). */
 export function remember(h: YtHistory, url: string): YtHistory {
-  if (!key(url)) return h
+  if (!ytKey(url)) return h
   return {
     ...h,
     recent: [url, ...h.recent.filter((u) => !same(u, url))].slice(0, MAX_RECENT),
@@ -48,7 +59,7 @@ export function isFavourite(h: YtHistory, url: string) {
 }
 
 export function toggleFavourite(h: YtHistory, url: string): YtHistory {
-  if (!key(url)) return h
+  if (!ytKey(url)) return h
   return {
     ...h,
     favourites: isFavourite(h, url)
@@ -78,14 +89,14 @@ export function readHistory(raw: string | null): YtHistory {
     const out: string[] = []
     if (!Array.isArray(list)) return out
     for (const u of list)
-      if (typeof u === 'string' && key(u) && !out.some((o) => same(o, u)))
+      if (typeof u === 'string' && ytKey(u) && !out.some((o) => same(o, u)))
         out.push(u)
     return out.slice(0, max)
   }
-  return {
+  return withTitles({
     recent: clean(data?.recent, MAX_RECENT),
     favourites: clean(data?.favourites, MAX_FAVOURITES),
-  }
+  }, data?.titles)
 }
 
 /** Short human label: video id or a trimmed playlist id. */

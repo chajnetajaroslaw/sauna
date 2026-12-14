@@ -170,7 +170,7 @@ export class BreathingGame {
     }
   }
 
-  /** Player releases Space / N / QTE button. */
+  /** Player releases Space or the breathwork button. */
   pressUp() {
     if (!this.active) return
     const wasHolding = this.holding
@@ -284,14 +284,14 @@ export class BreathingGame {
     let prompt = ''
     if (this.phase === 'inhale') {
       prompt = !this.holding
-        ? 'Hold Space or click and hold'
+        ? 'Hold Space or left mouse'
         : inZone
           ? 'Release now!'
           : value > sweet[1]
             ? 'Release'
-            : 'Release on gold'
+            : 'Release when the ring turns gold'
     } else if (this.phase === 'hold') {
-      prompt = inZone ? 'Tap now!' : 'Tap when the spark hits gold'
+      prompt = inZone ? 'Tap now!' : 'Tap Space or click on gold'
     } else if (this.phase === 'exhale') {
       prompt =
         this.bonusTried || value < sweet[0]

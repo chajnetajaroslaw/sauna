@@ -502,13 +502,13 @@ export class Sound {
     this.burst(720, 0.68, 0.12, 0.04, 0.08)
     this.tone(195, 0.5, 0.038, 0.05, false, 0.06, 128)
   }
-  update(c: Config, s: Sauna, dt: number) {
+  update(c: Config, s: Sauna, dt: number, speakerGain = 1) {
     if (!this.ctx) return
     const a = this.ctx,
       now = a.currentTime
     for (const [gain, level] of [
       [this.amb, this.muted || s.paused ? 0 : c.volume],
-      [this.music, this.muted || this.track < 0 ? 0 : c.music],
+      [this.music, this.muted || this.track < 0 ? 0 : c.music * speakerGain],
       [
         this.fire,
         s.outdoors

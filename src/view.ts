@@ -227,7 +227,7 @@ export function createView(
     hands = createHands(cam, m, s, c, sound, glass, effects, (x, z, p, r) => {
       prints.paintPee(x, z, p, r)
       prints.flushDirty()
-    }, stainMap, fire),
+    }, stainMap, fire, prints.scoop),
     pee = new PeeSystem(),
     sick = new SickSystem(),
     vomit = new VomitSystem(),
@@ -247,6 +247,7 @@ export function createView(
     surface: '',
     stoneHeat: 0,
     snowHits: [],
+    floorHits: [],
     hitStonesNow: false,
     hitBucketNow: false,
     hitTubStoveNow: false,
@@ -309,7 +310,7 @@ export function createView(
     prints.clear()
     stainMap.clear()
     fire.clear()
-    s.indoorStain = 0
+    s.indoorStain = s.peeStain = 0
     s.fireSpreadIntensity = 0
     s.fireChar = 0
     sick.reset()
@@ -458,6 +459,7 @@ export function createView(
     peeRmb = false,
     rmbWipe = false,
     breathLmb = false,
+    snowLmb = false,
     waving = false,
     cleaning = false,
     extLmb = false,
@@ -479,6 +481,8 @@ export function createView(
       }
     }
     if (e.button === 0) {
+      snowLmb = false
+      hands.carrier.stop()
       if (breathLmb) breathing.pressUp()
       breathLmb = false
       if (waving) hands.holdAir('wave', false)
@@ -786,7 +790,9 @@ export function createView(
         canvas.setPointerCapture(e.pointerId)
       return
     }
-    drawing = pen(e.clientX, e.clientY)
+    snowLmb = hands.beginSnow()
+    if (snowLmb) sound.start()
+    drawing = !snowLmb && pen(e.clientX, e.clientY)
     waving = !drawing && hands.holdAir('wave', true)
     if (waving) sound.start()
     drag = true
@@ -838,6 +844,11 @@ export function createView(
     look(-x * sens, -y * sens)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 0 && snowLmb) {
+      hands.carrier.stop()
+      drag = snowLmb = false
+      return
+    }
     if (e.button === 0 && breathLmb) return
     if (e.button === 0 && cancelledLadle) return
     if (e.button === 0 && chopLmb) {
@@ -943,6 +954,8 @@ export function createView(
     )
   }
   canvas.onpointercancel = () => {
+    hands.carrier.stop()
+    snowLmb = false
     cancelledLadle = ladleLmb
     ladleLmb = false
     hands.pourMode.cancel()
@@ -989,6 +1002,8 @@ export function createView(
     { passive: false },
   )
   window.onblur = () => {
+    hands.carrier.stop()
+    snowLmb = false
     breathing.stop()
     hands.holdDry(false)
     hands.cancelPlacement()
@@ -1231,7 +1246,7 @@ export function createView(
           : 0)
       if (c.motion) p.y += 0.026 * breathing.camBreath
       if (s.shiver > 0.24 && c.motion && !s.paused)
-        p.y += Math.sin(s.time * 36) * 0.012 * (s.shiver - 0.2) * c.fxShake
+        p.y += Math.sin(s.time * 21) * 0.008 * (s.shiver - 0.24) * c.fxShake
       // Subtle breathing focus, drinking head tilt, cough shake & gentle alcohol sway.
       const st = hands.smokeState()
       const bs = hands.beerState()
@@ -1365,6 +1380,14 @@ export function createView(
         for (const h of lastPee.snowHits) prints.paintPee(h.x, h.z, h.power)
         prints.flushDirty()
       }
+      if (lastPee.floorHits.length) {
+        for (const h of lastPee.floorHits) {
+          // Ignore wall edges, furniture and the space under the benches.
+          if (floor.allowed(h.x, h.z))
+            stainMap.field.paint('pee', 'indoor', h.x, h.z, 0.13, 0.78, 0.03)
+        }
+        s.peeStain = stainMap.field.total('indoor', 'pee')
+      }
       sound.updatePee(
         lastPee.active,
         lastPee.pressure,
@@ -1400,7 +1423,7 @@ export function createView(
         }
         if (ev.gagStarted) {
           sound.retch()
-          toasts.push(c.sicknessMode >= 2 ? 'Gulp… door or B to fight it' : 'Gulp… step out for air')
+          toasts.push(c.sicknessMode >= 2 ? 'Gulp… door or N to fight it' : 'Gulp… step out for air')
         }
         if (ev.gagCancelled) toasts.push('Fresh air · stomach settles')
         if (ev.vomit) {
@@ -1450,8 +1473,10 @@ export function createView(
         stoneToast = 8
         toasts.push('Sssizzle… that was a mistake.')
       }
-      if (stainMap.field.fade(simDt, { cleanup: c.vomitCleanup }) && s.indoorStain)
+      if (stainMap.field.fade(simDt, { cleanup: c.vomitCleanup }) && (s.indoorStain || s.peeStain)) {
         s.indoorStain = stainMap.field.total('indoor', 'vomit')
+        s.peeStain = stainMap.field.total('indoor', 'pee')
+      }
       stainMap.flush()
       // Dynamic cabin fire spread, timber char, ember heat & extinguisher foam!
       const fireStep = fire.field.step(simDt, c, s)
@@ -1589,7 +1614,7 @@ export function createView(
             +s.doorOpen,
             s.fire,
             s.breeze,
-            rules(c).finiteWood ? s.rack : 40,
+            rules(c).finiteWood ? s.rack - hands.carrier.pending : 40,
           ),
         )
         .setVector4(
@@ -1679,7 +1704,7 @@ export function createView(
         fireHotspots,
       )
       if (!hands.active) props.ladle.setEnabled(true)
-      hands.update(dt, distance > 0.0001, props)
+      hands.update(dt, distance > 0.0001, props, cover)
       updateStones()
       // Camera turn this frame in uv units (ghost trails in the screen fx).
       const fovX = 2 * Math.atan(Math.tan(cam.fov / 2) * (innerWidth / innerHeight))
@@ -1715,7 +1740,7 @@ export function createView(
       prints.clear()
       stainMap.clear()
       fire.clear()
-      s.indoorStain = 0
+      s.indoorStain = s.peeStain = 0
       s.fireSpreadIntensity = 0
       s.fireChar = 0
       sick.reset()
@@ -1833,7 +1858,7 @@ export function createView(
           cl.x,
           cl.y + 0.08,
           cl.z,
-          cl.kind === 'vomit' ? 'Vomit stain' : 'Blood stain',
+          cl.kind === 'pee' ? 'Pee stain' : cl.kind === 'vomit' ? 'Vomit stain' : 'Blood stain',
           'stain',
           true,
           8.5,
@@ -1886,14 +1911,18 @@ export function createView(
       return list.slice(0, 3)
     },
     /** Live procedure guide & exit-timing advisor. */
+    speakerDistance() {
+      return V.Distance(cam.position, speakerSpot(c))
+    },
     guideState() {
       return buildGuide(c, s, {
+        exploring: hands.active,
         holding: hands.holding,
         towelSoil: hands.towelSoil,
         nausea: sick.nausea,
         gag: sick.gag,
         fireActive: fire.field.stats.active,
-        stainsCount: s.indoorStain,
+        stainsCount: s.indoorStain + s.peeStain,
         breathingActive: breathing.active,
         radarOn,
       })
@@ -1901,6 +1930,7 @@ export function createView(
     /** Breathing QTE minigame controls & live snapshot. */
     startBreathing(forcedMode?: BreathMode) {
       if (!c.breathingGame || s.paused || s.incapacitated || s.diving) return false
+      hands.chop.cancel()
       const mode: BreathMode =
         forcedMode ??
         (s.body.shock > 0.28
@@ -1964,7 +1994,7 @@ export function createView(
       },
       clearStains() {
         stainMap.clear()
-        s.indoorStain = 0
+        s.indoorStain = s.peeStain = 0
         stainMap.flush()
       },
       fillBladder() {
@@ -1993,7 +2023,7 @@ export function createView(
     takeToasts() {
       return toasts.splice(0)
     },
-    /** Hold B while retching to try to swallow it down. */
+    /** Press N while retching to try to swallow it down. */
     fightGag() {
       if (c.sicknessMode < 2) return false
       const ok = sick.fightDown(c)

@@ -29,6 +29,7 @@ test('analyzeAir grades foul smoky air, computes half-lives and predicts vomit E
   s.aromas.smoke = 0.9
   s.smoke = 0.85
   s.hatchOpen = true
+  s.stones = 210
   s.lit = true
   s.burn = 0.95
   const sick = new SickSystem()

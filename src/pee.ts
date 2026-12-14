@@ -58,6 +58,7 @@ export type PeeStepResult = {
   surface: PeeSurface
   stoneHeat: number
   snowHits: SnowHit[]
+  floorHits: { x: number; z: number }[]
   hitStonesNow: boolean
   hitBucketNow: boolean
   hitTubStoveNow: boolean
@@ -156,6 +157,7 @@ export class PeeSystem {
     snowCover: number,
   ): PeeStepResult {
     const snowHits: SnowHit[] = []
+    const floorHits: PeeStepResult['floorHits'] = []
     let hitStonesNow = false
     let hitBucketNow = false
     let hitTubStoveNow = false
@@ -182,6 +184,7 @@ export class PeeSystem {
         surface: this.lastSurface,
         stoneHeat: 0,
         snowHits,
+        floorHits,
         hitStonesNow,
         hitBucketNow,
         hitTubStoveNow,
@@ -376,6 +379,7 @@ export class PeeSystem {
           hitBucketNow = true
           bucketImpactWeight += dt * 0.55
         } else if (hit === 'wood' && inCabin) {
+          if (hitY === 0.03) floorHits.push({ x: nx, z: nz })
           indoorImpactWeight += dt * 0.45
         } else if (hit === 'tubStove') {
           hitTubStoveNow = true
@@ -450,6 +454,7 @@ export class PeeSystem {
       surface: this.lastSurface,
       stoneHeat,
       snowHits,
+      floorHits,
       hitStonesNow,
       hitBucketNow,
       hitTubStoveNow,

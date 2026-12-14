@@ -287,5 +287,13 @@ export function trails(scene: Scene, sound: Sound) {
     flushDirty()
     return cover
   }
-  return { texture, update, clear, paintPee, flushDirty }
+  function scoop(x: number, z: number) {
+    const cx = Math.round((x + 12) * scale), cz = Math.round((z + 16) * scale)
+    for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) {
+      const p = ((cz + j) * size + cx + i) * 4
+      pixels[p] = Math.max(pixels[p], 255 * Math.max(0, 1 - (i * i + j * j) / 25))
+    }
+    markRect(cx - 5, cz - 5, cx + 5, cz + 5)
+  }
+  return { texture, update, clear, paintPee, flushDirty, scoop }
 }

@@ -185,6 +185,7 @@ export function createChopGame(o: {
     recoverTo: ChopPhase = 'idle',
     freeze = 0,
     actionKey = '',
+    rearmOnPlacement = false,
     placing = 0,
     hinged: Firewood | null = null,
     combo = 0,
@@ -403,6 +404,8 @@ export function createChopGame(o: {
     const { stump } = land()
     return Math.hypot(cam.position.x - stump.x, cam.position.z - stump.z)
   }
+  // Include the woodpile (1.6 m behind the block) and space to collect fallen rounds.
+  const inWorkArea = () => s.outdoors && !s.swimming && !s.bathing && distToBlock() <= 3.5
   function aimingBlock() {
     if (!s.outdoors || distToBlock() > 2.1) return false
     const { stump } = land()
@@ -436,21 +439,20 @@ export function createChopGame(o: {
   function takeFromPile() {
     if (inHand) return
     if (!s.takeRound()) return host.say('Woodpile empty · a neighbour restocks it soon')
-    if (host.holding()) host.stash()
-    inHand = makeBillet(rng, diff())
-    host.carry(true)
-    sound.burst(380, 0.2, 0.3)
+    const b = makeBillet(rng, diff())
+    pickRound(b)
     sound.tone(150, 0.1, 0.05, 0.05, false, 0.008, 90)
     host.say(
-      inHand.species +
+      b.species +
         ' round' +
-        (inHand.knots ? ' · ' + inHand.knots + ' knot' + (inHand.knots > 1 ? 's' : '') : '') +
-        (inHand.moisture > 0.45 ? ' · green' : '') +
+        (b.knots ? ' · ' + b.knots + ' knot' + (b.knots > 1 ? 's' : '') : '') +
+        (b.moisture > 0.45 ? ' · green' : '') +
         ' · set it on the block',
     )
   }
   function pickRound(b: Billet) {
     if (host.holding()) host.stash()
+    rearmOnPlacement = inWorkArea()
     inHand = b
     host.carry(true)
     sound.burst(380, 0.2, 0.3)
@@ -481,6 +483,9 @@ export function createChopGame(o: {
     inHand = null
     host.carry(false)
     billet = b
+    // Both hands are needed to carry. Equip only once placement frees them.
+    if (rearmOnPlacement && inWorkArea() && !host.holding()) host.pickAxe()
+    rearmOnPlacement = false
     offset.x = ox
     offset.z = oz
     wobble.dirX = off > 1e-4 ? ox / off : 1
@@ -501,7 +506,7 @@ export function createChopGame(o: {
     } else {
       wobble.a = 0
       phase = 'set'
-      host.say((b.half ? 'Half' : 'Round') + ' set · grab the axe')
+      host.say((b.half ? 'Half' : 'Round') + (host.holding() === 'axe' ? ' set · axe ready' : ' set · take the axe'))
     }
   }
   function topple(round: Mesh) {
@@ -523,6 +528,7 @@ export function createChopGame(o: {
   /** Drop (or toss) the carried round in front of the player. */
   function dropHeld(speed = 1.2) {
     if (!inHand) return
+    rearmOnPlacement = false
     actionKey = ''
     const b = inHand
     inHand = null
@@ -777,7 +783,7 @@ export function createChopGame(o: {
         0.75,
         s.rounds <= 0
           ? 'Woodpile empty · restocks soon'
-          : (holding === 'axe' ? 'Lean axe · take a round' : 'Take a round') +
+          : 'Take a round' +
               (s.rounds < 99 ? ' · ' + s.rounds + ' left' : ''),
         takeFromPile,
         2.05,
@@ -799,7 +805,7 @@ export function createChopGame(o: {
           ? toppling
             ? 'Toppling…'
             : hinged ? 'Tap to free the hinged half' : 'Hold LMB or E · release to strike'
-          : 'Fetch a round or pick up a half for kindling',
+          : 'Take a round or half · Q to gather wood',
         billet ? startWindup : () => host.say('Take a round from the woodpile behind the block'),
         2.02,
       )
@@ -894,6 +900,7 @@ export function createChopGame(o: {
   }
   function reset() {
     actionKey = ''
+    rearmOnPlacement = false
     hinged = null
     stats.splits = stats.best = stats.cuts = 0
     lastOutcome = ''
@@ -926,6 +933,10 @@ export function createChopGame(o: {
     kickPitch *= Math.exp(-dt * 12)
     kickRoll *= Math.exp(-dt * 12)
     stepParticles(adt)
+    if ((rearmOnPlacement || host.holding() === 'axe') && !inWorkArea()) {
+      rearmOnPlacement = false
+      if (host.holding() === 'axe') host.stash()
+    }
     const holding = host.holding()
     if (combo && s.time - lastSplit > 6) combo = 0
     if (actionKey && inHand) {

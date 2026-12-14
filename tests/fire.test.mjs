@@ -28,7 +28,7 @@ test('FireField: open roaring firebox sparks and spreads fire across timber, inc
   const c = readConfig({ fireRisk: true, fireSpread: true })
   const s = new Sauna()
   s.start(c)
-  Object.assign(s, { lit: true, fuel: 4, burn: 0.95, air: 85, hatchOpen: true })
+  Object.assign(s, { lit: true, fuel: 4, burn: 0.95, air: 85, stones: 210, hatchOpen: true })
   const ff = new FireField(1234)
 
   let sparked = false

@@ -4,7 +4,7 @@ import { channel, ground, waterline, yard } from './levels'
 import type { Material } from '@babylonjs/core/Materials/material'
 
 export function lakeside(c: Config, m: Material) {
-  const { w, rear, door, sx, sz } = dimensions(c)
+  const { w, rear, door, porchTowels, sx, sz } = dimensions(c)
   const land = yard(c.level)
   const { stump, table, stack, tub, stove } = land
   const g = new Batch(),
@@ -220,6 +220,34 @@ export function lakeside(c: Config, m: Material) {
     cyl(x, y + 0.176, z, 0.146, 0.067, iron, 1, 0.052)
   }
   lantern(door - 0.8, 1.64, rear - 0.297)
+  if (c.towels) {
+    // Two striped towels draped over a brass rail on the porch wall.
+    const { x, y, z } = porchTowels
+    const rail = y + 0.31
+    for (const side of [-1, 1]) {
+      const end = x + side * 0.31
+      box(end, rail, z + 0.09, 0.047, 0.095, 0.17, wood, 1.2)
+    }
+    rod(new V(x - 0.35, rail, z), new V(x + 0.35, rail, z), 0.021, brass)
+    for (const side of [-1, 1]) {
+      const start = g.pos.length / 3
+      for (let i = 0; i <= 20; i++) {
+        const u = i / 20
+        const fold = u * 5 * pi
+        for (let j = 0; j <= 10; j++) {
+          const a = pi * (Math.max(1, Math.min(9, j)) - 1) / 8
+          const drop = j === 0 ? 0.48 : j === 10 ? 0.61 + side * 0.045 : 0
+          const r = 0.038 + 0.008 * Math.sin(fold)
+          const p = new V(x + side * 0.144 + (u - 0.5) * 0.26,
+            rail + r * Math.sin(a) - drop * (1 + 0.015 * Math.cos(fold)),
+            z + r * Math.cos(a))
+          const n = new V(-0.48 * Math.cos(fold), Math.sin(a), Math.cos(a)).normalize()
+          g.vertex(p, n, u, j === 0 ? 0 : j === 10 ? 1 : 0.4 + j * 0.013, S.Cloth, 1, 1)
+          if (i && j) g.quad(start + (i - 1) * 11 + j - 1, 11)
+        }
+      }
+    }
+  }
   for (const [x, z] of [
     [-4.25, -4.8],
     [-4.32, 0.56],

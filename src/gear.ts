@@ -234,7 +234,7 @@ export function equipment(
     rack.box(ep.x, ep.y - 0.23, rear + 0.125, 0.13, 0.018, 0.16, S.Steel, 1.3, 0.002)
     rack.box(ep.x, ep.y + 0.06, rear + 0.105, 0.165, 0.024, 0.022, S.Black, 1, 0.002)
   }
-  addCigPack(rack, cigX, 0.888, cigZ, pi)
+  if (!c.peaceful) addCigPack(rack, cigX, 0.888, cigZ, pi)
   if (cigIndoor) addCigPack(rack, cigIndoor.x, cigIndoor.y, cigIndoor.z, pi * 0.48)
   const mounts = rack.build('pegs and pack', m)
   const indoorMatches = shape('matches').build('indoor matches', m)
@@ -246,6 +246,7 @@ export function equipment(
   const leftBeerBottle = buildBeerBottle(m, c.beerBrand, 'left beer', -1)
   leftBeerBottle.mesh.setEnabled(false)
   const tableBeer = buildBeerBottle(m, c.beerBrand, 'table beer', 1)
+  tableBeer.mesh.setEnabled(!c.peaceful)
   tableBeer.mesh.position.copyFrom(homes.beer)
   tableBeer.mesh.rotation.set(0, pi, 0)
   const indoorBeer = beerIndoor
@@ -253,7 +254,7 @@ export function equipment(
     : undefined
   if (indoorBeer && beerIndoor) {
     indoorBeer.mesh.position.copyFrom(beerIndoor)
-    indoorBeer.mesh.rotation.set(0, -pi * 0.42, 0)
+    indoorBeer.mesh.rotation.set(0, pi * 0.58, 0)
   }
   const placedBottles = Array.from({ length: MAX_BEERS }, (_, i) => {
     const b = buildBeerBottle(

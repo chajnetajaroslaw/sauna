@@ -1,0 +1,213 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { dimensions, readConfig, Sauna } from '../src/model.ts'
+import { applyExperience } from '../src/difficulty.ts'
+import { buildGuide } from '../src/guide.ts'
+import { StainField } from '../src/stainfield.ts'
+import { PeeSystem } from '../src/pee.ts'
+import { FireField } from '../src/firefield.ts'
+import { SnowPot } from '../src/snowpot.ts'
+import { ytKey, withTitles, readHistory } from '../src/ythistory.ts'
+
+const input = {
+  holding: '',
+  towelSoil: 0,
+  nausea: 0,
+  gag: 0,
+  fireActive: false,
+  stainsCount: 0,
+  breathingActive: false,
+  radarOn: false,
+}
+const advance = (s, c, seconds) => {
+  for (let i = 0; i < seconds * 30; i++) s.step(1 / 30, c)
+}
+
+test('Porch supplies stay inside the posts and clear of the door swing', () => {
+  for (const width of [3.4, 4.4, 6.4])
+    for (const depth of [3.6, 4, 6]) {
+      const {
+        w,
+        rear,
+        door,
+        porchTowels: t,
+        snowStand: p,
+      } = dimensions(readConfig({ width, depth }))
+      assert.ok(t.x - 0.35 > -w + 0.085 && t.x + 0.35 < door - 0.58)
+      assert.ok(p.x - 0.22 > door + 0.58 && p.x + 0.22 < w)
+      assert.ok([p, t].every((point) => point.z < rear && point.z > rear - 1.98))
+    }
+})
+
+test('Guide follows a dip, offers breathwork, drying and rest, and respects Off', () => {
+  const c = readConfig({ weather: 1 })
+  const s = new Sauna()
+  s.start(c)
+  s.outdoors = s.swimming = true
+  s.enterWater(c, 1)
+  advance(s, c, 2)
+  assert.ok(s.shiver < 0.24)
+  assert.equal(buildGuide(c, s, input).key, 'B')
+  c.breathingGame = false
+  assert.equal(buildGuide(c, s, input).key, 'W')
+  s.swimming = false
+  advance(s, c, 1)
+  assert.match(buildGuide(c, s, input).subtext, /left of the sauna door/)
+  const towel = { ...input, holding: 'towel' }
+  assert.equal(buildGuide(c, s, towel).key, 'H')
+  s.towelDry(3)
+  assert.equal(buildGuide(c, s, towel).highlightLabel, 'Sauna Door')
+  s.shiver = 0.5
+  assert.match(buildGuide(c, s, input).headline, /warm up/)
+  c.guideLevel = 0
+  assert.equal(buildGuide(c, s, input).headline, '')
+  c.guideLevel = 2
+  assert.ok(buildGuide(c, s, input).steps.length >= 5)
+})
+
+test('Snow melts before heating, simmers without tar and conserves water and blend at different frame rates', () => {
+  for (const fps of [20, 60, 144]) {
+    const pot = new SnowPot()
+    pot.location = 'held'
+    assert.equal(pot.collect(800), 600)
+    assert.equal(pot.collect(10), 0)
+    pot.infuse('pine', 3)
+    pot.infuse('beer', 0.3)
+    const air = {}
+    pot.location = 'stove'
+    pot.step(5, 350, 60, air)
+    assert.ok(pot.snow && pot.water && !pot.temp)
+    let evap = 0
+    for (let i = 0; i < 30 * fps; i++) evap += pot.step(1 / fps, 350, 60, air)
+    assert.equal(pot.stage, 'Boiling')
+    assert.ok(evap > 45 && evap < 105)
+    assert.ok(air.pine > 0 && air.beer > 0 && !air.tar)
+    assert.ok(Math.abs(evap + pot.volume - 600) < 1e-6)
+    const ladle = pot.draw(200)
+    assert.ok(Math.abs(ladle.mix.pine + pot.mix.pine + air.pine / 0.55 - 3) < 1e-6)
+    pot.location = 'held'
+    const saved = pot.volume
+    pot.step(50, 350, 35, air)
+    assert.equal(pot.volume, saved)
+  }
+})
+
+test('Simmering cannot re-burn the previous ladle mix, returning a scoop preserves the normal bucket', () => {
+  const s = new Sauna(),
+    c = readConfig({ aromaHeatResponse: true })
+  s.start(c)
+  s.stones = 330
+  s.pourMix = { pine: 3 }
+  Object.assign(s.pot, { location: 'stove', temp: 100, water: 500, mix: { birch: 1 } })
+  advance(s, c, 2)
+  assert.ok(s.aromas.birch > 0 && !s.aromas.tar && !s.aromas.pine)
+  const before = s.pot.volume
+  assert.equal(s.scoopPot(c), 200)
+  s.unscoop()
+  assert.equal(s.pot.volume, before)
+  assert.deepEqual(s.bucketMix, {})
+  s.start(c)
+  assert.equal(s.pot.volume, 0)
+})
+
+test('Basket unload keeps excess and transfers the original graded pieces', () => {
+  const s = new Sauna()
+  s.rack = 20
+  s.basket = Array.from({ length: 8 }, (_, i) => ({ grade: i / 10, moisture: i / 20 }))
+  const last = s.basket[7]
+  assert.equal(s.returnWood(true), 3)
+  assert.equal(s.basket.length, 5)
+  assert.equal(s.returnWood(true), 0)
+  s.takeWood(readConfig({ woodSupply: 2 }))
+  assert.equal(s.carriedPiece(), last)
+})
+
+test('Cold open firebox cannot spark. Cross-draft heats faster and hot open firebox ignites', () => {
+  const c = readConfig({ fireRisk: true, fireSpread: true, draft: 1 })
+  const s = new Sauna(),
+    f = new FireField(1234)
+  Object.assign(s, { burn: 1.5, stones: 90, lit: true, fuel: 4, hatchOpen: true })
+  for (let i = 0; i < 60; i++) f.step(0.1, c, s)
+  assert.equal(f.stats.active, false)
+  const hot = new Sauna()
+  Object.assign(hot, { ...s, doorOpen: true })
+  advance(s, c, 5)
+  advance(hot, c, 5)
+  assert.ok(hot.stones > s.stones)
+  hot.stones = 220
+  assert.equal(hot.fireboxHazard, true)
+  hot.hatchOpen = false
+  assert.equal(hot.fireboxHazard, false)
+})
+
+test('Peaceful holds a long hot session without injury or fuel depletion, Fun restores events', () => {
+  const c = readConfig({ vent: 0, draft: 1 })
+  applyExperience(c, 'clean')
+  const s = new Sauna()
+  s.start(c)
+  Object.assign(s, { lit: true, fuel: 3, hatchOpen: true, stones: 320, air: 95, bleed: 0.03 })
+  advance(s, c, 600)
+  assert.ok(s.lit && !s.incapacitated && !s.heatOver && !s.injury && !s.bleed && !s.fire)
+  assert.equal(s.fuel, 3)
+  assert.equal(c.sicknessMode, 0)
+  applyExperience(c, 'fun')
+  assert.ok(c.fireRisk && c.peeEnabled && c.manualVomit && !c.fatalRisk)
+  advance(s, c, 3)
+  assert.ok(s.fire > 0 && s.fuel < 3)
+})
+
+test('Indoor floor impacts show on Radar and fully scrub away without a ghost stain', () => {
+  const c = readConfig({}),
+    s = new Sauna(),
+    pee = new PeeSystem(),
+    field = new StainField()
+  s.bladder = 1
+  pee.setHeld(true, s)
+  const hits = []
+  for (let i = 0; i < 90; i++)
+    hits.push(
+      ...pee.step(
+        1 / 60,
+        c,
+        s,
+        { x: 0, y: 1.44, z: -1.3 },
+        { x: 0, y: -0.92, z: 0.39 },
+        { x: 0, z: 0 },
+        1,
+      ).floorHits,
+    )
+  assert.ok(hits.length)
+  const { x, z } = hits[0]
+  field.paint('pee', 'indoor', x, z, 0.13, 0.78, 0.03)
+  assert.equal(field.clusters('indoor')[0].kind, 'pee')
+  assert.equal(field.patch('indoor', x, z, 0.2, 0.79), 0)
+  field.scrub('indoor', x, z, 0.25, 4, 0.03)
+  assert.equal(field.total('indoor', 'pee'), 0)
+  assert.equal(field.clusters('indoor').length, 0)
+})
+
+test('Hot stone steam scales with remaining beer, empty and cold impacts do not steam', () => {
+  const c = readConfig({})
+  const smash = (amount, temp) => {
+    const s = new Sauna()
+    s.stones = temp
+    s.spillBeerOnStones(amount, c)
+    return s.steam
+  }
+  assert.equal(smash(0, 240), 0)
+  assert.equal(smash(1, 45), 0)
+  assert.ok(smash(1, 240) > 1.9 * smash(0.5, 240))
+})
+
+test('Clearing recent tracks removes their names but keeps named favourites', () => {
+  const a = 'https://youtu.be/M7lc1UVf-VE',
+    b = 'https://youtube.com/playlist?list=PLabcdefghij'
+  const h = readHistory(
+    JSON.stringify({
+      recent: [a, b],
+      favourites: [b],
+      titles: { [ytKey(a)]: 'Song', [ytKey(b)]: 'Lake' },
+    }),
+  )
+  assert.deepEqual(withTitles({ ...h, recent: [] }).titles, { [ytKey(b)]: 'Lake' })
+})

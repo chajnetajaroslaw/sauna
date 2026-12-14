@@ -1,8 +1,8 @@
-// CPU stain maps (pure, no Babylon). R = blood, G = vomit, B = wetness, A = height
+// CPU stain maps (pure, no Babylon). R = blood, G = vomit, B = pee indoors / wetness outdoors, A = height
 // of the surface the stain sits on (indoors, so floor and bench stains stay apart).
 // Yard map: the 24 x 24 m window used by trails.ts (x -12..12, z -16..8) at 384 px.
 // Indoor map: the cabin footprint at 128 px.
-export type StainKind = 'blood' | 'vomit'
+export type StainKind = 'blood' | 'vomit' | 'pee'
 export type StainWhere = 'yard' | 'indoor'
 
 export const YARD = { size: 384, x0: -12, z0: -16, span: 24 }
@@ -10,7 +10,7 @@ export const INDOOR = { size: 128, x0: -3.4, z0: -4.2, spanX: 6.8, spanZ: 6.4 }
 /** Stored height scale for the A channel (metres per 255). */
 export const HEIGHT_SCALE = 1.275
 
-const CH = { blood: 0, vomit: 1 } as const
+const CH = { blood: 0, vomit: 1, pee: 2 } as const
 
 type Map = {
   data: Uint8Array
@@ -83,7 +83,7 @@ export class StainField {
         const k = (j * m.size + i) * 4
         const v = Math.round(255 * amount * (1 - d) ** 1.4)
         if (v > m.data[k + ch]) m.data[k + ch] = v
-        m.data[k + 2] = Math.max(m.data[k + 2], Math.min(255, v + 40))
+        if (where === 'yard') m.data[k + 2] = Math.max(m.data[k + 2], Math.min(255, v + 40))
         if (where === 'indoor') m.data[k + 3] = h
       }
     this.mark(m, x0, z0, x1, z1)
@@ -99,7 +99,7 @@ export class StainField {
         if (((i - cx) / rx) ** 2 + ((j - cz) / rz) ** 2 > 1) continue
         const k = (j * m.size + i) * 4
         if (where === 'indoor' && Math.abs(m.data[k + 3] - y * 255 / HEIGHT_SCALE) > 22) continue
-        sum += m.data[k] + m.data[k + 1]
+        sum += m.data[k] + m.data[k + 1] + (where === 'indoor' ? m.data[k + 2] : 0)
       }
     return sum / (255 * this.unit(where))
   }
@@ -123,14 +123,14 @@ export class StainField {
         const k = (j * m.size + i) * 4
         if (where === 'indoor' && wantH >= 0 && Math.abs(m.data[k + 3] - wantH) > 22) continue
         const f = strength * (1 - 0.6 * d)
-        for (const ch of [0, 1]) {
+        for (let ch = 0; ch < (where === 'indoor' ? 3 : 2); ch++) {
           const v = m.data[k + ch]
           if (!v) continue
           const left = v - Math.round(f * (90 + v * 0.65))
           const nv = left <= 12 ? 0 : left
           removed += v - nv
           m.data[k + ch] = nv
-          if (nv < v) m.data[k + 2] = 170
+          if (nv < v && where === 'yard') m.data[k + 2] = 170
         }
       }
     if (removed) this.mark(m, x0, z0, x1, z1)
@@ -158,7 +158,7 @@ export class StainField {
     if (i < 0 || j < 0 || i >= m.size || j >= m.size) return 0
     const k = (j * m.size + i) * 4
     if (where === 'indoor' && y !== undefined && Math.abs(m.data[k + 3] - (y / HEIGHT_SCALE) * 255) > 22) return 0
-    return Math.max(m.data[k], m.data[k + 1]) / 255
+    return Math.max(m.data[k], m.data[k + 1], where === 'indoor' ? m.data[k + 2] : 0) / 255
   }
   /**
    * Outdoor stains thin out by about 1 percent per 10 s. Indoors they stay,
@@ -180,7 +180,7 @@ export class StainField {
     this.tick++
     let any = false
     for (let i = 0; i < m.data.length; i += 4) {
-      if (!m.data[i] && !m.data[i + 1]) {
+      if (!m.data[i] && !m.data[i + 1] && (m === this.yard || !m.data[i + 2])) {
         if (m.data[i + 2]) {
           m.data[i + 2] = Math.max(0, m.data[i + 2] - 42)
           any = true
@@ -188,7 +188,7 @@ export class StainField {
         continue
       }
       if (!fraction) continue
-      for (const ch of [0, 1]) {
+      for (let ch = 0; ch < (m === this.indoor ? 3 : 2); ch++) {
         const v = m.data[i + ch]
         if (!v) continue
         // stochastic rounding so tiny steps still add up
@@ -199,7 +199,7 @@ export class StainField {
           any = true
         }
       }
-      if (!m.data[i] && !m.data[i + 1]) m.data[i + 2] = 0
+      if (m === this.yard && !m.data[i] && !m.data[i + 1]) m.data[i + 2] = 0
     }
     if (any) this.mark(m, 0, 0, m.size - 1, m.size - 1)
   }
@@ -211,7 +211,7 @@ export class StainField {
   }
   /**
    * Scan the stain map into coarse world-space hotspots for Radar / Sense mode.
-   * Returns centroids sorted by strength, with dominant kind ('vomit' | 'blood').
+   * Returns centroids sorted by strength, with dominant stain kind.
    */
   clusters(where: StainWhere, max = 8) {
     const m = this.map(where)
@@ -225,6 +225,7 @@ export class StainField {
     for (let bj = 0; bj < cells; bj++) {
       for (let bi = 0; bi < cells; bi++) {
         let sumV = 0,
+          sumP = 0,
           sumB = 0,
           wx = 0,
           wz = 0,
@@ -237,10 +238,12 @@ export class StainField {
             const k = (j * m.size + i) * 4
             const b = m.data[k],
               v = m.data[k + 1]
-            const w = Math.max(b, v)
+            const p = where === 'indoor' ? m.data[k + 2] : 0
+            const w = Math.max(b, v, p)
             if (w < 18) continue
             sumB += b
             sumV += v
+            sumP += p
             wx += i * w
             wz += j * w
             wy += m.data[k + 3] * w
@@ -254,7 +257,7 @@ export class StainField {
           x: x0 + (px / m.size) * spanX,
           y: where === 'indoor' ? (wy / wt / 255) * HEIGHT_SCALE : 0.05,
           z: z0 + (pz / m.size) * spanZ,
-          kind: sumV >= sumB ? 'vomit' : 'blood',
+          kind: sumP > Math.max(sumV, sumB) ? 'pee' : sumV >= sumB ? 'vomit' : 'blood',
           strength: Math.min(1, wt / (255 * 14)),
         })
       }

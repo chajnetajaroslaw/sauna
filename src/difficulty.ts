@@ -20,6 +20,7 @@ export const difficultyBlurbs = [
 
 /** Keys a preset writes. Comfort sliders and hudBody are never touched. */
 export const presetKeys = [
+  'peaceful',
   'woodSupply',
   'waterSupply',
   'hunger',
@@ -49,6 +50,7 @@ export const presetKeys = [
 export type DifficultyKeys = Pick<Config, (typeof presetKeys)[number]>
 
 const relaxed: DifficultyKeys = {
+  peaceful: false,
   woodSupply: 0,
   waterSupply: 0,
   hunger: false,
@@ -114,7 +116,7 @@ const hardcore: DifficultyKeys = {
 }
 export const presets = [relaxed, normal, realistic, hardcore] as const
 
-export type ExperienceId = 'clean' | 'sandbox'
+export type ExperienceId = 'clean' | 'fun' | 'sandbox'
 
 export type ExperiencePreset = {
   id: ExperienceId
@@ -129,13 +131,31 @@ export type ExperiencePreset = {
  * (peeing, puking, immunities, in-sauna gear) on top of difficulty hazards.
  */
 export const experiences: Record<ExperienceId, ExperiencePreset> = {
-  clean: {
-    id: 'clean',
-    name: 'Pure Relax',
-    blurb: 'Pure relaxing sauna. No peeing, no puking, no hazards, immune to bad air.',
+  fun: {
+    id: 'fun',
+    name: 'Fun',
+    blurb: 'Endless supplies, hot stove sparks, beer and mishaps. No fatal hazards.',
     rebuild: true,
     patch: {
       ...relaxed,
+      fireRisk: true, fireSpread: true, airRisk: true,
+      manualVomit: true, peeEnabled: true, immuneSmoke: false, immuneAir: false,
+      saunaBeer: true, saunaCigarettes: false, vomitCleanup: true,
+      aromaHeatResponse: true,
+    },
+  },
+  clean: {
+    id: 'clean',
+    name: 'Peaceful',
+    blurb: 'Stay as long as you like. Endless fuel and water, no disasters or bodily mishaps.',
+    rebuild: true,
+    patch: {
+      ...relaxed,
+      peaceful: true,
+      fireSpread: false,
+      coldShock: 0,
+      drunkSeverity: 0,
+      aromaHeatResponse: false,
       sicknessMode: 0,
       manualVomit: false,
       peeEnabled: false,
@@ -154,6 +174,8 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
     patch: {
       ...relaxed,
       exposureRisk: true,
+      fireSpread: true,
+      aromaHeatResponse: true,
       heatRisk: true,
       fireRisk: true,
       airRisk: true,
@@ -215,6 +237,10 @@ export const legacyRealistic = (c: Pick<Config, 'woodSupply' | 'waterSupply'>) =
 
 export function applyPreset(c: Config, p: 0 | 1 | 2 | 3) {
   const before = sessionKeys.map((k) => c[k])
+  if (c.peaceful) Object.assign(c, {
+    fireSpread: true, manualVomit: true, peeEnabled: true, immuneSmoke: false,
+    immuneAir: false, vomitCleanup: true, aromaHeatResponse: true,
+  })
   Object.assign(c, presets[p])
   c.difficulty = p
   c.realistic = legacyRealistic(c)

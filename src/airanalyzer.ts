@@ -151,7 +151,7 @@ export function analyzeAir(
   const kO2 = 0.006 + 0.36 * fresh
   const oxygenRate = c.airRisk ? (1 - s.oxygen) * kO2 - stale * 0.033 : 0
   const oxygenEq = c.airRisk ? clamp(1 - (stale * 0.033) / kO2) : 1
-  const fireUnsafe = s.hatchOpen && s.lit && s.burn > 0.85
+  const fireUnsafe = s.fireboxHazard
 
   // Aroma & gas breakdown.
   const aromas: AromaEntry[] = Object.entries(s.aromas)

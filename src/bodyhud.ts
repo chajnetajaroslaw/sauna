@@ -453,12 +453,12 @@ export function createBodyHud(opts: {
             title: 'Löyly hit',
             action: 'steam on your skin',
           })
-          add(b.shiv > 60, {
+          add(s.shiver > 0.24, {
             id: 'shiver',
             kind: 'cool',
             ico: Snowflake,
             title: 'Shivering',
-            action: 'get dry and warm',
+            action: s.wetSkin > 0 ? 'get dry and warm' : 'warm up',
           })
           add(b.glow > 0.4, {
             id: 'glow',

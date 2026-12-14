@@ -262,9 +262,9 @@ export class FireField {
     }
 
     let sparked = false
-    const unsafe = s.hatchOpen && s.lit && s.burn > 0.85
+    const unsafe = s.fireboxHazard
     if (unsafe) {
-      this.sparkAcc += dt
+      this.sparkAcc += dt * (1 + 0.5 * clamp(s.burn - 1))
       if (this.sparkAcc >= 1.35) {
         this.sparkAcc = 0
         const { sx, sz } = dimensions(c)

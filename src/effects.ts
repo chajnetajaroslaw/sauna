@@ -470,6 +470,21 @@ export class Effects {
    * `stoneTemp` the temperature (C) of the stone it hit. Called by the
    * current pour and, later, per ladle water hit. Quality gated by `aromaFx`.
    */
+  beerBurst(p: V, amount: number, heat: number, temperature: number, quality: number) {
+    const power = clamp(heat * amount)
+    if (power <= 0.01) return
+    this.hissBurst(p.x, 1.14, p.z, 320 * power, temperature, { beer: amount })
+    const count = Math.min(245 - this.cloud.length, Math.ceil([14, 26, 38][quality] * power))
+    for (let i = 0; i < count; i++) {
+      const a = i * 2.4, r = Math.random() * 0.22
+      this.cloud.push({
+        pos: new V(p.x + Math.cos(a) * r, 1.14 + Math.random() * 0.12, p.z + Math.sin(a) * r),
+        vel: new V(Math.cos(a) * 0.42, 0.48 + Math.random() * 1.25, Math.sin(a) * 0.42),
+        age: 0, life: 2.1 + Math.random() * 2.8, seed: Math.random() * 40,
+        size: (0.52 + Math.random() * 0.56) * Math.sqrt(power), slot: -1,
+      })
+    }
+  }
   hissBurst(
     x: number,
     y: number,
@@ -1199,7 +1214,7 @@ export class Effects {
       this.cloud.push({
         // Steam rises where the water actually boils (stone grid centroid).
         pos:
-          s.grid.boilRate > 0.5
+          s.grid.boilRate > 0.5 || s.pot.location === 'stove' && s.pot.temp >= 99.9
             ? new V(s.steamX + r() * 0.24 - 0.12, 1.1, s.steamZ + r() * 0.2 - 0.1)
             : new V(sx + r() * 0.4 - 0.2, 1.09, sz - 0.15 + r() * 0.28 - 0.14),
         vel: new V((r() - 0.59) * 0.64, 0.52 + r() * 0.63, -r() * 0.41),

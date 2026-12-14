@@ -19,7 +19,12 @@ test('Drinking beer fills bladder when enabled and stays off when peeEnabled is 
   s.start(c)
   assert.equal(s.bladder, 0)
   s.drinkBeer(0.5, 5.2, c.peeEnabled)
-  assert.ok(s.bladder > 0.3 && s.bladder < 0.4)
+  assert.equal(s.bladder, 1 / 6)
+  s.drinkBeer(0.5, 5.2, c.peeEnabled)
+  for (let i = 0; i < 600; i++) s.step(1 / 60, c)
+  assert.equal(s.bladder, 1 / 3)
+  s.drinkBeer(1, 7.0, c.peeEnabled)
+  assert.equal(s.bladder, 2 / 3)
   s.drinkBeer(1, 7.0, c.peeEnabled)
   assert.equal(s.bladder, 1)
   assert.equal(s.bladderStage, 'Bursting!')
@@ -43,7 +48,8 @@ test('Ballistic pee physics drains bladder, hits winter snow and grants relief',
   const s = new Sauna()
   s.start(c)
   s.outdoors = true
-  s.drinkBeer(1.2, 7.0, true)
+  s.drinkBeer(1)
+  s.drinkBeer(1)
   const pee = new PeeSystem()
 
   assert.equal(pee.setHeld(true, s), 'started')
@@ -54,7 +60,7 @@ test('Ballistic pee physics drains bladder, hits winter snow and grants relief',
     const res = pee.step(1 / 60, c, s, eye, fwd, { x: 0.2, z: 0 }, 1)
     totalSnowHits += res.snowHits.length
   }
-  assert.ok(s.bladder < 0.65, 'bladder should drain while peeing')
+  assert.ok(s.bladder < 0.5, 'bladder should drain while peeing')
   assert.ok(totalSnowHits > 20, 'stream parcels should strike the snow')
   assert.equal(pee.lastSurface, 'snow')
 

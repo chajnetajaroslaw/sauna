@@ -1,4 +1,5 @@
 import { type Meal } from './cooking.ts'
+import { SnowPot } from './snowpot.ts'
 import {
   ingredients,
   ingredient,
@@ -87,6 +88,7 @@ export const defaults = {
   speaker: true,
   speakerColor: 0,
   compactPlayer: false,
+  distanceVolume: false,
   requireMatches: false,
   beerBrand: 0,
   cigaretteBrand: 0,
@@ -146,6 +148,7 @@ export const defaults = {
   drownRisk: false,
   // Difficulty (A5). Presets only write keys; 4 = Custom.
   difficulty: 0,
+  peaceful: false,
   woodSupply: 0,
   waterSupply: 0,
   hunger: false,
@@ -198,7 +201,7 @@ export const defaults = {
   fireSpread: true,
   /** Procedure helper guidance level: 0 Off, 1 Subtle step pill, 2 Full checklist + waypoints. */
   guideLevel: 1,
-  /** Interactive rhythmic QTE breathing minigame (N) for relaxation, cold shock & nausea relief. */
+  /** Interactive breathwork (B) for relaxation, cold shock & nausea relief. */
   breathingGame: true,
   /** Hit-stop and camera kick on axe strikes (also needs `motion`). */
   chopFx: true,
@@ -327,6 +330,10 @@ export function stoveLayout(c: Config) {
 export function dimensions(c: Config) {
   const { w, rear, sx, sz, bx, bz } = stoveLayout(c)
   const door = Math.min(0.25, w - 1.6)
+  // Left of the porch lantern, clear of the corner post even at minimum width.
+  const porchTowels = { x: door - 1.28, y: 1.2, z: rear - 0.32 }
+  const snowStand = { x: door + 1.02, y: 0.14, z: rear - 0.64 }
+  const potStand = { x: sx - 0.32, y: 1.215, z: sz + 0.14 }
   const southLength = w + door - 1.43
   const seats: Seat[] = []
   const bench = (
@@ -367,6 +374,9 @@ export function dimensions(c: Config) {
     w,
     rear,
     door,
+    porchTowels,
+    snowStand,
+    potStand,
     southLength,
     sx,
     sz,
@@ -476,6 +486,19 @@ export class Sauna {
   // Keep the individual sticks intact when stacking, throwing and loading.
   private rackPieces: Firewood[] = []
   private armful: Firewood[] = []
+  basket: Firewood[] = []
+  readonly basketSize = 8
+  #pot = new SnowPot()
+  get pot() { return this.#pot }
+  private potLadle = false
+  scoopPot(c: Config) {
+    if (this.paused || this.loaded || this.pot.location !== 'stove' || this.pot.snow) return 0
+    const { amount, mix } = this.pot.draw(c.dose)
+    this.potLadle = !!amount
+    this.loaded = amount
+    this.loadedMix = mix
+    return amount
+  }
   get rack() { return this.rackPieces.length }
   set rack(n: number) {
     const old = this.rack
@@ -541,6 +564,7 @@ export class Sauna {
     Object.assign(this, new Sauna())
     // Private fields are not replaced by Object.assign.
     this.grid.reset()
+    this.#pot = new SnowPot()
     const { sx, sz } = stoveLayout(c)
     this.grid.setCentre(sx, sz)
     this.adapt = adapt
@@ -584,6 +608,12 @@ export class Sauna {
     this.record('load')
   }
   private stepBlood(dt: number, c: Config) {
+    if (c.peaceful) {
+      this.bleed = this.faint = this.woundSev = 0
+      this.woundSite = ''
+      this.blood = 1
+      return
+    }
     const fatal = c.fatalRisk
     this.faintCooldown = Math.max(0, this.faintCooldown - dt)
     if (this.bleed > 0) {
@@ -652,10 +682,11 @@ export class Sauna {
     this.carried += n
     return n
   }
-  returnWood() {
+  returnWood(fromBasket = false) {
     if (this.paused || this.transfer) return 0
-    const n = Math.min(23 - this.rack, this.carried)
-    this.rackPieces.push(...this.armful.splice(this.carried - n, n))
+    const source = fromBasket ? this.basket : this.armful
+    const n = Math.min(Math.max(0, 23 - this.rack), source.length)
+    this.rackPieces.push(...source.splice(source.length - n, n))
     return n
   }
   queueWood(dest: 'sauna' | 'tub') {
@@ -707,6 +738,10 @@ export class Sauna {
   doorOpen = false
   doorPuff = 0
   hatchOpen = false
+  /** Shared ignition threshold for the simulation, fire map and air analyzer. */
+  get fireboxHazard() {
+    return this.hatchOpen && this.lit && this.stones >= 180 && this.burn > 0.85
+  }
   tubOpen = false
   tubFuel = 0
   tubLit = false
@@ -743,6 +778,8 @@ export class Sauna {
   underwater = 0
   /** Coldest-water immersion this dip, seconds (progress stats). */
   plungeTime = 0
+  /** Time left for post-swim guidance, independent of the thermal model. */
+  recoveryTime = 0
   /** Round detection for adaptation (A3). */
   tracker = newTracker()
   /** Finished rounds and body moments for the app to celebrate. Drain each frame. */
@@ -780,12 +817,8 @@ export class Sauna {
   get impairControl() {
     return clamp(this.impairment * (this.cfg?.drunkControl ?? 1))
   }
-  /** Shivering 0..1 (drives the jitter). */
-  get shiver() {
-    return this.useBody
-      ? clamp(this.body.shiv / 250)
-      : clamp((this.cold - 0.38) * 1.6)
-  }
+  /** Perceptible shivering ramps up more slowly than metabolic heat production. */
+  shiver = 0
   get hydration() {
     return hydration(this.body.sweatL, this.drinks, this.diuresis)
   }
@@ -937,8 +970,8 @@ export class Sauna {
     const gain = frac * (abv / 5.5) * 0.26
     if (absorb) this.stomach = clamp(this.stomach + gain, 0, 1)
     else this.alcohol = clamp(this.alcohol + gain, 0, 1)
-    // Drinking beer fills the bladder (~68% per full 500 ml bottle) when pee system is enabled.
-    if (fillBladder) this.bladder = clamp(this.bladder + frac * 0.68, 0, 1)
+    // Three bottles, whether sipped slowly or drunk all at once.
+    if (fillBladder) this.bladder = clamp(this.bladder + frac / 3)
     // Liquid also refills stomach reserve (~35% per full bottle).
     this.stomachFill = clamp(this.stomachFill + frac * 0.35, 0, 1)
   }
@@ -1206,6 +1239,7 @@ export class Sauna {
   }
   /** Total size of indoor vomit stains (set by the stain map). Keeps the room smelling. */
   indoorStain = 0
+  peeStain = 0
   cookingPower(i: number) {
     return i === 0
       ? clamp((this.stones - 64) / 104, 0, 1.45)
@@ -1249,6 +1283,10 @@ export class Sauna {
     this.scent = clamp(total(this.aromas))
   }
   private surroundings(dt: number, c: Config, outdoor: number) {
+    if (c.peaceful) {
+      this.alcohol = this.stomach = this.hiccupPulse = this.diuresis = this.shiver = 0
+      for (const id of ['beer', 'pee', 'vomit', 'smoke', 'tar', 'char']) delete this.aromas[id]
+    }
     if (this.doorPuff > 0) this.doorPuff = Math.max(0, this.doorPuff - dt)
     if (this.transfer) {
       this.transferAge += dt
@@ -1259,7 +1297,7 @@ export class Sauna {
     this.snow -= thaw
     this.melted += thaw
     if (!this.snow && thaw) this.melted = Math.round(this.melted)
-    if (this.tubLit) {
+    if (this.tubLit && !c.peaceful) {
       this.tubFuel = Math.max(0, this.tubFuel - dt / 93)
       if (!this.tubFuel) this.tubLit = false
     }
@@ -1275,6 +1313,8 @@ export class Sauna {
     if (this.swimming) this.record('swim')
     if (this.diving) this.record('dive')
     this.smoke = Math.max(0, this.smoke - dt * 0.42)
+    if (this.peeStain > 0.001 && !this.outdoors)
+      this.aromas.pee = Math.min(0.85, (this.aromas.pee || 0) + dt * 0.009 * Math.min(2, this.peeStain))
     if (this.indoorStain > 0.001 && !this.outdoors)
       this.aromas.vomit = Math.min(
         0.85,
@@ -1297,7 +1337,11 @@ export class Sauna {
     const rained = this.outdoors && sky(c).weather === 3
     if (c.bodyModel) this.bodyStep(dt, c, outdoor, rained)
     else this.legacyBody(dt, c, outdoor, rained)
-    const unsafe = this.hatchOpen && this.lit && this.burn > 0.85
+    const chill = c.bodyModel ? clamp(this.body.shiv / 250) : clamp((this.cold - 0.38) * 1.6)
+    this.shiver += (chill - this.shiver) * (1 - Math.exp(-dt / (chill > this.shiver ? 6 : 1.5)))
+    this.recoveryTime = this.swimming || this.bathing ? 45
+      : !this.outdoors && !this.wetSkin ? 0 : Math.max(0, this.recoveryTime - dt)
+    const unsafe = this.fireboxHazard
     const spreadActive = c.fireSpread && this.fireSpreadIntensity > 0.015
     const fireDelta = unsafe
       ? 0.047 + (spreadActive ? this.fireSpreadIntensity * 0.05 : 0)
@@ -1362,11 +1406,8 @@ export class Sauna {
       // so a delayed drink peaks later but about as high as an instant one.
       const absorbing = clamp(1 - this.stomach / 0.03)
       this.alcohol = Math.max(0, this.alcohol - soberRate * absorbing * dt)
-      // Beer is a mild diuretic: keeps slowly topping up bladder while buzzed.
+      // Alcohol still affects hydration. Bladder volume is counted once, at intake.
       if (this.alcohol > 0.08) this.diuresis += dt * 0.0022 * this.alcohol
-      if (c.peeEnabled && !this.peeing && this.alcohol > 0.08) {
-        this.bladder = clamp(this.bladder + dt * 0.0022 * this.alcohol, 0, 1)
-      }
     }
     // Warm beer steam aroma inside the sauna slowly raises drunkness by air concentration.
     const beerAir = this.aromas.beer || 0
@@ -1478,6 +1519,12 @@ export class Sauna {
       if (w.amount > 4) this.events.push({ kind: 'wave', value: w.amount })
     }
     stepBody(b, this.exposure(c, outdoor), t, dt)
+    if (c.peaceful) {
+      b.core = clamp(b.core, 36.8, 37.6)
+      b.skin = b.prevSkin = clamp(b.skin, 30, 39)
+      b.warmth = clamp(b.warmth, 0.35, 0.72)
+      b.shiv = b.shock = b.strain = b.sweatL = 0
+    }
     this.wetSkin = b.wet
     this.cold = c.exposureRisk ? b.strain : 0
     this.underwater = this.diving ? this.underwater + dt : 0
@@ -1752,6 +1799,7 @@ export class Sauna {
   /** Fill the ladle from the bucket, carrying its share of the additives. */
   scoop(c: Config) {
     if (this.paused || !this.water) return 0
+    this.potLadle = false
     this.ripple = 1
     this.loaded = Math.min(c.dose, this.water)
     this.loadedMix = this.splash(
@@ -1765,8 +1813,14 @@ export class Sauna {
   unscoop() {
     if (!this.loaded) return
     this.ripple = 1
-    this.water = Math.min(2000, this.water + this.loaded)
-    addMix(this.bucketMix, this.loadedMix)
+    if (this.potLadle) {
+      this.pot.water += this.loaded
+      addMix(this.pot.mix, this.loadedMix)
+      this.potLadle = false
+    } else {
+      this.water = Math.min(2000, this.water + this.loaded)
+      addMix(this.bucketMix, this.loadedMix)
+    }
     this.steering = false
     this.loaded = 0
     this.loadedMix = {}
@@ -1872,11 +1926,12 @@ export class Sauna {
     if (this.death) return
     const vent = this.doorOpen ? 1 : c.vent
     // Accelerated thermal model. Combustion, masonry, room and wood lining have separate time constants.
+    const airflow = this.hatchOpen ? 1.18 + 0.18 * c.draft + 0.22 * Number(this.doorOpen) : 1
     const rate = this.lit
-      ? this.burnRate(this.fuel, c.draft) * (this.hatchOpen ? 1.25 : 1)
+      ? this.burnRate(this.fuel, c.draft) * airflow
       : 0
     this.burn += (rate - this.burn) * (1 - Math.exp(-dt * 1.35))
-    this.fuel = Math.max(0, this.fuel - (dt * rate) / 83)
+    if (!c.peaceful) this.fuel = Math.max(0, this.fuel - (dt * rate) / 83)
     if (this.fuel < 0.001) {
       this.fuel = 0
       this.lit = false
@@ -1937,6 +1992,15 @@ export class Sauna {
         this.steamZ += (sz - 0.15 - this.steamZ) * (1 - Math.exp(-dt * 0.5))
       }
     }
+    // Keep gentle pot vapour independent of the last ladle and its scorch rule.
+    const stoneBoil = boiled
+    const simmer = this.pot.step(dt, this.stones, this.pot.location === 'porch' ? outdoor : this.air, this.aromas)
+    boiled += simmer
+    if (simmer > 0) {
+      const { sx, sz } = stoveLayout(c)
+      this.steamX += (sx - 0.32 - this.steamX) * simmer / boiled
+      this.steamZ += (sz + 0.14 - this.steamZ) * simmer / boiled
+    }
     this.stones -= boiled * 0.147 + add * 0.012 * clamp((this.stones - 20) / 80)
     this.vapour +=
       (boiled * 3.4) / vol +
@@ -1972,9 +2036,9 @@ export class Sauna {
         ))
     this.wet = clamp(this.wet * Math.exp(-dt * 0.23) + add / 190)
     const carried = total(this.pourMix)
-    if (boiled > 0 && carried > 0) {
+    if (stoneBoil > 0 && carried > 0) {
       // Each additive perfumes the air in proportion to its share of the pour.
-      const gain = (boiled / 170) * this.strength(this.pourMix)
+      const gain = (stoneBoil / 170) * this.strength(this.pourMix)
       if (c.aromaHeatResponse) {
         // Hot stones bloom the oil; overheated ones scorch part of it into tar.
         const { out, tar } = pourYield(this.pourMix, gain, this.stones)

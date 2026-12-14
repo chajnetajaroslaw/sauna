@@ -34,7 +34,6 @@ import {
   Users,
   EyeOff,
   Headphones,
-  AudioLines,
   LayoutGrid,
   GlassWater,
   ChevronRight,
@@ -51,6 +50,7 @@ import {
   Sparkles,
   Frown,
   Star,
+  Pencil,
   ListMusic,
   Beer,
   Mountain,
@@ -112,6 +112,7 @@ import { createBodyHud } from './bodyhud'
 import { impairmentChannels, soberChannels } from './impairment'
 import { cssScreen } from './postfx'
 import { Sound, tracks, youtubeSource } from './audio'
+import { Jukebox } from './jukebox'
 import {
   YT_STORE,
   forget,
@@ -120,6 +121,8 @@ import {
   remember,
   toggleFavourite,
   ytInfo,
+  ytKey,
+  withTitles,
   ytLabel,
 } from './ythistory'
 import { applyLaunchParams, configToPersist, type YouTubeLaunch } from './url'
@@ -140,8 +143,9 @@ let data
 try {
   data = JSON.parse(localStorage.getItem(store) || '{}')
 } catch {}
-const baseConfig = readConfig(data),
-  c = { ...baseConfig },
+const baseConfig = readConfig(data)
+if (!data || !Object.keys(data).length) applyExperience(baseConfig, 'fun')
+const c = { ...baseConfig },
   launch = applyLaunchParams(c, location.search),
   s = new Sauna(),
   sound = new Sound()
@@ -197,7 +201,9 @@ let ytHistory = (() => {
     return readHistory(null)
   }
 })()
+const jukebox = new Jukebox()
 const saveYt = () => {
+  ytHistory = withTitles(ytHistory)
   try {
     localStorage.setItem(YT_STORE, JSON.stringify(ytHistory))
   } catch {}
@@ -491,6 +497,7 @@ function experienceCards() {
   return (
     title('Quick experiences') +
     '<div class="expGrid">' +
+    card('fun', Flame, 'fun') +
     card('clean', Sparkles, 'clean') +
     card('sandbox', Zap, 'sandbox') +
     '</div>'
@@ -537,7 +544,7 @@ function difficulty(full: boolean) {
             title('Hazards') +
             swh('exposureRisk', 'Cold exposure', 'Long icy swims strain your body.') +
             swh('heatRisk', 'Heat exhaustion', 'Staying far past your limit can make you faint.') +
-            swh('fireRisk', 'Fire from an open firebox', 'Close the stove door to contain sparks.') +
+            swh('fireRisk', 'Fire from an open firebox', 'At 180°C and above a roaring open firebox can scatter sparks. A high draft and an open cabin door accelerate the burn.') +
             swh('airRisk', 'Stale air & coughing', 'Open the vent or door for fresh air.') +
             swh('blackoutRisk', 'Blackouts with stale air', 'Needs stale air to be on.') +
             swh('drownRisk', 'Drowning', 'Diving drunk into a cold shock is dangerous.') +
@@ -751,7 +758,7 @@ function contents(kind: string): [string, string] {
           `</div>` +
           cat(
             'modes',
-            setItem('relax pure clean sandbox chaos absurd fire suffocate die mode preset experience', experienceCards()) +
+            setItem('peaceful fun relax pure clean sandbox chaos absurd fire suffocate die mode preset experience', experienceCards()) +
               setItem('difficulty relaxed normal realistic hardcore preset custom wood water hunger fire air hazard fatal drown', difficulty(true)),
           ) +
           cat(
@@ -841,14 +848,14 @@ function contents(kind: string): [string, string] {
                   swh('radarEnabled', 'Radar / Sense mode (T)', 'Press T in Explore to scan and glow dirt stains, active fires & nearby interactive items.'),
                 ) +
                 setItem(
-                  'guide procedure helper exit timing tips ritual',
+                  'guide procedure helper exit timing tips ritual breathwork towel recovery',
                   title('Procedure guide & exit helper') +
                     choose('guideLevel', ['Off', 'Subtle', 'Full']) +
-                    hint('Shows sauna steps, when you can exit (55%+), safety alerts & Nordic sauna science tips.'),
+                    hint('Subtle shows your next step. Full adds the checklist and tips. Off hides the guide and breathing suggestions.'),
                 ) +
                 setItem(
-                  'breathing minigame qte breathwork calm cold shock key n',
-                  swh('breathingGame', 'Breathing QTE minigame (N)', 'Press N for rhythmic breathwork to calm cold shock, intense steam & nausea.'),
+                  'breathing minigame qte breathwork calm cold shock key b',
+                  swh('breathingGame', 'Breathwork (B)', 'Press B, then hold Space or left mouse. Follow the rings to ease cold shock or nausea.'),
                 ),
             ),
           ) +
@@ -1074,7 +1081,7 @@ function contents(kind: string): [string, string] {
           fitting('saunaCigarettes', 'Cigarettes', 'Rack shelf', Wind) +
           fitting('saunaBeer', 'Beer Inside', 'Indoor rack shelf', Beer) +
           fitting('window', 'Panorama', 'Lakeside glass', Square) +
-          fitting('towels', 'Towels', 'Bench linen', LayoutGrid) +
+          fitting('towels', 'Towels', 'Bench & porch linen', LayoutGrid) +
           fitting('greenery', 'Birch', 'Fresh branches', TreePine) +
           fitting('requireMatches', 'Matches', 'Needed for fire', Sparkles) +
           '</div>' +
@@ -1156,27 +1163,33 @@ function contents(kind: string): [string, string] {
       ]
     case 'music':
       return [
-        c.speaker ? 'JBL Speaker · Music' : 'Music',
-        title('Original soundscapes') +
-          tracks
+        'Jukebox',
+        '<div class="jukebox">' +
+          '<div class="mixHead">' + icon(c.speaker ? Speaker : Headphones, 16) +
+          (c.speaker ? 'JBL · Sauna' : 'Headphones') + '<span>' +
+          (!video.hidden ? 'YouTube' : sound.track >= 0 ? tracks[sound.track].name : 'Standby') + '</span></div>' +
+          range('music', c.distanceVolume && c.speaker ? 'Max volume' : 'Volume', 0, 1, 0.01) +
+          (c.speaker ? sw('distanceVolume', 'Fade with distance') : '') +
+          '<div class="soundscapes">' + tracks
             .map((t, i) =>
               btn(
                 'track-' + i,
-                `<em class="cover c${i}">${icon(sound.track === i ? AudioLines : Headphones, 20)}</em><div>${t.name}<small>${t.sub}</small></div>${icon(sound.track === i ? Pause : Play, 17)}`,
-                'detail ' + (sound.track === i ? 'playing' : ''),
+                trackArt(i) + `<span>${t.name}</span>`,
+                'scTrack' + (sound.track === i ? ' playing' : ''),
+                (sound.track === i ? 'Pause ' : 'Play ') + t.name + ' · ' + t.sub,
               ),
             )
-            .join('') +
-          range('music', 'Track volume', 0, 1, 0.01) +
-          title('YouTube') +
-          `<form id="yt"><input placeholder="Paste video or playlist link" type="url" aria-label="YouTube URL" value="${lastYtUrl.replace(/"/g, '&quot;')}" required><button>Play</button></form>` +
+            .join('') + '</div>' +
+          '<h3 class="ytHead">YouTube</h3>' +
+          `<form id="yt"><input placeholder="Song or playlist link" type="url" aria-label="YouTube URL" value="${lastYtUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" required><button type="button" class="ytSave" data-a="ytsave" title="Save link to favourites" aria-label="Save link to favourites">${icon(Star, 17)}</button><button class="ytStart">${icon(Play, 15)}Play</button></form>` +
+          sw('compactPlayer', 'Compact player') +
           (ytHistory.recent.length
-            ? '<h3 class="ytHead">Recently played</h3>' + ytRows('recent')
+            ? '<div class="ytSection"><h3 class="ytHead">Recently played</h3>' +
+              btn('ytclear', 'Clear history', 'ytClear') + '</div>' + ytRows('recent')
             : '') +
           (ytHistory.favourites.length
-            ? '<h3 class="ytHead">Favourites</h3>' + ytRows('favourites')
+            ? '<h3 class="ytHead">Favourites · ' + ytHistory.favourites.length + '</h3>' + ytRows('favourites')
             : '') +
-          sw('compactPlayer', 'Compact audio-only player (hide video)') +
           (!video.hidden
             ? '<div class="choices" style="--cols:3">' +
               btn(
@@ -1188,9 +1201,7 @@ function contents(kind: string): [string, string] {
               btn('stopvideo', 'Stop') +
               '</div>'
             : '') +
-          desc(
-            'Drag the player bar anywhere on screen, or switch to Compact mode to keep YouTube music playing with video hidden. In Explore mode, aim at the JBL speaker and press E.',
-          ) +
+          '</div>' +
           (view.hands.active
             ? action('close', 'Back to Explore', Footprints, true)
             : ''),
@@ -1199,7 +1210,7 @@ function contents(kind: string): [string, string] {
       return [
         'Controls',
         desc(
-          'Outside, press E at the block to take the axe. Hold LMB, E or Space and release in the gold zone. With the axe out, pick up a split half to make kindling. Press Q to put the axe away and gather up to four pieces.',
+          'Press E at the block for the axe. Hold LMB, E or Space and release on gold. Set another round or half on the block and the axe returns automatically. Press Q to gather wood or walk away to put the axe back.',
         ) +
           [
             ['Look around', 'Drag or arrows'],
@@ -1214,9 +1225,9 @@ function contents(kind: string): [string, string] {
             ['Set beer down / aim placement', 'Tap / hold G'],
             ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
             ['Toggle puke (relieves nausea)', 'K'],
-            ['Fight down gag warning', 'B'],
+            ['Fight down gag warning', 'N'],
             ['Radar / Sense mode (dirt & items)', 'T'],
-            ['Breathing QTE minigame', 'N · Space'],
+            ['Breathe · hold and release on gold', 'B · Space'],
             ['Fire extinguisher (by cabin door)', 'E grab · Hold LMB spray'],
             ['Developer panel (Air Analyzer)', 'F9'],
             ['Smoke ring / flick ash', 'R or O / F'],
@@ -1272,7 +1283,22 @@ function chooseSize() {
     '</div>'
   )
 }
-/** One compact row per remembered link: play · star (recent only) · delete. */
+function trackArt(i: number) {
+  const hill = ['M0 26 Q20 9 44 24 T106 16', 'M0 34 L32 15 L57 30 L81 18 L106 27', 'M0 12 Q45 38 106 18'][i]
+  return `<em class="cover c${i}"><svg viewBox="0 0 106 46" preserveAspectRatio="none" aria-hidden="true">
+    <circle cx="${[27, 70, 47][i]}" cy="15" r="8" fill="#fff5c7"/>
+    <path d="${hill} V46 H0Z" fill="#251e22" opacity=".32"/>
+    <path d="M0 32 Q25 31 52 35 T106 29 V46 H0Z" fill="#172223" opacity=".64"/>
+    ${i === 0 ? '<path stroke="#fff5c7" opacity=".75" d="M14 34h25m-19 4h13m-10 4h6"/>' :
+      Array.from({length: 10}, (_, j) => `<path fill="#132323" opacity=".72" d="M${j * 11} 39 l6 -${(j * 13 % 15) + (i === 2 ? 11 : 4)} 6 ${(j * 13 % 15) + (i === 2 ? 11 : 4)}Z"/>`).join('')}
+  </svg><i>${icon(sound.track === i ? Pause : Play, 13)}</i></em>`
+}
+function updateSongLabels() {
+  for (const el of panel.querySelectorAll<HTMLElement>('.ytLabel')) {
+    const name = ytHistory.titles?.[el.dataset.song!]
+    if (name) el.textContent = el.title = name
+  }
+}
 function ytRows(list: 'recent' | 'favourites') {
   const tag = list === 'recent' ? 'r' : 'f'
   return (
@@ -1290,7 +1316,7 @@ function ytRows(list: 'recent' | 'favourites') {
           '<div class="ytRow">' +
           btn(
             'ytplay-' + tag + '-' + i,
-            `<span class="ytThumb">${thumb}</span><span class="ytLabel">${ytLabel(url)}</span>${icon(Play, 14)}`,
+            `<span class="ytThumb">${thumb}</span><span class="ytLabel" data-song="${ytKey(url)}">${ytLabel(url)}</span>${icon(Play, 14)}`,
             'ytPlay',
             'Play ' + ytLabel(url),
           ) +
@@ -1301,7 +1327,7 @@ function ytRows(list: 'recent' | 'favourites') {
                 'ytIcon' + (fav ? ' faved' : ''),
                 fav ? 'Remove from favourites' : 'Save to favourites',
               )
-            : '') +
+            : btn('ytname-f-' + i, icon(Pencil, 14), 'ytIcon', 'Name this favourite')) +
           btn(
             'ytdel-' + tag + '-' + i,
             icon(X, 15),
@@ -1328,6 +1354,7 @@ function renderPanel(keep = false) {
     `<div class="panelHead"><h2>${name}</h2>${btn('close', icon(X, 21), '', 'Close')}</div>` +
     html
   panel.scrollTop = scroll
+  if (current === 'music') updateSongLabels()
   if (current === 'settings') {
     const inp = panel.querySelector<HTMLInputElement>('#settingsSearch')
     if (inp) {
@@ -1446,7 +1473,7 @@ function refresh() {
     }
     if (sk.gag > 0)
       badges.push(
-        `<span class="vTag vWarn">Gagging · ${c.sicknessMode >= 2 ? 'door or B' : 'step out'}</span>`,
+        `<span class="vTag vWarn">Gagging · ${c.sicknessMode >= 2 ? 'door or N' : 'step out'}</span>`,
       )
     else if (sk.nausea >= 0.3 && chip[sk.cause])
       badges.push(`<span class="vTag vWarn">${chip[sk.cause]}</span>`)
@@ -1755,8 +1782,23 @@ function syncVideoLayout() {
   }
   requestAnimationFrame(clampVideoPosition)
 }
-const ytIframeHtml = (src: string) =>
-  `<iframe title="YouTube music player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src="${src}"></iframe>`
+function ytIframeHtml(src: string) {
+  const url = new URL(src)
+  url.searchParams.set('enablejsapi', '1')
+  url.searchParams.set('origin', location.origin)
+  return `<iframe title="YouTube music player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src="${url}"></iframe>`
+}
+function connectJukebox() {
+  const raw = lastYtUrl
+  ytHistory = remember(ytHistory, raw)
+  saveYt()
+  jukebox.attach(video.querySelector('iframe')!, (name) => {
+    if (ytInfo(raw)?.kind !== 'video' || ytHistory.titles?.[ytKey(raw)]) return
+    ytHistory = withTitles(ytHistory, { ...ytHistory.titles, [ytKey(raw)]: name })
+    saveYt()
+    if (current === 'music') updateSongLabels()
+  }, () => toast('Use the YouTube player for volume'))
+}
 function detachPendingYtListeners() {
   document.removeEventListener('pointerdown', onPendingYtPointer, true)
   document.removeEventListener('keydown', onPendingYtKey, true)
@@ -1776,6 +1818,7 @@ function activatePendingYouTube() {
   if (stage) {
     video.querySelector('[data-a=startvideo]')?.remove()
     stage.innerHTML = ytIframeHtml(yt.embedUrl)
+    connectJukebox()
     syncVideoLayout()
   } else {
     openYouTubePlayer(yt.embedUrl)
@@ -1827,6 +1870,7 @@ function openPendingYouTube(yt: YouTubeLaunch) {
   document.addEventListener('keydown', onPendingYtKey, true)
 }
 function openYouTubePlayer(src: string) {
+  jukebox.stop()
   cancelPendingYouTube()
   sound.play(-1)
   video.hidden = false
@@ -1839,6 +1883,7 @@ function openYouTubePlayer(src: string) {
     btn('stopvideo', icon(X, 15), '', 'Close player') +
     `</span></div>` +
     `<div class="videoStage">${ytIframeHtml(src)}</div>`
+  connectJukebox()
   syncVideoLayout()
 }
 let videoDrag:
@@ -1891,8 +1936,6 @@ function playYouTube(raw: string) {
     return
   }
   lastYtUrl = raw
-  ytHistory = remember(ytHistory, raw)
-  saveYt()
   openYouTubePlayer(src)
   open()
   toast(
@@ -1978,7 +2021,9 @@ function handle(a: string) {
   if (op === 'preset') {
     const p = Number(key) as 0 | 1 | 2 | 3
     if (!(p >= 0 && p <= 3)) return
+    const wasPeaceful = c.peaceful
     const { needsNewSession } = applyPreset(c, p)
+    if (wasPeaceful) view.rebuild()
     for (const k of presetKeys) launch.overridden.delete(k)
     launch.overridden.delete('difficulty')
     launch.overridden.delete('realistic')
@@ -2045,6 +2090,47 @@ function handle(a: string) {
     toast('Player position reset')
     return
   }
+  if (op === 'ytclear') {
+    ytHistory.recent = []
+    if (video.hidden) lastYtUrl = ''
+    saveYt()
+    renderPanel(true)
+    return
+  }
+  if (op === 'ytname') {
+    const raw = ytHistory.favourites[+n]
+    if (!raw) return
+    const label = panel.querySelector<HTMLElement>(`[data-a="ytplay-f-${n}"] .ytLabel`)!
+    const edit = document.createElement('input')
+    edit.className = 'ytEdit'
+    edit.maxLength = 100
+    edit.value = ytHistory.titles?.[ytKey(raw)] ?? ''
+    edit.placeholder = 'Name this favourite'
+    edit.setAttribute('aria-label', 'Favourite name')
+    label.closest('button')!.replaceWith(edit)
+    edit.focus()
+    edit.select()
+    edit.onkeydown = (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') { edit.onblur = null; renderPanel(true) }
+      if (e.key === 'Enter') edit.blur()
+    }
+    edit.onblur = () => {
+      ytHistory = withTitles(ytHistory, { ...ytHistory.titles, [ytKey(raw)]: edit.value })
+      saveYt()
+      if (current === 'music') renderPanel(true)
+    }
+    return
+  }
+  if (op === 'ytsave') {
+    const url = panel.querySelector<HTMLInputElement>('#yt input')!.value.trim()
+    if (!ytInfo(url)) return toast('Paste a YouTube video or playlist link first')
+    if (isFavourite(ytHistory, url)) return toast('Already in favourites')
+    ytHistory = toggleFavourite(ytHistory, url)
+    saveYt()
+    renderPanel(true)
+    return
+  }
   if (op === 'ytplay' || op === 'ytfav' || op === 'ytdel') {
     const list = key === 'f' ? 'favourites' : 'recent'
     const url = ytHistory[list][+n]
@@ -2062,6 +2148,7 @@ function handle(a: string) {
     return
   }
   if (op === 'track' || op === 'stopvideo') {
+    jukebox.stop()
     cancelPendingYouTube()
     video.hidden = true
     video.innerHTML = ''
@@ -2283,10 +2370,10 @@ document.addEventListener('keydown', (e) => {
   view.keys.add(e.code)
   if (e.repeat) return
   if (view.hands.active) {
-    if (view.breathState().active && (e.code === 'Space' || e.code === 'KeyN')) {
+    if (view.breathState().active && (e.code === 'Space' || e.code === 'KeyB')) {
       e.preventDefault()
       sound.start()
-      if (e.code === 'KeyN') {
+      if (e.code === 'KeyB') {
         view.stopBreathing()
         toast('Breathing session ended')
       } else {
@@ -2375,7 +2462,7 @@ document.addEventListener('keydown', (e) => {
         else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
       }
       if (e.code === 'KeyK') toggleManualPuke()
-      if (e.code === 'KeyB') view.fightGag()
+      if (e.code === 'KeyN') view.fightGag()
       if (e.code === 'KeyT') {
         if (!c.radarEnabled) {
           toast('Radar mode is disabled in Settings')
@@ -2384,7 +2471,7 @@ document.addEventListener('keydown', (e) => {
           toast(on ? 'Radar / Sense ON · scanning dirt & items (T)' : 'Radar / Sense off')
         }
       }
-      if (e.code === 'KeyN') {
+      if (e.code === 'KeyB') {
         if (!c.breathingGame) {
           toast('Breathing minigame is disabled in Settings')
         } else if (view.breathState().active) {
@@ -2837,9 +2924,10 @@ view.run(
       const br = view.breathState()
       $('breathBtn').hidden = !c.breathingGame || s.diving
       $('breathBtn').classList.toggle('on', br.active)
+      set('breathBtn', br.active ? 'Stop · B' : 'Breathe · B')
       $('breathBtn').classList.toggle(
         'urgent',
-        !br.active && (s.body.shock > 0.35 || sk.nausea >= 0.4 || s.bodyHeat > 0.78),
+        c.guideLevel > 0 && !br.active && (s.body.shock > 0.35 || sk.nausea >= 0.4 || s.bodyHeat > 0.78),
       )
       const bHud = $('breathHud')
       bHud.hidden = !br.active
@@ -3038,7 +3126,9 @@ view.run(
               : '#050306',
     )
     for (const msg of view.takeToasts()) toast(msg)
-    sound.update(c, s, dt)
+    const distance = c.speaker && c.distanceVolume ? view.speakerDistance() : undefined
+    const gain = jukebox.update(dt, sound.muted ? 0 : c.music, distance)
+    sound.update(c, s, dt, gain)
     acc += dt
     if (acc > 0.13) {
       acc = 0
@@ -3064,7 +3154,7 @@ view.run(
       // Procedure Guide & Exit Timing Advisor (respects toggleable c.guideLevel 0/1/2)
       const gHud = $('guideHud')
       const gd = view.guideState()
-      if (gd.level > 0 && !loading && !hidden && !s.death && !current) {
+      if (gd.level > 0 && !loading && !hidden && !s.death && !current && (!view.breathState().active || gd.urgent)) {
         gHud.hidden = false
         gHud.className = `glass lvl-${gd.level} exit-${gd.exit.level}${gd.urgent ? ' urgent' : ''}`
         let gHtml =
@@ -3101,7 +3191,7 @@ view.run(
 )
 
 const walkUI = document.createElement('div')
-walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span><button id="radarBtn" title="Toggle Radar / Sense mode (T)">Radar · T</button><button id="breathBtn" title="Breathing QTE minigame (N)">Breathe · N</button><button id="walkMusic" title="Music & YouTube (M)">${icon(Music2, 15)}Music · M</button>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
+walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span><button id="radarBtn" title="Toggle Radar / Sense mode (T)">Radar · T</button><button id="breathBtn" title="Breathwork (B)">Breathe · B</button><button id="walkMusic" title="Music & YouTube (M)">${icon(Music2, 15)}Music · M</button>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
 <div id="scrubHud" hidden><span></span><i></i></div>
 <div id="radarLayer" hidden></div>
 <div id="swing" hidden><i></i></div>
@@ -3132,7 +3222,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
     <div class="breathStats"><span id="breathCoach"></span><b id="breathScore"></b></div>
     <strong id="breathPrompt"></strong>
     <div class="breathSteps"><i></i><i></i><i></i></div>
-    <small>Space / click &nbsp; · &nbsp; N to exit</small>
+    <small>Space / click &nbsp; · &nbsp; B to exit</small>
   </div>
 </div>
 <div id="pourHud" class="glass" hidden><div class="pourMeters"><div class="pourMeter"><div class="pourLabel"><span>Ladle</span><b id="pourWater"></b></div><div class="pourTrack"><div id="pourWaterFill"></div></div></div><div class="pourMeter"><div class="pourLabel"><span>Height · Speed</span><b id="pourRate"></b></div><div class="pourTrack"><div id="pourHeightFill"></div></div></div></div><span id="pourHint"></span></div>
@@ -3224,6 +3314,7 @@ $('radarBtn').onclick = () => {
   toast(on ? 'Radar / Sense ON · scanning dirt & items (T)' : 'Radar / Sense off')
 }
 $('breathBtn').onclick = () => {
+  $('breathBtn').blur()
   if (!c.breathingGame) return
   sound.start()
   if (view.breathState().active) view.stopBreathing()

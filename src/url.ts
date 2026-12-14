@@ -190,6 +190,8 @@ const difficultyMap: Record<string, 0 | 1 | 2 | 3> = {
 }
 
 const experienceMap: Record<string, ExperienceId> = {
+  peaceful: 'clean',
+  fun: 'fun',
   clean: 'clean',
   zen: 'clean',
   pure: 'clean',
