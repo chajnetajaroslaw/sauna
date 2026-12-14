@@ -2815,6 +2815,7 @@ document.addEventListener('keydown', (e) => {
         'KeyC',
         'KeyZ',
         'KeyK',
+        'KeyJ',
         'KeyB',
         'KeyT',
         'KeyN',
