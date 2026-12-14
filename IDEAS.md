@@ -13,6 +13,29 @@ How this file is organised:
 
 The prototype scripts behind the heat and cooling tables in Part A are in `docs/ideas-prototypes/`: `body2.mjs` is the proposed two-node body model, and `probe.mjs` probes the current room model. Run them with `node <file>`.
 
+## Implementation status (2026-12-15, branch `feature/sauna-ideas`)
+
+| Section | Status | Notes |
+|---|---|---|
+| 0 Visual guardrails | Followed | `saunaAir()` raymarch untouched; only fog colour terms changed. `aromaRealism=false` restores the old tint |
+| 0b Toggles + body UI | Done | Every feature has Config keys; presets write keys; comfort sliders `fx*`; HUD rows with trend arrows, chips, toasts, `hudBody` levels |
+| A1 Heat accumulation | Done | `src/body.ts` two-node model; legacy behind `bodyModel:false` |
+| A2 Cooling, afterdrop, glow | Done | Cold shock, afterdrop and rebound; dive block and slips not browser-verified |
+| A3 Adaptation + progression | Done | localStorage `sauna-progress-v1`, milestone toasts, progress card with Reset |
+| A4 Drunkenness | Done | Delayed absorption → `Sauna.impair`/`impairControl`; post-process with CSS fallback; double vision is a smear, not frame history |
+| A5 Difficulty | Done | Relaxed/Normal/Realistic/Hardcore/Custom, consumable wood with restock, save migration |
+| A6 Extensibility | **Not started** | Definitions, environments (real places), barrel/smoke saunas, systems registry, custom assets |
+| A6d Sauna editor | **Not started** | Deliberately last, separate commit: see "Next session: sauna editor" at the end |
+| A7 Ladle steering | Done | Pour mode, stream pool, 7×5 stone grid, hiss audio; `plume` uniform and wet-stone texture not done |
+| A8 Keys + HUD | Done | |
+| B0 Shared plumbing | Done | `surfaces.ts`, `stains.ts`/`stainfield.ts` |
+| B1 RMB window wipe | Done | Input arbitration; wipe screenshot not reviewed |
+| B2 Aromas | Mostly done | Missing: menthol/juniper oils, lamp forward-scatter, towel tint, glass drips, wood memory |
+| B3 Cough / vomit | Done | `sicknessMode` (default cough only), cleanup with ladle or towel |
+| B4 Chopping | Mostly done | Missing: kindling re-split, hinged half, ground blood stains, green-wood smoke, RMB leverage, steady-on-place. Alcohol affects aim, band, power, topple and injury |
+
+The details, follow-ups and architecture notes are in `HANDOFF.md`. The sections below are the original design, kept as the reference for the remaining work.
+
 ## Wishlist (raw)
 
 - Smarter heat accumulation: the player has to cool off after a while even in a cooler sauna; it just takes longer. Come up with a smart algorithm.
@@ -2131,3 +2154,25 @@ Effort: S = small, M = medium, L = large. Items in the same row can run in paral
 Notes:
 - `tests/world.test.mjs` (the Exposure test, which assumes the current flat swim chill) needs its timing updated when the body model lands. A2 says how.
 - The real-place coordinates in A6b (for example Lake Inari) are placeholders; verify them before use.
+
+
+# Next session: sauna editor
+
+Status: not started. It's the last feature and gets a separate commit; ask the owner before starting. The design is in **A6d** (placement grid, snapping, prop catalog, undo, save/export/import) and **A6e** (custom picture frames). This adds what was learned while building everything else.
+
+## Prerequisites (do these first, in order)
+1. **Room definition instead of `Config` dims.** `dimensions(c)` (`src/model.ts`) derives everything (stove `sx,sz`, bucket `bx,bz`, benches, seats, door) from `width/depth/layout`. The editor needs a `SaunaDefinition` (A6a) that `dimensions()` reads instead. Keep `dimensions(c)` as an adapter so the existing callers (hands, effects, view, pourmode, sickness, chopgame) keep working.
+2. **Stove and stone pile as data.** `room.ts` `furnish()` builds the 7×5 stone pile with a seeded RNG (pitch 0.118 × 0.142, flue gap where `j>0 && |i|<=1`). `src/ladle.ts` `StoneGrid` hard-codes the same layout and an approximate top height. When stoves become catalog items, generate both from one stove definition (`stoneGrid: {nx,nz,pitchX,pitchZ,skip}` as sketched in A6), and record real stone tops in `furnish()`.
+3. **Walk area and collisions.** `walkArea(c)` and `yardClear()` are hand-written polygons. The editor must regenerate them from placed props (bench footprints, stove guard, bucket stool).
+4. **Surfaces.** `src/surfaces.ts` classifies hits (stones, bucket, wood, floor…) by fixed geometry. Placed props need to register their surface boxes so pee, vomit, water and chips land correctly.
+5. **Fog clipping.** `saunaAir()` clips rays to an axis-aligned room box (`W`, `R`, height 2.65). Keep the raymarch quality and only generalise the clip (box or barrel) from the definition; never cut steps or noise.
+6. **Config field schema (A6c).** Settings rows, `defaults` and `readConfig` are still three hand-kept lists. Generating them from one schema makes editor-exposed parameters cheap.
+
+## Editor features (from A6d), with notes
+- **Mode:** a pause-like edit mode (camera free-fly or orbit) reachable from the configurator. The simulation is paused (`Sauna.paused`), and the HUD hidden except for editor panels (same style as the existing HUD: Manrope, lucide icons, translucent warm panels).
+- **Catalog:** benches (1-3 tiers), stove types (wood, electric, smoke-sauna hearth), bucket and ladle stand, lamps, vent, window, towel hooks, speaker, picture frames, plants. Each item has footprint, snap rules (wall, floor, bench), surface kind and interaction targets.
+- **Placement:** 5 cm grid with wall/edge snapping, rotation in 15° steps, collision check against other footprints and the door swing, live validity tint.
+- **Undo/redo:** a command stack of `{add|move|rotate|remove|setParam}` ops; serialise the definition after each op for autosave.
+- **Persistence:** localStorage key `sauna-layouts-v1` (versioned like `sauna-progress-v1`), JSON export/import (file download/upload), and a "Reset to preset" option. Validate on load and keep old saves loading (migration pattern as in `readConfig`).
+- **Custom assets (A6e):** picture frames take user images via `<input type=file>`, downscaled to ≤1024 px on a canvas and stored in IndexedDB (not localStorage: size). Frames reference the image by id, with a size cap and a fallback image.
+- **Tests:** pure tests for definition validation, snapping, collision, undo stack and save migration; a browser harness like `tests/ladle.mjs` that places a bench and a stove, saves, reloads and checks walkability and that the ladle still pours onto the new stove.
