@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { GAME_NAME, GAME_TITLE } from './src/brand.ts'
 
 export default defineConfig({
+  base: './',
   plugins: [
     {
       name: 'inject-game-brand',

@@ -107,7 +107,8 @@ export function createView(
     },
   )
   m.backFaceCulling = false
-  const tex = (name: string) => new Texture('/' + name + '.png', scene)
+  const tex = (name: string) =>
+    new Texture(`${import.meta.env.BASE_URL}${name}.png`, scene)
   const noise = new Uint8Array(256 * 256)
   for (let i = 0; i < noise.length; i++) noise[i] = Math.random() * 256
   const grain = RawTexture.CreateRTexture(
