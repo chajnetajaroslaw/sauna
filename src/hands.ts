@@ -24,6 +24,9 @@ import { speakerSpot } from './speaker'
 import { getBeerBrand } from './beers'
 import { ingredient, describe, type RGB } from './infusions'
 import type { Glass } from './glass'
+import { BRUSH } from './glassField'
+import { RMB_REACH } from './intent'
+import type { Stains } from './stains'
 import { names } from './gear'
 import { yard, ground, waterline } from './levels'
 import type { furnish } from './room'
@@ -216,6 +219,7 @@ export function createHands(
   glass: Glass,
   effects: Effects,
   paintSnow?: (x: number, z: number, power?: number, radius?: number) => void,
+  stains?: Stains,
 ) {
   const {
     grip,
@@ -235,6 +239,7 @@ export function createHands(
   effects.hooks.push(pourMode.draw)
   let wipe: V | undefined,
     strokeAt = -1,
+    wipeSoundAt = -1,
     strokePoint: V | undefined
   const dropped: Dropped[] = []
   const drops: Drop[] = []
@@ -871,17 +876,96 @@ export function createHands(
       return
     return glass.aim(cam.position, dir)
   }
-  function draw(dir: V) {
+  /** RMB wipe test: foggy glass under the crosshair, within arm's reach, hand empty or towel. */
+  /** One place for every cough: smoking, foul air, stale air. Sound plus breath puff and spray. */
+  function applyCough(heavy = false) {
+    sound.cigCough(heavy)
+    const fwd = cam.getDirection(V.Forward())
+    const mouth = cam.position.add(new V(0, -0.06, 0)).addInPlace(fwd.scale(0.15))
+    effects.emitCough(mouth, fwd, heavy)
+  }
+  /** Where the crosshair meets a stain within reach (floor, benches or yard ground). */
+  function stainAim(dir: V) {
+    if (!stains || s.paused || s.incapacitated || dir.y > -0.03) return
+    const eye = cam.position
+    const { w, rear } = dimensions(c)
+    if (!s.outdoors) {
+      for (const h of [0.03, 0.397, 0.79]) {
+        const k = (h - eye.y) / dir.y
+        if (k <= 0 || k > 2.3) continue
+        const x = eye.x + dir.x * k,
+          z = eye.z + dir.z * k
+        if (Math.abs(x) > w || z < rear || z > 2) continue
+        if (stains.field.at('indoor', x, z, h) > 0.04) return { where: 'indoor' as const, x, z, y: h }
+      }
+      return
+    }
+    const land = yard(c.level)
+    for (let k = 0.3; k < 3.2; k += 0.12) {
+      const x = eye.x + dir.x * k,
+        y = eye.y + dir.y * k,
+        z = eye.z + dir.z * k
+      if (y <= ground(land, x, z) + 0.06) {
+        return stains.field.at('yard', x, z) > 0.04 ? { where: 'yard' as const, x, z, y: 0 } : undefined
+      }
+    }
+  }
+  const cleanTool = () =>
+    holding === 'towel' ? 'towel' : holding === 'water' && s.loaded > 20 ? 'water' : ''
+  function canClean(dir: V) {
+    return !!stains && c.vomitCleanup && !!cleanTool() && !!stainAim(dir)
+  }
+  /** Scrub (towel) or rinse (ladle water) a stain under the crosshair. Call every frame while LMB is held. */
+  function clean(dir: V, dt: number) {
+    const tool = cleanTool()
+    const hit = tool && stains ? stainAim(dir) : undefined
+    if (!hit || !stains) return false
+    const strength = tool === 'water' ? 0.5 : 0.35
+    const removed = stains.field.scrub(hit.where, hit.x, hit.z, tool === 'water' ? 0.2 : 0.17, Math.min(0.5, strength * dt * 6), hit.y)
+    if (tool === 'water') s.loaded = Math.max(20, s.loaded - 80 * dt)
+    if (s.time - wipeSoundAt > 0.12) {
+      wipeSoundAt = s.time
+      if (tool === 'water') sound.burst(1500, 0.2, 0.09)
+      else sound.wipe(0.6, 0.8)
+    }
+    s.indoorStain = stains.field.total('indoor', 'vomit') + stains.field.total('indoor', 'blood')
+    stains.flush()
+    return removed > 0
+  }
+  function canWipeAt(dir: V) {
+    if (!c.rmbWipe) return false
+    const p = pane(dir)
+    return !!p && V.Distance(cam.position, p) <= RMB_REACH
+  }
+  function draw(dir: V, mode: 'finger' | 'palm' = 'finger') {
     const p = pane(dir)
     if (!p) {
       glass.end()
       return false
     }
     wipe = undefined
-    if (s.time - strokeAt > 0.18) sound.burst(1380, 0.22, 0.11)
+    const towel = holding === 'towel'
+    const brush =
+      mode === 'palm'
+        ? towel
+          ? BRUSH.towel
+          : BRUSH.palm
+        : towel
+          ? { ...BRUSH.towel, radius: 0.166 }
+          : BRUSH.finger
+    // Seconds since the previous stamp of this stroke (0 starts a new one).
+    const sinceLast = strokeAt >= 0 ? s.time - strokeAt : 0
+    const dt = sinceLast > 0 && sinceLast < 0.25 ? Math.max(sinceLast, 0.008) : 0
+    const speed = strokePoint && dt > 0 ? V.Distance(p, strokePoint) / dt : 0
+    if (mode === 'palm') {
+      if (s.time - wipeSoundAt > 0.09) {
+        wipeSoundAt = s.time
+        sound.wipe(speed / 1.2, brush.wet)
+      }
+    } else if (s.time - strokeAt > 0.18) sound.burst(1380, 0.22, 0.11)
     strokeAt = s.time
     strokePoint = p
-    glass.stroke(p, holding === 'towel' ? 0.166 : 0.032)
+    glass.stroke(p, brush, dt)
     return true
   }
   function target() {
@@ -944,12 +1028,19 @@ export function createHands(
           if (s.transfer) load(s.transfer)
         },
       )
+    if (c.vomitCleanup && stains && cleanTool() && stainAim(dir))
+      return offer(
+        holding === 'towel' ? 'Scrub the stain · hold LMB' : 'Rinse the stain · hold LMB',
+        () => announce('Hold LMB to clean'),
+      )
     const panePoint = pane(dir)
     if (panePoint)
       return offer(
-        holding === 'towel'
-          ? 'Wipe glass · drag for broad strokes'
-          : 'Wipe glass · drag to draw',
+        c.rmbWipe
+          ? 'Wipe glass · LMB finger · RMB wide wipe'
+          : holding === 'towel'
+            ? 'Wipe glass · drag for broad strokes'
+            : 'Wipe glass · drag to draw',
         () => {
           wipe = panePoint
           glass.end()
@@ -3360,32 +3451,10 @@ export function createHands(
       )
     }
     if (smokeEv.coughBurst) {
-      sound.cigCough(smoking.lung > 0.3)
       s.smoke = Math.max(s.smoke, 0.85)
       s.addSmoke(0.36, c)
       fogWindow(1.25)
-      const fwd = cam.getDirection(V.Forward())
-      const mouth = cam.position
-        .add(new V(0, -0.06, 0))
-        .addInPlace(fwd.scale(0.15))
-      for (let i = 0; i < 6; i++) {
-        const vel = fwd
-          .scale(1.5 + Math.random() * 1.3)
-          .addInPlaceFromFloats(
-            (Math.random() - 0.5) * 0.85,
-            (Math.random() - 0.55) * 0.65,
-            (Math.random() - 0.5) * 0.85,
-          )
-        effects.emitSmokePuff(
-          mouth,
-          vel,
-          0.03,
-          0.28 + Math.random() * 0.14,
-          1.9 + Math.random() * 0.8,
-          0.36,
-          0.22,
-        )
-      }
+      applyCough(smoking.lung > 0.3)
     }
     if (smokeEv.ashFlickSound) sound.cigAshFlick()
     if (smokeEv.filterReached) {
@@ -3457,7 +3526,11 @@ export function createHands(
       const point = wipe.add(
         new V((smooth(f) - 0.5) * 0.99, 0.162 * Math.sin(f * Math.PI), 0),
       )
-      glass.stroke(point, holding === 'towel' ? 0.231 : 0.139)
+      glass.stroke(
+        point,
+        holding === 'towel' ? BRUSH.gestureTowel : BRUSH.gesture,
+        0.016,
+      )
       strokePoint = point
       strokeAt = s.time
       if (f >= 1) {
@@ -3839,6 +3912,10 @@ export function createHands(
     alternate,
     altLabel,
     draw,
+    canWipeAt,
+    applyCough,
+    canClean,
+    clean,
     get prep() {
       return prep
     },

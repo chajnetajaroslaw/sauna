@@ -3,12 +3,15 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import type { Scene } from '@babylonjs/core/scene'
 import type { V } from './geometry'
 import type { Config } from './model'
+import { BRUSH, createGlassField, type Brush } from './glassField'
 
-// Track wiped-clear (R) and breath-fogged (G) regions of the glass in pane coordinates.
+export { BRUSH, type Brush }
+
+// Track wiped-clear (R), breath-fogged (G) and wet-rim (B) regions of the glass
+// in pane coordinates. The raster maths lives in glassField.ts so Node tests can run it.
 export function windowGlass(scene: Scene, c: Config) {
-  const w = 512,
-    h = 256,
-    data = new Uint8Array(w * h * 4)
+  const field = createGlassField(() => c.width)
+  const { data, width: w, height: h } = field
   const texture = RawTexture.CreateRGBATexture(
     data,
     w,
@@ -19,11 +22,48 @@ export function windowGlass(scene: Scene, c: Config) {
     Texture.BILINEAR_SAMPLINGMODE,
   )
   texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE
-  let previous: V | undefined,
-    dirty = false,
-    marked = false,
-    fogged = false,
-    age = 0
+  let sub = new Uint8Array(0)
+  /** Upload only the changed rows range through texSubImage2D, like trails.flushDirty. */
+  function upload() {
+    const r = field.takeDirty()
+    if (!r) return
+    if (r.w * r.h < w * h * 0.5) {
+      try {
+        const gl = (
+          scene.getEngine() as unknown as { _gl?: WebGL2RenderingContext }
+        )._gl
+        const hw = (
+          texture.getInternalTexture() as unknown as {
+            _hardwareTexture?: { underlyingResource?: WebGLTexture }
+          }
+        )?._hardwareTexture?.underlyingResource
+        if (gl && hw) {
+          const need = r.w * r.h * 4
+          if (sub.length < need) sub = new Uint8Array(need)
+          for (let row = 0; row < r.h; row++) {
+            const from = ((r.y + row) * w + r.x) * 4
+            sub.set(data.subarray(from, from + r.w * 4), row * r.w * 4)
+          }
+          const prev = gl.getParameter(gl.TEXTURE_BINDING_2D)
+          gl.bindTexture(gl.TEXTURE_2D, hw)
+          gl.texSubImage2D(
+            gl.TEXTURE_2D,
+            0,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            sub.subarray(0, need),
+          )
+          gl.bindTexture(gl.TEXTURE_2D, prev)
+          return
+        }
+      } catch {}
+    }
+    texture.update(data)
+  }
   function aim(eye: V, dir: V, maxDist = 2.42) {
     if (!c.window || eye.z >= 1.97 || dir.z < 0.05) return
     const distance = (1.97 - eye.z) / dir.z
@@ -37,110 +77,34 @@ export function windowGlass(scene: Scene, c: Config) {
     )
       return p
   }
-  function stroke(p: V, radius: number) {
-    const from = previous ?? p
-    const span = c.width - 1.79
-    const steps =
-      Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / (radius * 0.38)) || 1
-    const rx = (radius * w) / span,
-      ry = (radius * h) / 1.457
-    for (let i = 1; i <= steps; i++) {
-      const cx =
-        ((from.x + ((p.x - from.x) * i) / steps + c.width / 2 - 0.19) * w) /
-        span
-      const cy = ((from.y + ((p.y - from.y) * i) / steps - 0.928) * h) / 1.457
-      for (
-        let y = Math.max(0, Math.floor(cy - ry));
-        y < Math.min(h, cy + ry);
-        y++
-      )
-        for (
-          let x = Math.max(0, Math.floor(cx - rx));
-          x < Math.min(w, cx + rx);
-          x++
-        ) {
-          const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-          if (d < 1) {
-            const idx = (y * w + x) * 4
-            const v = Math.min(255, (1 - d) * 1010)
-            data[idx] = Math.max(data[idx], v)
-            data[idx + 1] = Math.max(0, data[idx + 1] - Math.round(v * 1.1))
-          }
-        }
-    }
-    previous = p
-    dirty = marked = true
-  }
-  /** Reverse of wiping: exhaling directly on the glass paints soft condensation fog. */
-  function fog(p: V, radius: number, strength = 1) {
-    const span = c.width - 1.79
-    const rx = (radius * w) / span,
-      ry = (radius * h) / 1.457
-    const cx = ((p.x + c.width / 2 - 0.19) * w) / span
-    const cy = ((p.y - 0.928) * h) / 1.457
-    for (
-      let y = Math.max(0, Math.floor(cy - ry));
-      y < Math.min(h, cy + ry);
-      y++
-    )
-      for (
-        let x = Math.max(0, Math.floor(cx - rx));
-        x < Math.min(w, cx + rx);
-        x++
-      ) {
-        const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-        if (d < 1) {
-          const falloff = (1 - d) * (1 - d)
-          const idx = (y * w + x) * 4
-          const add = Math.round(falloff * 135 * strength)
-          data[idx] = Math.max(0, data[idx] - Math.round(add * 1.6))
-          data[idx + 1] = Math.min(255, data[idx + 1] + add)
-        }
-      }
-    dirty = fogged = true
+  let lastBrush: Brush = BRUSH.finger
+  /** Wipe with a brush, or with a plain radius (finger-style feather) for older callers. */
+  function stroke(p: V, brush: Brush | number, dt = 0) {
+    lastBrush =
+      typeof brush === 'number'
+        ? { radius: brush, feather: 0.4, wet: 0.3, speedFade: 0 }
+        : brush
+    field.stroke(p, lastBrush, dt)
   }
   function update(dt: number, condensation: number) {
-    age += dt
-    if ((marked || fogged) && age > 0.3) {
-      const fadeClear = 1 + Math.round(condensation * 2)
-      const fadeFog = condensation > 0.2 ? 1 : 2
-      marked = false
-      fogged = false
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i]) {
-          data[i] = Math.max(0, data[i] - fadeClear)
-          if (data[i]) marked = true
-        }
-        if (data[i + 1]) {
-          data[i + 1] = Math.max(0, data[i + 1] - fadeFog)
-          if (data[i + 1]) fogged = true
-        }
-      }
-      dirty = true
-      age = 0
-    }
-    if (dirty) {
-      texture.update(data)
-      dirty = false
-    }
+    field.update(dt, condensation, c.fogRegrowth)
+    upload()
   }
   function end() {
-    previous = undefined
+    field.end(lastBrush)
+    upload()
   }
   return {
     texture,
     aim,
     stroke,
-    fog,
-    hasFog: () => fogged,
+    fog: (p: V, radius: number, strength = 1) => field.fog(p, radius, strength),
+    hasFog: field.hasFog,
     update,
     end,
     clear() {
-      end()
-      data.fill(0)
-      dirty = true
-      marked = false
-      fogged = false
+      field.clear()
+      upload()
     },
   }
 }

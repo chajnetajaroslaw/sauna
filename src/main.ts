@@ -47,6 +47,7 @@ import {
   UtensilsCrossed,
   Square,
   Sparkles,
+  Frown,
   Star,
   ListMusic,
   Beer,
@@ -718,6 +719,25 @@ function contents(kind: string): [string, string] {
             beerBrands.map((b) => b.name),
           ) +
           progressCard() +
+          title('Air') +
+          choose('aromaFx', ['Off', 'Light', 'Full']) +
+          desc('Aroma particles: sparkles, tinted steam bursts and tar wisps.') +
+          sw('aromaRealism', 'Realistic fog colour') +
+          desc('Oils tint the haze only subtly. Off brings back the old bold tint.') +
+          sw('aromaHeatResponse', 'Oils scorch on hot stones') +
+          desc('Pour on stones above 170 °C and oils turn into harsh tar.') +
+          choose('sicknessMode', ['Off', 'Cough', 'Cough + vomit']) +
+          desc('Foul air, smoke, drink and heat make you cough or queasy. Vomit is opt-in.') +
+          choose('sicknessSens', ['Tough', 'Normal', 'Delicate', 'Very']) +
+          desc('How easily your stomach turns.') +
+          title('Visual') +
+          sw('rmbWipe', 'Right-click wide window wipe') +
+          desc('RMB on foggy glass in reach wipes a wide swath. Off keeps zoom on RMB.') +
+          choose('fogRegrowth', ['Slow', 'Normal', 'Fast']) +
+          desc('How fast wiped glass fogs over again.') +
+          title('Comedy') +
+          sw('vomitCleanup', 'Stains need cleaning') +
+          desc('Scrub with a towel or rinse with a ladle. Off lets stains fade on their own.') +
           title('Performance presets') +
           choose('quality', ['Eco', 'Balanced', 'High']) +
           range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
@@ -1094,6 +1114,34 @@ function refresh() {
       )
     }
   }
+  const sk = view.sickState()
+  if (c.sicknessMode > 0 && view.hands.active && (sk.nausea > 0.08 || sk.gag > 0)) {
+    vRows.push(
+      vital(
+        'vSick',
+        Frown,
+        sk.gag > 0 ? 'Gagging' : sk.nausea >= 0.6 ? 'Heaving' : 'Nauseous',
+        sk.nausea * 100,
+        sk.gag > 0 || sk.nausea >= 0.85 ? 'vDanger' : '',
+      ),
+    )
+    // Cause and what to do, in a few words.
+    const chip: Record<string, string> = {
+      smell: 'Foul air · open the door',
+      smoke: 'Smoky · open the vent',
+      drink: 'Tipsy · step outside',
+      heat: 'Overheated · cool off',
+      food: 'Bad food · rest outside',
+    }
+    if (sk.gag > 0)
+      badges.push(
+        `<span class="vTag vWarn">Gagging · ${c.sicknessMode >= 2 ? 'door or B' : 'step out'}</span>`,
+      )
+    else if (sk.nausea >= 0.3 && chip[sk.cause])
+      badges.push(`<span class="vTag vWarn">${chip[sk.cause]}</span>`)
+  }
+  if (c.sicknessMode > 0 && view.hands.active && sk.irritation > 0.4)
+    badges.push(`<span class="vTag vWarn">Coughing · fresh air helps</span>`)
   if (c.airRisk && !s.outdoors) {
     vRows.push(
       vital(
@@ -1835,6 +1883,7 @@ document.addEventListener('keydown', (e) => {
         else if (res === 'empty') toast('Bladder empty · Drink a beer first')
         else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
       }
+      if (e.code === 'KeyB') view.fightGag()
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
       if (e.code === 'KeyX') explore(false)
@@ -2109,7 +2158,9 @@ view.run(
       } else if (ps.relieved) {
         toast('Ahh… sweet relief')
       }
+      // Legacy pee-aroma cough: only when the sickness system is switched off.
       if (
+        c.sicknessMode === 0 &&
         !s.outdoors &&
         !s.paused &&
         (s.aromas.pee || 0) > 0.58 &&
@@ -2221,12 +2272,17 @@ view.run(
         ? '#064f6f'
         : s.fire > 0.2
           ? '#a82e05'
-          : coughStress > 0.12
+          : view.sickState().gag > 0
+            ? '#1f3d12'
+            : view.sickState().nausea > 0.3 && c.sicknessMode > 0 && stress <= 0.02
+              ? '#25331a'
+              : coughStress > 0.12
             ? '#4c160b'
             : !usePost && css.veil > 0.01 && stress <= 0.02
               ? css.rim
               : '#050306',
     )
+    for (const msg of view.takeToasts()) toast(msg)
     sound.update(c, s, dt)
     acc += dt
     if (acc > 0.13) {

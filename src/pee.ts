@@ -1,15 +1,7 @@
-import { clamp, dimensions, sky, type Config, type Sauna } from './model.ts'
-import { ground, waterline, yard } from './levels.ts'
+import { clamp, sky, type Config, type Sauna } from './model.ts'
+import { classifySurface, surfaceCtx, type Surface } from './surfaces.ts'
 
-export type PeeSurface =
-  | ''
-  | 'snow'
-  | 'stones'
-  | 'bucket'
-  | 'water'
-  | 'wood'
-  | 'tubStove'
-  | 'ground'
+export type PeeSurface = Surface
 
 export type PeeParcel = {
   x: number
@@ -332,8 +324,7 @@ export class PeeSystem {
     }
 
     // Integrate ballistic parcels & detect collisions against stove stones, bucket, snow, water, wood.
-    const { w, rear, sx, sz, bx, bz } = dimensions(c)
-    const land = yard(c.level)
+    const surf = surfaceCtx(c, snowCover)
     const { outdoor } = sky(c)
     const windX = s.outdoors ? 0.24 : 0
     const windZ = s.outdoors ? 0.08 : 0
@@ -355,75 +346,16 @@ export class PeeSystem {
       const ny = p.y + p.vy * dt
       const nz = p.z + p.vz * dt
 
-      const inCabin =
-        Math.abs(nx) <= w + 0.04 && nz >= rear - 0.04 && nz <= 2.04
-
-      let hit: PeeSurface = ''
-      let hitY = ny
-
-      if (inCabin) {
-        // 1. Sauna oven stones & hot stove body
-        const distStove = Math.hypot(nx - sx, nz - sz)
-        if (distStove < 0.49 && ny <= 1.13 && prevY >= 0.72) {
-          hit = 'stones'
-          hitY = Math.max(ny, 1.04)
-        } else if (
-          Math.abs(nx - sx) < 0.46 &&
-          Math.abs(nz - sz) < 0.44 &&
-          ny <= 1.05
-        ) {
-          hit = 'stones'
-        } else if (
-          // 2. Sauna water bucket
-          Math.hypot(nx - bx, nz - bz) < 0.215 &&
-          ny <= 0.745 &&
-          prevY >= 0.44
-        ) {
-          hit = 'bucket'
-          hitY = 0.72
-        } else if (
-          // 3. Cabin walls
-          Math.abs(nx) >= w - 0.045 ||
-          nz <= rear + 0.045 ||
-          nz >= 1.96
-        ) {
-          hit = 'wood'
-        } else if (ny <= 0.03) {
-          // 4. Sauna floor
-          hit = 'wood'
-          hitY = 0.03
-        }
-      } else {
-        // Outdoors
-        const onPorch =
-          nz < rear && nz >= rear - 1.98 && Math.abs(nx) < w + 0.21
-        if (
-          Math.abs(nx - land.stove.x) < 0.36 &&
-          Math.abs(nz - land.stove.z) < 0.38 &&
-          ny <= 0.96
-        ) {
-          hit = 'tubStove'
-        } else if (
-          Math.hypot(nx - land.tub.x, nz - land.tub.z) < 0.96 &&
-          ny <= 0.87 &&
-          prevY >= 0.7
-        ) {
-          hit = 'water'
-          hitY = 0.86
-        } else if (onPorch && ny <= 0.025) {
-          hit = 'wood'
-          hitY = 0.025
-        } else {
-          const gy = ground(land, nx, nz)
-          if (gy <= waterline + 0.02 && ny <= waterline + 0.02) {
-            hit = 'water'
-            hitY = waterline + 0.01
-          } else if (ny <= gy + 0.018) {
-            hit = snowCover > 0.08 ? 'snow' : 'ground'
-            hitY = gy + 0.015
-          }
-        }
-      }
+      const { hit, y: hitY, inCabin } = classifySurface(
+        c,
+        s,
+        nx,
+        ny,
+        nz,
+        prevY,
+        snowCover,
+        surf,
+      )
 
       if (hit) {
         frameSurface = hit

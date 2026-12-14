@@ -3,8 +3,8 @@ varying vec3 P,N;
 varying vec2 st;
 varying vec4 id;
 uniform vec3 eye,lampRGB;
-uniform vec4 perfume,site,experience,weatherFX;
-uniform sampler2D tracks,clearGlass;
+uniform vec4 perfume,site,experience,weatherFX,aeroAbsorb,aeroOpts;
+uniform sampler2D tracks,clearGlass,stainsYard,stainsRoom;
 uniform vec4 detail,beerData;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
 uniform sampler2D cedar,land,grain,beerTex,speakerTex;
@@ -24,6 +24,14 @@ float noise(vec2 p){return texture2D(grain,p/256.).r;}
 float fbm(vec2 p){return .52*noise(p)+.275*noise(p*2.08)+.14*noise(p*4.32)+.065*noise(p*9.38);}
 // Integrate extinction and scattered light along the indoor part of a ray.
 // The noise moves in room coordinates so the cloud stays put as you turn.
+// Vomit (G) and blood (R) from the stain maps: pastel cartoon sick, dark red blood.
+vec3 stainTint(vec4 st,vec3 base,float f){
+ float v=smoothstep(.05,.5,st.g),b=smoothstep(.05,.5,st.r);
+ vec3 sick=mix(vec3(.60,.55,.31),vec3(.76,.66,.30),f)*(.8+.3*st.b);
+ vec3 blood=mix(vec3(.28,.015,.015),vec3(.46,.03,.025),f);
+ base=mix(base,sick,v*.88);
+ return mix(base,blood,b*.9);
+}
 vec3 saunaAir(vec3 surface){
  float upper=min(steamLayers.x,5.),mixed=min(steamLayers.y,5.);
  if(upper+mixed+sim.z<.006)return surface;
@@ -58,10 +66,23 @@ vec3 saunaAir(vec3 surface){
    depth+=local;
    warmth+=local*(.7*FLAME/(.58+sq(q.xz-S)+pow(abs(q.y-.86),2.))+.38*LAMP*exp(-abs(W-abs(q.x))));
  }
+ float opt=dist*depth/float(steps);
  vec3 haze=vec3(.44,.425,.413)+DAY*vec3(.14,.17,.22)+LAMP*(.068+lampRGB*.11);
- haze=mix(haze,haze*(.52+.76*perfume.rgb),perfume.a);
- haze+=vec3(.254,.108,.023)*min(1.4,warmth/max(.001,depth));
- return mix(surface,haze,1.-exp(-dist*depth/float(steps)));
+ if(aeroOpts.x>.5){
+   // Plausible colour: droplets scatter near-neutral, so oils only hint at a tint
+   // and thick fog whitens (multiple scattering). Aerosols (smoke, tar) absorb.
+   vec3 albedo=mix(vec3(1.),perfume.rgb,perfume.a);
+   albedo/=dot(albedo,vec3(.3,.59,.11)); // hue only: the brightness of the fog stays as it was
+   albedo=mix(albedo,vec3(1.),.4*smoothstep(.3,2.5,opt));
+   haze*=albedo;
+   haze*=mix(vec3(1.),aeroAbsorb.rgb,.5*aeroAbsorb.a);
+   haze+=vec3(.254,.108,.023)*min(1.4,warmth/max(.001,depth));
+   surface*=mix(vec3(1.),aeroAbsorb.rgb,aeroAbsorb.a*(1.-exp(-opt*1.3)));
+ }else{
+   haze=mix(haze,haze*(.52+.76*perfume.rgb),perfume.a);
+   haze+=vec3(.254,.108,.023)*min(1.4,warmth/max(.001,depth));
+ }
+ return mix(surface,haze,1.-exp(-opt));
 }
 vec3 exterior(vec3 ray){
  float angle=atan(ray.x,ray.z);
@@ -141,18 +162,25 @@ vec3 glassView(vec3 surface,vec3 fogged){
  vec2 p=eye.xy+d.xy*((1.97-eye.z)/d.z);
  vec2 uv=(p-vec2(-W+.19,.928))/vec2(2.*W-1.79,1.457);
  if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return fogged;
- vec2 gtex=texture2D(clearGlass,uv).rg;
+ vec3 gtex=texture2D(clearGlass,uv).rgb;
  float clear=gtex.r,breath=gtex.g;
  float edge=min(min(p.x+W-.19,W-1.6-p.x),min(p.y-.928,2.385-p.y));
  float beads=fbm(p*41.);
  float moisture=.22*(1.-smoothstep(.0,.21,edge))*beads+detail.x*(.2+.22*beads+.21*smoothstep(.71,.83,noise(p*191.)));
  float breathFog=breath*(.42+.28*beads+.2*smoothstep(.65,.82,noise(p*175.)));
- float totalMoisture=sat(moisture*(1.-clear)+breathFog);
+ // Fog regrows as patchy coalescing droplets: big beads return first, small ones last.
+ float coalesce=smoothstep(clamp(beads,.18,.8)-.18,clamp(beads,.18,.8)+.18,clear);
+ float totalMoisture=sat(moisture*(1.-coalesce)+breathFog);
  vec2 ref=eye.xy+d.xy*((eye.z-R+2.*(2.-eye.z))/d.z);
  float shine=exp(-length((abs(ref)-vec2(W-.16,1.75))*vec2(6.,3.)));
  // Preserve some contrast through backlit glass, even during heavy pours.
  vec3 window=mix(fogged,surface,detail.x*(.19+.23*clear));
- return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),totalMoisture)+shine*lampRGB*.4*LAMP;
+ // Residual wetness along wipe edges: glinting beads and a soft sheen.
+ float wetStreak=gtex.b*(1.-totalMoisture);
+ float wetSheen=wetStreak*(.3+.7*beads);
+ float glint=wetStreak*smoothstep(.74,.9,noise(p*230.));
+ vec3 wetLight=lampRGB*LAMP*.34+vec3(.1,.115,.13)*(.25+.75*DAY);
+ return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),totalMoisture)+shine*lampRGB*.4*LAMP+wetSheen*wetLight*.5+glint*(wetLight*.9+.03);
 }
 vec3 fire(float power){
  vec2 uv=st;
@@ -242,6 +270,10 @@ vec3 shade(){
       base=mix(base,moss*vec3(.78,.72,.38),thawed*.45);
     }
     if(k==32)base=mix(snow,vec3(.39,.65,.76),.44);
+    if(k==23){
+      vec4 sy=texture2D(stainsYard,trUv);
+      if(sy.r+sy.g>.01)base=stainTint(sy,base,f);
+    }
     float ao=smoothstep(-.2,.9,max(abs(P.x)-W,max(R-P.z,P.z-2.)));
     ao*=smoothstep(.88,1.44,length(u-site.yz));
     ao*=smoothstep(.24,.73,length(u-(weatherFX.zw-vec2(1.92,.42))));
@@ -583,6 +615,14 @@ vec3 shade(){
  }else if(k==0){
    vec3 wood=texture2D(cedar,st).rgb;
    wood=mix(vec3(dot(wood,vec3(.3,.57,.13))),wood,.69)*vec3(.94,.78,.655);
+   {
+     // Stains on the cabin floor and benches (height channel keeps the two apart).
+     vec2 su=(P.xz-vec2(-3.4,-4.2))/vec2(6.8,6.4);
+     if(n.y>.6&&su.x>0.&&su.x<1.&&su.y>0.&&su.y<1.){
+       vec4 sr=texture2D(stainsRoom,su);
+       if(sr.r+sr.g>.01&&abs(P.y-sr.a*1.275)<.11)wood=stainTint(sr,wood,.5+.5*gr);
+     }
+   }
    if(options.y>.5)wood=options.y>1.5?wood*vec3(.48,.47,.54):wood*vec3(1.12,1.28,1.51);
    col=wood*id.y*light;
    col+=vec3(.07,.058,.044)*pow(sat(dot(normalize(nearLamp-p),refl)),17.)*LAMP;

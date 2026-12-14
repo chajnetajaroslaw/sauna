@@ -1293,6 +1293,12 @@ iframe {
 .vDrunk .vBar i {
   background: linear-gradient(90deg, #b85d19, #f7b84b);
 }
+.vSick svg {
+  color: #b5c96a;
+}
+.vSick .vBar i {
+  background: linear-gradient(90deg, #6f8a2c, #c6d97a);
+}
 .vAir svg {
   color: #78d8d0;
 }

@@ -5,6 +5,9 @@ import {
   add as addMix,
   take,
   decay,
+  decayMix,
+  pourYield,
+  exposureOf,
   total,
   potency,
   dominant,
@@ -153,6 +156,23 @@ export const defaults = {
   // Body HUD: 0 Minimal, 1 Standard, 2 Detailed.
   hudBody: 1,
   hints: true,
+  // Window
+  rmbWipe: true,
+  /** 0 slow, 1 normal, 2 fast: how quickly wiped glass fogs over again. */
+  fogRegrowth: 1,
+  // Air
+  /** Aroma particles: 0 off, 1 light, 2 full (defaults to the steam detail setting). */
+  aromaFx: 1,
+  /** Physically plausible fog colour. Off keeps the old saturated tint. */
+  aromaRealism: true,
+  /** Oils scorch into tar on overheated stones. */
+  aromaHeatResponse: true,
+  // Comedy
+  /** 0 off, 1 coughs and queasiness only, 2 coughs and cartoon vomit. */
+  /** 0 tough, 1 normal, 2 delicate, 3 very delicate. */
+  sicknessSens: 1,
+  /** Stains need scrubbing or rinsing. Off lets them fade on their own. */
+  vomitCleanup: true,
 }
 export type Config = typeof defaults
 export function readConfig(data: any): Config {
@@ -204,7 +224,11 @@ export function readConfig(data: any): Config {
     quality: [0, 1, 2],
     steamQuality: [0, 1, 2],
     outsideQuality: [0, 1, 2],
-    aroma: [0, 1, 2, 3, 4, 5],
+    aroma: [0, ...ingredients.map((_, i) => i + 1)],
+    fogRegrowth: [0, 1, 2],
+    aromaFx: [0, 1, 2],
+    sicknessMode: [0, 1, 2],
+    sicknessSens: [0, 1, 2, 3],
     speakerColor: [0, 1, 2, 3],
     beerBrand: [0, 1],
     dose: [100, 200, 350],
@@ -216,7 +240,6 @@ export function readConfig(data: any): Config {
     waterSupply: [0, 1],
     chopInjury: [0, 1, 2],
     chopDifficulty: [0, 1, 2],
-    sicknessMode: [0, 1, 2],
     hudBody: [0, 1, 2],
   })) {
     const key = name as keyof Config
@@ -231,19 +254,17 @@ export function readConfig(data: any): Config {
   // becomes Realistic, and every hazard switch the player stored survives.
   if (data?.difficulty === undefined) {
     const legacyReal = data?.realistic === true
+    const stored = { ...c } // already validated values from the save
     Object.assign(c, presets[legacyReal ? 2 : 0])
-    for (const k of [
-      'fireRisk',
-      'airRisk',
-      'blackoutRisk',
-      'fatalRisk',
-      'requireMatches',
-    ] as const)
-      if (typeof data?.[k] === 'boolean') c[k] = data[k]
+    // Keep every switch the player stored (hazards and per-feature keys).
+    for (const k of Object.keys(c) as (keyof Config)[])
+      if (k !== 'difficulty' && data?.[k] !== undefined)
+        Object.assign(c, { [k]: stored[k] })
     if (!legacyReal) c.fatalRisk = false // fatal was only reachable in realistic
     c.difficulty = matchPreset(c)
   }
   c.realistic = legacyRealistic(c) // derived, kept only for old readers
+  if (data?.aromaFx === undefined) c.aromaFx = c.steamQuality
   return c
 }
 export const clamp = (n: number, min = 0, max = 1) =>
@@ -945,6 +966,46 @@ export class Sauna {
   clearBeers() {
     this.placedBeers = []
   }
+  /** Vomit on sauna oven stones: sizzling green-yellow steam and a stink that lingers. */
+  vomitOnStones(amount: number, c: Config) {
+    if (this.paused || amount <= 0) return 0
+    const hot = clamp((this.stones - 82) / 85, 0, 1.35)
+    const vol = c.width * c.depth * 2.65
+    const scale = 46 / vol
+    this.wet = clamp(this.wet + amount * 3)
+    this.stones = Math.max(20, this.stones - amount * hot * 30)
+    if (hot > 0.04) {
+      const boiledMl = amount * 420 * hot
+      this.vapour += (boiledMl * 3.4) / vol
+      this.lastVapor = Math.max(this.lastVapor, boiledMl * 4.5)
+      this.steam = Math.min(4.5, this.steam + amount * hot * 3.2)
+      this.mist = Math.min(5, this.mist + amount * hot * 1.4 * scale)
+    }
+    this.aromas.vomit = Math.min(
+      1.6,
+      (this.aromas.vomit || 0) + amount * (hot > 0.04 ? 1.2 + 2 * hot : 0.5) * scale * 3,
+    )
+    this.scent = clamp(total(this.aromas))
+    return hot
+  }
+  /** Being sick into the sauna bucket spoils the water for the next pours. */
+  vomitInBucket(amount: number) {
+    if (this.paused || amount <= 0) return
+    this.bucketMix.vomit = (this.bucketMix.vomit || 0) + amount * 2.2
+    this.ripple = 1
+    this.swirl = 1
+  }
+  /** A mess on the cabin floor or benches smells until it is cleaned up. */
+  vomitIndoors(amount: number, c: Config) {
+    if (this.paused || this.outdoors || amount <= 0) return
+    this.aromas.vomit = Math.min(
+      0.85,
+      (this.aromas.vomit || 0) + amount * 0.5 * (46 / (c.width * c.depth * 2.65)) * 2,
+    )
+    this.scent = clamp(total(this.aromas))
+  }
+  /** Total size of indoor vomit stains (set by the stain map). Keeps the room smelling. */
+  indoorStain = 0
   cookingPower(i: number) {
     return i === 0
       ? clamp((this.stones - 64) / 104, 0, 1.45)
@@ -1014,6 +1075,11 @@ export class Sauna {
     if (this.swimming) this.record('swim')
     if (this.diving) this.record('dive')
     this.smoke = Math.max(0, this.smoke - dt * 0.42)
+    if (this.indoorStain > 0.001 && !this.outdoors)
+      this.aromas.vomit = Math.min(
+        0.85,
+        (this.aromas.vomit || 0) + dt * 0.012 * Math.min(2, this.indoorStain),
+      )
     this.breeze *= Math.exp(-dt * 1.35)
     this.cfg = c
     this.useBody = c.bodyModel
@@ -1257,6 +1323,19 @@ export class Sauna {
   air = 21
   wall = 21
   stones = 22
+  /**
+   * Temperature of the oven stone at a floor-plan position. For now a single
+   * global stone temperature; a per-stone heat grid can back this later.
+   */
+  stoneTempAt(_x: number, _z: number) {
+    return this.stones
+  }
+  /** Pending water-on-stone event for the renderer, cleared by whoever consumes it. */
+  hiss: { power: number; evaporated: number; temp: number } | null = null
+  /** Aroma concentration of each ingredient as smelled with the head at `headY`. */
+  smellAt(headY: number) {
+    return exposureOf(this.aromas, headY)
+  }
   vapour = 7
   film = 0
   steam = 0
@@ -1288,6 +1367,7 @@ export class Sauna {
   private steelBoil = 0
   /** True while a steered pour is emptying the ladle. */
   steering = false
+  private hissAt = -1
   /** Where the steam rises from (boil-weighted stone centroid). */
   steamX = 0
   steamZ = 0
@@ -1485,6 +1565,11 @@ export class Sauna {
     if (kind === HIT_STONE) {
       this.grid.addWater(cell, ml)
       this.hitAdd += ml
+      const T = this.grid.cellTemp(cell, this.stones)
+      if (T > 100 && this.time - this.hissAt > 0.15) {
+        this.hissAt = this.time
+        this.hiss = { power: clamp((T - 98) / 90) * 0.45, evaporated: ml * 12, temp: T }
+      }
     } else if (kind === HIT_STEEL) {
       const hot = clamp((this.stones * 0.6 - 100) / 120)
       this.steelBoil += ml * hot * 0.6
@@ -1579,7 +1664,15 @@ export class Sauna {
     const flow = (t: number) => smooth((t - 0.86) / 0.73)
     let add = this.amount * (flow(this.pourAge + dt) - flow(this.pourAge)),
       boiled: number
+    const hissed = this.pourAge < 0.92 && this.pourAge + dt >= 0.92
     this.pourAge += dt
+    // The ladle water reaches the stones: tell the renderer to burst into steam.
+    if (hissed && this.amount > 0 && this.stones > 100)
+      this.hiss = {
+        power: clamp((this.stones - 98) / 90) * Math.sqrt(this.amount / 200),
+        evaporated: this.amount,
+        temp: this.stones,
+      }
     if (c.ladleSteer) {
       // Per-stone heat grid: the scripted pour lands near the front of the pile,
       // the steered stream wherever it hits. Each stone boils by its own heat.
@@ -1641,12 +1734,20 @@ export class Sauna {
     if (boiled > 0 && carried > 0) {
       // Each additive perfumes the air in proportion to its share of the pour.
       const gain = (boiled / 170) * this.strength(this.pourMix)
-      addMix(this.aromas, this.pourMix, gain / carried)
+      if (c.aromaHeatResponse) {
+        // Hot stones bloom the oil; overheated ones scorch part of it into tar.
+        const { out, tar } = pourYield(this.pourMix, gain, this.stones)
+        addMix(this.aromas, out)
+        if (tar > 0) this.aromas.tar = Math.min(1.4, (this.aromas.tar || 0) + tar)
+      } else addMix(this.aromas, this.pourMix, gain / carried)
     }
-    decay(
-      this.aromas,
-      Math.exp(-dt * (0.03 + vent * 0.07 + (this.doorOpen ? 0.24 : 0))),
-    )
+    if (c.aromaRealism)
+      decayMix(this.aromas, dt, { vent, door: this.doorOpen })
+    else
+      decay(
+        this.aromas,
+        Math.exp(-dt * (0.03 + vent * 0.07 + (this.doorOpen ? 0.24 : 0))),
+      )
     this.scent = clamp(total(this.aromas))
     this.scentId = dominant(this.aromas)
   }

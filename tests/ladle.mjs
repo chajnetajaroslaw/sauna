@@ -24,7 +24,7 @@ try {
     const code = (await response.text()).replace('cam.minZ =', 'window.cam=cam;window.dims=dimensions;cam.minZ =')
     await route.fulfill({ response, body: code })
   })
-  await page.goto('http://localhost:5173/')
+  await page.goto('http://localhost:' + (process.env.PORT || 5173) + '/')
   await page.waitForSelector('#loading', { state: 'detached', timeout: 60000 })
   const frames = (n = 2) =>
     page.evaluate((n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r(0) : requestAnimationFrame(f)); requestAnimationFrame(f) }), n)

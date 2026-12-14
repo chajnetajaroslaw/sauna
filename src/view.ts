@@ -8,6 +8,7 @@ import {
 } from './speaker'
 import { ground, waterline, yard } from './levels'
 import { lampRGB } from './model'
+import { rmbIntent } from './intent'
 import { createHands } from './hands'
 import type { Sound } from './audio'
 import { Vector4 } from '@babylonjs/core/Maths/math.vector'
@@ -22,8 +23,11 @@ import fragmentSource from './surface.frag?raw'
 import { V } from './geometry'
 import { Effects } from './effects'
 import { PeeSystem, type PeeStepResult } from './pee'
+import { SickSystem, GAG_TIME } from './sickness'
+import { VomitSystem } from './vomit'
+import { stains as createStains } from './stains'
 import { furnish } from './room'
-import { blend } from './infusions'
+import { blend, fogParams } from './infusions'
 import { rules } from './difficulty'
 import { createScreenFx } from './postfx'
 import {
@@ -79,6 +83,8 @@ export function createView(
         'airflow',
         'lampRGB',
         'perfume',
+        'aeroAbsorb',
+        'aeroOpts',
         'site',
         'experience',
         'weatherFX',
@@ -89,6 +95,8 @@ export function createView(
         'grain',
         'tracks',
         'clearGlass',
+        'stainsYard',
+        'stainsRoom',
         'beerTex',
         'speakerTex',
       ],
@@ -116,9 +124,12 @@ export function createView(
   m.setTexture('grain', grain).setTexture('cedar', cedar)
   const prints = trails(scene, sound),
     glass = windowGlass(scene, c),
+    stainMap = createStains(scene),
     beerTex = createBeerTexture(scene, c.beerBrand),
     speakerTex = createSpeakerTexture(scene, c.speakerColor)
   m.setTexture('clearGlass', glass.texture)
+  m.setTexture('stainsYard', stainMap.yard)
+  m.setTexture('stainsRoom', stainMap.room)
   m.setTexture('tracks', prints.texture)
   m.setTexture('beerTex', beerTex)
   m.setTexture('speakerTex', speakerTex)
@@ -165,8 +176,10 @@ export function createView(
     hands = createHands(cam, m, s, c, sound, glass, effects, (x, z, p, r) => {
       prints.paintPee(x, z, p, r)
       prints.flushDirty()
-    }),
+    }, stainMap),
     pee = new PeeSystem(),
+    sick = new SickSystem(),
+    vomit = new VomitSystem(),
     stick = { x: 0, z: 0 }
   let lastPee: PeeStepResult = {
     active: false,
@@ -183,6 +196,16 @@ export function createView(
     emptied: false,
     autoZipped: false,
   }
+  const toasts: string[] = []
+  let lastSplat = -1,
+    stoneToast = 0
+  const quips = [
+    'Sauna 1, stomach 0.',
+    'That löyly hit back.',
+    'Lunch has left the cabin.',
+    'Still better than the pea soup.',
+    'Note to self: window seat next time.',
+  ]
   const resize = () => {
     const aspect = innerWidth / innerHeight
     baseFov = aspect < 1 ? 1.42 : clamp(1.92 / aspect, 1.09, 1.32)
@@ -226,6 +249,10 @@ export function createView(
   const rebuild = () => {
     hands.reset()
     prints.clear()
+    stainMap.clear()
+    s.indoorStain = 0
+    sick.reset()
+    vomit.reset()
     floor = walkArea(c)
     land = yard(c.level)
     s.clearTowels()
@@ -363,7 +390,10 @@ export function createView(
     beerLmbAt = 0,
     beerRmbAt = 0,
     peeLmb = false,
-    peeRmb = false
+    peeRmb = false,
+    rmbWipe = false,
+    cleaning = false,
+    penMode: 'finger' | 'palm' = 'finger'
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault()
   })
@@ -374,12 +404,14 @@ export function createView(
         pee.setBoost(false)
       }
       if (zoomRmb) zoomRmb = false
+      endRmbWipe()
       if (beerRmb) {
         beerRmb = false
         hands.beerDrink(false, 'left')
       }
     }
     if (e.button === 0) {
+      cleaning = false
       if (peeLmb) {
         peeLmb = false
         pee.setHeld(false, s)
@@ -399,6 +431,7 @@ export function createView(
   document.addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return
     if (zoomRmb && (e.buttons & 2) === 0) zoomRmb = false
+    if (rmbWipe && (e.buttons & 2) === 0) endRmbWipe()
     const mx = e.movementX,
       my = e.movementY
     if (!Number.isFinite(mx) || !Number.isFinite(my)) return
@@ -429,11 +462,19 @@ export function createView(
       document.pointerLockElement === canvas
         ? cam.getDirection(V.Forward())
         : lookRay(x, y)
-    return hands.draw(dir)
+    return hands.draw(dir, penMode)
   }
   function finishDrawing() {
     drawing = false
     glass.end()
+  }
+  /** End an RMB wipe press (the press stays a wipe for its whole duration). */
+  function endRmbWipe() {
+    if (!rmbWipe) return
+    rmbWipe = false
+    penMode = 'finger'
+    drag = false
+    finishDrawing()
   }
   canvas.onpointerdown = (e) => {
     if (hands.active && pee.unzipped) {
@@ -491,6 +532,47 @@ export function createView(
         hands.smokeExhale(true)
         return
       }
+      // Foggy glass within arm's reach turns the press into a wide palm wipe.
+      const aim =
+        document.pointerLockElement === canvas
+          ? cam.getDirection(V.Forward())
+          : lookRay(e.clientX, e.clientY)
+      const wipeable = hands.active && hands.canWipeAt(aim)
+      if (
+        rmbIntent({
+          active: hands.active,
+          peeUnzipped: pee.unzipped,
+          offhand: hands.offhand,
+          holding: hands.holding,
+          smokeLung: hands.smokeState().lung,
+          smokeInhaling: smokeLmb,
+          paneHit: wipeable,
+          paneDist: 0,
+          rmbWipe: c.rmbWipe,
+        }) === 'wipe'
+      ) {
+        rmbWipe = true
+        penMode = 'palm'
+        zoomRmb = false
+        sound.start()
+        const requestingLock =
+          e.pointerType === 'mouse' &&
+          !document.pointerLockElement &&
+          !document.body.classList.contains('explorePanel')
+        if (requestingLock) {
+          try {
+            Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+          } catch {}
+        }
+        drawing = pen(e.clientX, e.clientY)
+        drag = true
+        px = e.clientX
+        py = e.clientY
+        moved = 0
+        if (!document.pointerLockElement && !requestingLock)
+          canvas.setPointerCapture(e.pointerId)
+        return
+      }
       zoomRmb = true
       return
     }
@@ -536,6 +618,21 @@ export function createView(
         Promise.resolve(canvas.requestPointerLock()).catch(() => {})
       } catch {}
     }
+    const cleanDir =
+      document.pointerLockElement === canvas
+        ? cam.getDirection(V.Forward())
+        : lookRay(e.clientX, e.clientY)
+    if (hands.active && hands.canClean(cleanDir)) {
+      // Scrub or rinse a stain for as long as LMB is held.
+      cleaning = true
+      drag = true
+      px = e.clientX
+      py = e.clientY
+      moved = 0
+      if (!document.pointerLockElement && !requestingLock)
+        canvas.setPointerCapture(e.pointerId)
+      return
+    }
     drawing = pen(e.clientX, e.clientY)
     drag = true
     px = e.clientX
@@ -548,6 +645,7 @@ export function createView(
     clamp(Math.tan(cam.fov * 0.5) / Math.tan(baseFov * 0.5), 0.3, 1)
   canvas.onpointermove = (e) => {
     if (zoomRmb && (e.buttons & 2) === 0) zoomRmb = false
+    if (rmbWipe && (e.buttons & 2) === 0) endRmbWipe()
     if (document.pointerLockElement === canvas) return
     pointer =
       e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : undefined
@@ -593,6 +691,10 @@ export function createView(
     }
     if (e.button === 2) {
       if (zoomRmb) zoomRmb = false
+      if (rmbWipe) {
+        endRmbWipe()
+        return
+      }
       if (beerRmb) {
         beerRmb = false
         hands.beerDrink(false, 'left')
@@ -624,6 +726,10 @@ export function createView(
       return
     }
     drag = false
+    if (cleaning) {
+      cleaning = false
+      return
+    }
     if (drawing) {
       finishDrawing()
       return
@@ -655,6 +761,8 @@ export function createView(
   canvas.onpointercancel = () => {
     drag = false
     zoomRmb = false
+    cleaning = false
+    endRmbWipe()
     if (smokeLmb) {
       smokeLmb = false
       hands.smokeInhale(false)
@@ -692,6 +800,8 @@ export function createView(
   window.onblur = () => {
     drag = false
     zoomRmb = false
+    cleaning = false
+    endRmbWipe()
     keys.clear()
     smokeLmb = false
     smokeRmb = false
@@ -739,6 +849,15 @@ export function createView(
       if (ready)
         for (let left = dt; left > 0; left -= 1 / 60)
           s.step(Math.min(left, 1 / 60), c)
+      if (s.hiss) {
+        // Water just hit the stones: burst of steam (and a temperature-tuned crack).
+        const hit = s.hiss
+        s.hiss = null
+        const stone = dimensions(c)
+        const at = { x: stone.sx, z: stone.sz - 0.15 }
+        effects.hissBurst(at.x, 1.09, at.z, hit.evaporated, s.stoneTempAt(at.x, at.z))
+        if (c.aromaFx > 0) sound.hiss(hit.power, hit.temp)
+      }
       const axis = (a: string, b: string) =>
         Number(keys.has(a)) - Number(keys.has(b))
       const x = axis('KeyD', 'KeyA') + stick.x,
@@ -919,18 +1038,24 @@ export function createView(
       const drunkCurve =
         c.motion && !s.paused
           ? clamp(
-              swayAmount(s.impair * c.drunkVision) + s.heatOver * 0.6,
+              swayAmount(s.impair * c.drunkVision) +
+                s.heatOver * 0.6 +
+                0.6 * smooth((sick.nausea - 0.3) / 0.7) * Number(c.sicknessMode > 0),
               0,
               1.3,
             ) * c.fxSway
           : 0
+      // Coughs from smoking and from the sickness system share one camera jolt.
+      const coughPulse = Math.max(st.coughPulse, sick.coughPulse)
+      const gagDip =
+        c.motion && sick.gag > 0 ? 0.18 * smooth((GAG_TIME - sick.gag) / 0.35) : 0
       const drunkSwayPitch =
         (0.013 * Math.sin(s.time * 0.78) + 0.007 * Math.cos(s.time * 1.41)) *
         drunkCurve
       const drunkSwayRoll =
         (0.024 * Math.sin(s.time * 0.92) + 0.014 * Math.sin(s.time * 1.63)) *
         drunkCurve
-      const coughingNow = c.motion && !s.paused && st.coughPulse > 0.015
+      const coughingNow = c.motion && !s.paused && coughPulse > 0.015
       const activeMotion =
         coughingNow ||
         drunkCurve > 0.01 ||
@@ -939,7 +1064,8 @@ export function createView(
         stumble.t < 0.25
       const targetPitch =
         c.motion && !s.paused
-          ? st.coughPulse * 0.055 -
+          ? coughPulse * 0.055 +
+            gagDip -
             st.inhalePose * 0.012 -
             bs.pose * 0.046 +
             drunkSwayPitch -
@@ -949,7 +1075,7 @@ export function createView(
         c.motion && !s.paused
           ? clamp(
               (coughingNow
-                ? st.coughPulse * 0.024 * Math.sin(s.time * 29)
+                ? coughPulse * 0.024 * Math.sin(s.time * 29)
                 : 0) +
                 drunkSwayRoll +
                 (c.motion && stumble.t < 0.25
@@ -980,8 +1106,8 @@ export function createView(
       cam.rotation.z = nextRoll
       smokeCamPitch = Number.isFinite(nextPitch) ? nextPitch : 0
       smokeCamRoll = nextRoll
-      if (c.motion && !s.paused && st.coughPulse > 0.02) {
-        p.y -= st.coughPulse * 0.024
+      if (c.motion && !s.paused && coughPulse > 0.02) {
+        p.y -= coughPulse * 0.024
       }
       if (c.motion && !s.paused && s.hiccupPulse > 0.02) {
         p.y += s.hiccupPulse * 0.018
@@ -1031,13 +1157,82 @@ export function createView(
         simDt,
         lastPee.boost,
       )
+      // Sickness: queasiness, coughing fits, gag warning and vomit.
+      {
+        const ev = sick.step(simDt, c, s, {
+          headY: p.y,
+          outdoors: s.outdoors,
+          suppress: !hands.active || !!pass,
+          holdDanger: st.holdDanger,
+          diving: s.diving,
+        })
+        if (ev.coughBark) hands.applyCough(sick.irritation > 0.65)
+        if (ev.cough && ev.cough.heavy) toasts.push('Cough fit · fresh air helps')
+        if (ev.queasyChanged && sick.queasy) {
+          sound.gulp()
+          toasts.push(
+            sick.cause === 'smoke'
+              ? 'Queasy · smoke is getting to you'
+              : sick.cause === 'drink'
+                ? 'Queasy · easy on the drinks'
+                : sick.cause === 'heat'
+                  ? 'Queasy · cool off'
+                  : sick.cause === 'food'
+                    ? 'Queasy · that meal was off'
+                    : 'Queasy · air out the cabin',
+          )
+        }
+        if (ev.gagStarted) {
+          sound.retch()
+          toasts.push(c.sicknessMode >= 2 ? 'Gulp… door or B to fight it' : 'Gulp… step out for air')
+        }
+        if (ev.gagCancelled) toasts.push('Fresh air · stomach settles')
+        if (ev.vomit) {
+          vomit.start(ev.vomit.power, clamp(s.alcohol * 1.5 + (s.aromas.beer || 0)))
+          if (Math.random() < 0.25) toasts.push(quips[Math.floor(Math.random() * quips.length)])
+        }
+      }
+      stoneToast = Math.max(0, stoneToast - simDt)
+      const vres = vomit.step(simDt, c, s, p, dir, { x: pvx, z: pvz }, cover)
+      if (vres.stains.length) {
+        for (const st of vres.stains)
+          stainMap.field.paint('vomit', st.indoors ? 'indoor' : 'yard', st.x, st.z, st.radius, 0.85, st.y)
+        s.indoorStain = stainMap.field.total('indoor', 'vomit') + stainMap.field.total('indoor', 'blood')
+      }
+      if (vres.splat && s.time - lastSplat > 0.1) {
+        lastSplat = s.time
+        sound.splat(vres.splat)
+      }
+      if (vres.stoneAmount > 0.01 && stoneToast <= 0) {
+        stoneToast = 8
+        toasts.push('Sssizzle… that was a mistake.')
+      }
+      stainMap.field.fade(simDt, { cleanup: c.vomitCleanup })
+      stainMap.flush()
+      if (cleaning && hands.active) {
+        const d =
+          document.pointerLockElement === canvas || !pointer
+            ? dir
+            : lookRay(pointer.x, pointer.y)
+        hands.clean(d, simDt)
+      }
       if (lastPee.relieved) sound.peeRelief()
       if (lastPee.autoZipped) {
         peeLmb = false
         peeRmb = false
         sound.zipper(false)
       }
-      const tint = blend(s.aromas, (i) => i.color, [1, 1, 1])
+      // Old look: saturated liquid colour. Realistic: chroma-limited scatter tint plus aerosol absorption.
+      let perfume: Vector4, absorb: Vector4
+      if (c.aromaRealism) {
+        const fp = fogParams(s.aromas, s.scent)
+        perfume = new Vector4(...fp.tint, fp.tintAmt)
+        absorb = new Vector4(...fp.absorb, fp.absorbAmt)
+      } else {
+        const tint = blend(s.aromas, (i) => i.color, [1, 1, 1])
+        perfume = new Vector4(...tint, Math.sqrt(s.scent) * 0.83)
+        absorb = new Vector4(1, 1, 1, 0)
+      }
       const gust =
         1 + 0.39 * Math.sin(s.time * 0.46) + 0.21 * Math.sin(s.time * 1.27)
       if (drawing && document.pointerLockElement === canvas) pen(0, 0)
@@ -1070,7 +1265,9 @@ export function createView(
         new Vector4(bs.fill, bs.sloshX, bs.sloshZ, bs.foam),
       )
       m.setVector3('lampRGB', new V(...lampRGB(c)))
-        .setVector4('perfume', new Vector4(...tint, Math.sqrt(s.scent) * 0.83))
+        .setVector4('perfume', perfume)
+        .setVector4('aeroAbsorb', absorb)
+        .setVector4('aeroOpts', new Vector4(+c.aromaRealism, 0, 0, 0))
         .setVector4(
           'experience',
           new Vector4(
@@ -1163,6 +1360,7 @@ export function createView(
         dir,
         p.add(cam.getDirection(new V(0.15, -0.14, 0.55))),
         pee,
+        vomit,
       )
       if (!hands.active) props.ladle.setEnabled(true)
       hands.update(dt, distance > 0.0001, props)
@@ -1198,12 +1396,39 @@ export function createView(
     reset() {
       hands.reset()
       prints.clear()
+      stainMap.clear()
+      s.indoorStain = 0
+      sick.reset()
+      vomit.reset()
       pee.reset()
       effects.cloud = []
       effects.clearSmoke()
       effects.emit = 0
       effects.transferId = -1
       home()
+    },
+    /** Sickness state for the HUD. */
+    sickState() {
+      return {
+        nausea: sick.nausea,
+        irritation: sick.irritation,
+        gag: sick.gag,
+        queasy: sick.queasy,
+        cause: sick.cause,
+        immune: sick.immunity > 0,
+        vomiting: vomit.active,
+      }
+    },
+    /** Short messages queued by the sickness system, drained by main.ts into toasts. */
+    takeToasts() {
+      return toasts.splice(0)
+    },
+    /** Hold B while retching to try to swallow it down. */
+    fightGag() {
+      if (c.sicknessMode < 2) return false
+      const ok = sick.fightDown(c)
+      if (sick.gag > 0 || ok) toasts.push(ok ? 'Swallowed it down!' : 'Losing the fight…')
+      return ok
     },
     setPee(on: boolean) {
       if (!c.peeEnabled) {

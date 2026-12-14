@@ -295,6 +295,48 @@ export class Sound {
       this.tone(1480, 0.42, 0.016, 0.18, false, 0.1, 1140)
     }
   }
+  /** Continuous-feeling rubbing on glass: call every ~0.1 s while wiping. */
+  wipe(speed = 0.5, wet = 0.5) {
+    if (!this.ctx) return
+    this.start()
+    const v = Math.min(1, speed)
+    // Wetter glass is squishier and lower; dry glass squeaks higher.
+    const hz = 1200 + (1 - wet) * 1200 + Math.random() * 160
+    this.burst(hz, 0.13, 0.035 + 0.09 * v, 0, 0.03)
+    if (Math.random() < 0.25 + 0.3 * (1 - wet) * v)
+      this.tone(hz * 1.9, 0.05, 0.012 + 0.02 * v, 0, false, 0.01, hz * 2.3)
+  }
+  /** Water meeting hot stone: a bright crack that gets sharper with temperature. */
+  hiss(power = 0.5, temp = 140) {
+    if (!this.ctx) return
+    this.start()
+    const heat = Math.min(1, Math.max(0, (temp - 98) / 90))
+    this.burst(3200 + 2400 * heat, 0.09 + 0.12 * power, 0.12 + 0.3 * power * (0.6 + 0.4 * heat), 0, 0.002)
+    this.burst(1900 + 1400 * heat, 0.35 + 0.5 * power, 0.1 + 0.18 * power, 0.02, 0.03)
+  }
+  /** Pre-vomit throat spasm. */
+  retch() {
+    this.start()
+    if (!this.ctx) return
+    this.tone(110, 0.55, 0.07, 0, false, 0.04, 70)
+    this.burst(900, 0.5, 0.3, 0.05, 0.12)
+    this.burst(420, 0.22, 0.34, 0.5, 0.02)
+  }
+  /** Nervous swallow. */
+  gulp() {
+    this.start()
+    this.tone(260, 0.09, 0.07, 0, false, 0.01, 150)
+    this.burst(700, 0.1, 0.14, 0.02, 0.01)
+  }
+  /** Wet cartoon splat, tuned by what it hit. */
+  splat(surface = 'wood') {
+    this.start()
+    const hard = surface === 'stones' ? 1 : surface === 'wood' ? 0.4 : 0
+    this.burst(260 + 200 * hard, 0.2, 0.3, 0, 0.004)
+    this.burst(900, 0.12, 0.16, 0.03, 0.004)
+    this.tone(120, 0.18, 0.08, 0, false, 0.008, 55)
+    if (surface === 'stones') this.burst(4200, 0.6, 0.3, 0.05, 0.01)
+  }
   cigSnap(charge = 0.5) {
     this.start()
     const p = 0.75 + charge * 0.6
@@ -438,7 +480,7 @@ export class Sound {
       gain.gain.setTargetAtTime(level, now, 0.095)
     if (!s.paused) {
       this.cough -= dt
-      if (s.distress > 0.31 && this.cough <= 0) {
+      if (c.sicknessMode === 0 && s.distress > 0.31 && this.cough <= 0) {
         this.cough = 4.2 - 2.6 * s.distress
         for (const offset of [0, 0.28]) {
           this.burst(580, 0.31, 0.52, offset)

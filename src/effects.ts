@@ -14,10 +14,22 @@ import {
   type Config,
   type Sauna,
 } from './model'
-import { blend, pureSteam, type RGB } from './infusions'
+import { blend, fogParams, ingredient, pureSteam, total, type Mix, type RGB } from './infusions'
+import {
+  aromaCaps,
+  hissPlan,
+  moteBudget,
+  moteField,
+  paletteMix,
+  pickSlot,
+  PALETTE_SIZE,
+  type Mote,
+  type PaletteEntry,
+} from './aromafx'
 import { ventSpot } from './room'
 import type { Drop } from './hands'
 import type { PeeSystem } from './pee'
+import type { VomitSystem } from './vomit'
 const vertexSource = `
 precision highp float;
 attribute vec3 position;
@@ -38,6 +50,12 @@ varying vec2 q;
 uniform sampler2D grain;
 uniform float time,quality;
 uniform vec3 tint,drop,lampColor;
+uniform vec3 aromaPalette[6];
+vec3 pal(float slot){
+ vec3 r=aromaPalette[0];
+ for(int i=1;i<6;i++){if(float(i)<slot+.5)r=aromaPalette[i];}
+ return r;
+}
 float nz(vec2 p){return texture2D(grain,p/256.).r;}
 float f(vec2 p){return .51*nz(p)+.28*nz(2.07*p)+.14*nz(4.32*p)+.07*nz(8.7*p);}
 void main(){
@@ -45,6 +63,9 @@ void main(){
  if(d>=1.)discard;
  vec3 c=vec3(1.);
  if(k>=0.){
+   // Plumes with a palette slot carry it as seed + 100*(slot+1).
+   float slotCode=floor(k/100.+.001);
+   k-=slotCode*100.;
    vec2 p=q*2.7+vec2(k*33.,-time*.74);
    float fog;
    if(quality<.5){
@@ -56,6 +77,45 @@ void main(){
    }
    a*=smoothstep(.0,.82,1.-d)*smoothstep(.21,.76,fog);
    c=mix(vec3(.84,.875,.91),tint,.29+fog*.4);
+   if(slotCode>.5)c=mix(vec3(.84,.875,.91),pal(slotCode-1.),.2+fog*.3);
+ }else if(k< -11.5){
+   if(k< -19.5){
+     // Palette vapour: like the plain vapour sprite but coloured by ingredient and shimmering.
+     c=mix(vec3(.84,.875,.91),pal(floor(-k-20.+.5)),.62);
+     a*=smoothstep(0.,1.,1.-d)*f(q*3.+time*.42)*(.9+.2*sin(time*5.+q.x*7.+q.y*5.));
+   }else if(k> -12.75){
+     // Aroma mote or sparkle: slot in the tenths, +.05 for the crisper sparkle style.
+     float v=(-k-12.)*10.+.01;
+     float spark=step(.25,fract(v));
+     float tw=.55+.45*sin(time*(3.+q.x*2.)+q.y*9.);
+     float core=pow(1.-sqrt(d),mix(1.6,3.,spark));
+     c=mix(pal(floor(v)),vec3(1.,.97,.9),.35+.4*spark)*(.7+.3*lampColor);
+     a*=core*mix(.7,1.,tw);
+   }else if(k> -13.5){
+     // Smoky tar wisp: brown-grey curls with low density.
+     vec2 p=q*2.4+vec2(sin(time*.4)*.4,-time*.5);
+     float fog=quality<.5?nz(p*2.1):f(p*1.5+vec2(nz(p+time*.2),nz(p-time*.23))*.9);
+     c=mix(vec3(.30,.26,.22),vec3(.56,.5,.43),smoothstep(.2,.85,fog));
+     a*=pow(1.-d,1.4)*smoothstep(.14,.8,fog+.2);
+   }else if(k> -16.5&&k< -15.5){
+     // Cartoon sick: pastel chunks with dark speckles and a glossy highlight.
+     float hue=(-k-16.)/.45;
+     vec3 beige=vec3(.78,.7,.46),ale=vec3(.86,.72,.28),pale=vec3(.66,.74,.4);
+     c=hue<.5?mix(beige,ale,hue*2.):mix(ale,pale,hue*2.-1.);
+     float speck=step(.72,nz(q*6.+hue*31.));
+     c=mix(c,c*.52,speck*.55);
+     float spec=pow(max(0.,1.-length(q-vec2(-.3,-.32))*2.2),2.);
+     c+=vec3(.9,.88,.7)*spec*.45;
+     a*=smoothstep(1.,.18,d)*.96;
+   }else if(k> -17.5&&k< -16.5){
+     // Expanding shock ring of a water hit on hot stone.
+     float r=sqrt(d);
+     float ring=smoothstep(.55,.9,r)*smoothstep(1.,.82,r);
+     c=vec3(.93,.95,.97);
+     a*=ring*.9;
+   }else{
+     c=vec3(.84,.875,.91);a*=smoothstep(0.,1.,1.-d)*f(q*3.+time*.42);
+   }
  }else if(k< -10.5){
     // Yellowish-amber steamed pee fog / sizzle plume
     vec2 p=q*2.5+vec2(sin(time*.5)*.45,-time*.65);
@@ -107,6 +167,23 @@ type Puff = {
   life: number
   seed: number
   size: number
+  /** Palette slot (0-based) of the ingredient this plume carries, or -1. */
+  slot: number
+}
+/** One particle of a stove hiss burst. */
+type Hiss = {
+  pos: V
+  vel: V
+  age: number
+  life: number
+  size: number
+  grow: number
+  /** 0 vapour, 1 hot droplet, 2 shock ring */
+  kind: 0 | 1 | 2
+  slot: number
+  opacity: number
+  /** Droplets disappear when they fall below this height (default: the stove top). */
+  floor?: number
 }
 type SmokeRing = {
   origin: V
@@ -128,6 +205,8 @@ type SmokePuff = {
   density: number
   seed: number
   buoyancy: number
+  /** Rendered with the brown-grey tar wisp sprite instead of tobacco smoke. */
+  tar?: boolean
 }
 type Spark = {
   pos: V
@@ -155,6 +234,7 @@ export class Effects {
     this.rings = []
     this.smokePuffs = []
     this.sparks = []
+    this.hiss = []
     this.emberTip = null
   }
   emitRing(eye: V, direction: V, size = 1, combo = 1) {
@@ -179,8 +259,10 @@ export class Effects {
     life: number,
     density: number,
     buoyancy = 0.24,
+    tar = false,
   ) {
     this.smokePuffs.push({
+      tar,
       pos: pos.clone(),
       vel: vel.clone(),
       age: 0,
@@ -244,6 +326,115 @@ export class Effects {
       this.emitSmokePuff(origin, v, 0.032, 0.28 + Math.random() * 0.12, 2.5 + Math.random() * 0.9, 0.36, 0.26)
     }
   }
+  /** Pooled stove hiss particles (water meeting hot stones). */
+  hiss: Hiss[] = []
+  /** Slots of the colour palette currently sent to the shader. */
+  palette: PaletteEntry[] = []
+  private tarAcc = 0
+  private aromaMix: Mix = {}
+  private pourMixRef: Mix = {}
+  private aromaRealism = true
+  private aromaFx = 1
+  private mote: Mote = { x: 0, y: 0, z: 0, size: 0, alpha: 0 }
+  private paletteData = new Float32Array(PALETTE_SIZE * 3)
+  /**
+   * A cough: a few puffs of fog-coloured breath plus tiny spray droplets from the mouth.
+   */
+  emitCough(mouth: V, forward: V, heavy = false) {
+    for (let i = 0; i < (heavy ? 7 : 5); i++) {
+      const vel = forward
+        .scale(1.4 + Math.random() * 1.3)
+        .addInPlaceFromFloats(
+          (Math.random() - 0.5) * 0.85,
+          (Math.random() - 0.55) * 0.65,
+          (Math.random() - 0.5) * 0.85,
+        )
+      this.emitSmokePuff(mouth, vel, 0.03, 0.28 + Math.random() * 0.14, 1.6 + Math.random() * 0.8, 0.3, 0.22)
+    }
+    for (let i = 0; i < 5 && this.hiss.length < 90; i++) {
+      const v = forward.scale(1 + Math.random() * 1.2)
+      this.hiss.push({
+        pos: mouth.clone(),
+        vel: new V(
+          v.x + (Math.random() - 0.5) * 0.7,
+          v.y + (Math.random() - 0.5) * 0.5,
+          v.z + (Math.random() - 0.5) * 0.7,
+        ),
+        age: 0,
+        life: 0.55,
+        size: 0.004 + Math.random() * 0.003,
+        grow: 0,
+        kind: 1,
+        slot: -1,
+        opacity: 0.8,
+        floor: mouth.y - 0.9,
+      })
+    }
+  }
+  /**
+   * Water hit a hot stone: burst of fast tinted vapour, a shock ring and
+   * sizzling droplets. `evaporated` is the water mass (ml) that hit,
+   * `stoneTemp` the temperature (C) of the stone it hit. Called by the
+   * current pour and, later, per ladle water hit. Quality gated by `aromaFx`.
+   */
+  hissBurst(
+    x: number,
+    y: number,
+    z: number,
+    evaporated: number,
+    stoneTemp: number,
+    mix: Mix = this.pourMixRef,
+  ) {
+    const plan = hissPlan(evaporated, stoneTemp, this.aromaFx, this.aromaMix)
+    if (plan.vapour <= 0) return
+    const r = Math.random
+    const palette = this.aromaRealism ? paletteMix(mix, this.aromaMix) : []
+    const room = 90 - this.hiss.length
+    const power = Math.min(1, plan.power)
+    for (let i = 0; i < Math.min(plan.vapour, room); i++) {
+      const th = r() * Math.PI * 2,
+        speed = 0.8 + r() * 1.4 * (0.6 + 0.4 * power)
+      this.hiss.push({
+        pos: new V(x + (r() - 0.5) * 0.18, y, z + (r() - 0.5) * 0.18),
+        vel: new V(Math.cos(th) * speed, 0.6 + r() * 1.2, Math.sin(th) * speed),
+        age: 0,
+        life: 0.35 + r() * 0.55,
+        size: 0.05,
+        grow: 0.14 + r() * 0.1 + 0.05 * power,
+        kind: 0,
+        slot: pickSlot(palette, r()),
+        opacity: 0.2 + 0.18 * power,
+      })
+    }
+    if (plan.ring && this.hiss.length < 90)
+      this.hiss.push({
+        pos: new V(x, y + 0.03, z),
+        vel: V.Zero(),
+        age: 0,
+        life: 0.35,
+        size: 0.35,
+        grow: 0.5 + 0.35 * power,
+        kind: 2,
+        slot: -1,
+        opacity: 0.5,
+      })
+    for (let i = 0; i < Math.min(plan.droplets, 90 - this.hiss.length); i++) {
+      const th = r() * Math.PI * 2,
+        speed = 0.5 + r() * 1.1
+      this.hiss.push({
+        pos: new V(x + (r() - 0.5) * 0.14, y + 0.02, z + (r() - 0.5) * 0.14),
+        vel: new V(Math.cos(th) * speed, 1.1 + r() * 1.4, Math.sin(th) * speed),
+        age: 0,
+        life: 0.5,
+        size: 0.0055 + r() * 0.0035,
+        grow: 0,
+        kind: 1,
+        slot: -1,
+        opacity: 0.9,
+      })
+    }
+    if (plan.embers) this.emitSparks(new V(x, y + 0.04, z), plan.embers, 1.6, 0, 0.9)
+  }
   emit = 0
   transferId = -1
   transferStart = V.Zero()
@@ -267,6 +458,7 @@ export class Effects {
           'drop',
           'lampColor',
           'quality',
+          'aromaPalette',
         ],
         samplers: ['grain'],
         needAlphaBlending: true,
@@ -302,6 +494,7 @@ export class Effects {
     forward = V.Forward(),
     hand = V.Zero(),
     pee?: PeeSystem,
+    vomit?: VomitSystem,
   ) {
     let count = 0
     const add = (
@@ -328,6 +521,18 @@ export class Effects {
         this.data[d + 3] = opacity
       }
       count++
+    }
+    this.aromaRealism = c.aromaRealism
+    this.aromaFx = c.aromaFx
+    this.aromaMix = s.aromas
+    this.pourMixRef = s.pourMix
+    this.palette =
+      c.aromaRealism && c.aromaFx > 0 ? paletteMix(s.pourMix, s.aromas) : []
+    {
+      const d = this.paletteData
+      d.fill(1)
+      this.palette.forEach((e, i) => d.set(e.color, i * 3))
+      this.material.setArray3('aromaPalette', d as unknown as number[])
     }
     const { w, rear, door: entry, sx, sz, bx, bz } = dimensions(c),
       vent = ventSpot(c),
@@ -511,7 +716,7 @@ export class Effects {
       if (distCam < 0.04) continue
       const r = o.size + o.grow * Math.sqrt(u)
       const fade = smooth(o.age * 8.5) * Math.pow(1 - u, 1.45) * smooth(distCam / 0.11)
-      add(q.x, q.y, q.z, r, r * (1.06 + 0.14 * u), -8, o.density * fade)
+      add(q.x, q.y, q.z, r, r * (1.06 + 0.14 * u), o.tar ? -13 : -8, o.density * fade)
     }
     // Glowing cigarette ember sparks & falling ash flecks.
     this.sparks = this.sparks.filter((sp) => sp.age < sp.life)
@@ -802,7 +1007,28 @@ export class Effects {
         )
       }
     }
+    // Cartoon vomit: stretched chunks and spray, droplets and steam wisps.
+    if (vomit) {
+      for (const q of vomit.parcels) {
+        const type = -16 - q.hue * 0.45
+        const speed = Math.hypot(q.vx, q.vy, q.vz)
+        const stretch = q.radius * (1.1 + Math.min(1.2, speed * 0.16))
+        add(q.x, q.y, q.z, q.radius * (q.chunk ? 1.25 : 1), stretch, type, 0.95)
+      }
+      for (const sp of vomit.splashes) {
+        const u = clamp(sp.age / sp.life)
+        add(sp.x, sp.y, sp.z, sp.size * (1 - 0.3 * u), sp.size * 1.3, -16 - sp.hue * 0.45, 0.85 * (1 - u))
+      }
+      for (const w of vomit.wisps) {
+        const u = clamp(w.age / w.life)
+        const distCam = (w.x - eye.x) * forward.x + (w.y - eye.y) * forward.y + (w.z - eye.z) * forward.z
+        if (distCam < 0.05) continue
+        const r = w.size + w.grow * Math.sqrt(u)
+        add(w.x, w.y, w.z, r, r * 1.2, -11, w.density * smooth(w.age * 6.5) * Math.pow(1 - u, 1.35) * smooth(distCam / 0.14))
+      }
+    }
     const plume = [0.27, 0.63, 1][c.steamQuality]
+    const plumeSlot = this.aromaRealism && this.aromaFx > 0 && this.palette.length > 0
     this.material.setFloat('quality', c.steamQuality)
     this.emit +=
       plume * dt * (s.lastVapor * 0.29 + clamp((s.stones - 90) / 115) * 3)
@@ -820,6 +1046,7 @@ export class Effects {
         life: 2.6 + r() * 3.8,
         seed: r() * 40,
         size: (0.45 + r() * 0.47) * (s.lastVapor > 3 ? 1 : 0.52),
+        slot: plumeSlot ? pickSlot(this.palette, r()) : -1,
       })
     }
     this.emit = Math.min(this.emit, 2)
@@ -833,15 +1060,19 @@ export class Effects {
       const to = vent.subtract(q),
         far = to.length(),
         pull = (ventOpen * 0.55) / (0.35 + far * far)
+      // Tinted plumes spiral gently so different aromas read as bands in the column.
+      const swirl = o.slot >= 0 ? 0.05 : 0
       q.x +=
         dt *
         (o.vel.x +
           0.16 * Math.sin(t * 2.4 + q.y * 2 + k * 0.27) +
+          swirl * Math.sin(t * 3 + k) +
           (to.x / far) * pull)
       q.z +=
         dt *
         (o.vel.z +
           0.15 * Math.cos(q.x * 4 + t + k * 0.23) +
+          swirl * Math.cos(t * 3 + k) +
           (to.z / far) * pull)
       q.y +=
         dt *
@@ -881,7 +1112,7 @@ export class Effects {
         q.z,
         r,
         r * (1.49 - 0.74 * u),
-        k,
+        o.slot >= 0 ? k + 100 * (o.slot + 1) : k,
         (smooth(distance / 0.17) *
           smooth(o.age * 5) *
           Math.pow(1 - u, 1.55) *
@@ -889,13 +1120,150 @@ export class Effects {
           Math.sqrt(plume),
       )
     }
+    // ---- Aroma effects: hiss burst, motes, tar wisps, ceiling layering (quality gated) ----
+    {
+      const caps = aromaCaps(c.aromaFx)
+      const visible = !(s.outdoors && !s.doorOpen)
+      const behind = (x: number, y: number, z: number) =>
+        (x - eye.x) * forward.x + (y - eye.y) * forward.y + (z - eye.z) * forward.z < 0.05
+      // Stove hiss burst particles. Always integrated so a burst drains even if the setting changes.
+      for (let i = this.hiss.length - 1; i >= 0; i--) {
+        const h = this.hiss[i]
+        h.age += dt
+        if (h.age >= h.life) {
+          this.hiss[i] = this.hiss[this.hiss.length - 1]
+          this.hiss.pop()
+          continue
+        }
+        const u = h.age / h.life
+        if (h.kind === 0) {
+          h.vel.scaleInPlace(Math.exp(-dt * 2.6))
+          h.vel.y += dt * 0.5
+          h.pos.addInPlace(h.vel.scale(dt))
+        } else if (h.kind === 1) {
+          h.vel.y -= 9.81 * dt
+          h.pos.addInPlace(h.vel.scale(dt))
+          if (h.pos.y < (h.floor ?? 1.04) && h.vel.y < 0) {
+            h.age = h.life
+            continue
+          }
+        }
+        if (!visible || this.count - count < 40 || behind(h.pos.x, h.pos.y, h.pos.z)) continue
+        if (h.kind === 0) {
+          const r = h.size + h.grow * Math.sqrt(u)
+          add(
+            h.pos.x,
+            h.pos.y,
+            h.pos.z,
+            r,
+            r * 1.1,
+            h.slot >= 0 ? -20 - h.slot : -6,
+            h.opacity * Math.pow(1 - u, 1.2) * smooth(h.age * 16),
+          )
+        } else if (h.kind === 1) {
+          add(h.pos.x, h.pos.y, h.pos.z, h.size, h.size * 1.4, -1, h.opacity * (1 - u * u))
+        } else {
+          const r = h.size + h.grow * smooth(u)
+          add(h.pos.x, h.pos.y, h.pos.z, r, r * 0.6, -17, h.opacity * (1 - u) * (1 - u))
+        }
+      }
+      if (caps.motes > 0 && !s.outdoors && total(s.aromas) > 0.02) {
+        // Stateless twinkling motes and sparkles, lit by the lamps.
+        let left = Math.max(0, this.count - count - 250)
+        const mt = moteBudget(s.aromas, caps.motes)
+        for (let b = 0; b < mt.length && left > 0; b++) {
+          const o = mt[b]
+          const found = this.palette.findIndex((e) => e.id === o.id)
+          const slot = Math.max(0, found),
+            type = -12 - 0.1 * slot - (o.sparkle ? 0.05 : 0)
+          for (let i = 0; i < o.n && left > 0; i++) {
+            const m = moteField(i + b * 977, t, w, rear, this.mote)
+            if (m.alpha < 0.02 || behind(m.x, m.y, m.z)) continue
+            const size = m.size * (o.sparkle ? 1.3 : 2.1)
+            add(m.x, m.y, m.z, size, size, type, m.alpha * (o.sparkle ? 0.95 : 0.7))
+            left--
+          }
+        }
+      }
+      // Tar wisps curl up from the stones while scorched oil or burnt meat hangs in the air.
+      const tarK = clamp((s.aromas.tar || 0) + 0.6 * (s.aromas.char || 0))
+      if (caps.tar > 0 && tarK > 0.04 && !s.outdoors) {
+        this.tarAcc += dt * (4 + 5 * tarK)
+        let live = 0
+        for (const o of this.smokePuffs) if (o.tar) live++
+        const r = Math.random
+        while (this.tarAcc >= 1) {
+          this.tarAcc--
+          if (live >= caps.tar || this.smokePuffs.length > 230) continue
+          live++
+          this.emitSmokePuff(
+            new V(sx + r() * 0.4 - 0.2, 1.12, sz - 0.15 + r() * 0.3 - 0.15),
+            new V((r() - 0.5) * 0.2, 0.18 + r() * 0.2, (r() - 0.5) * 0.2),
+            0.04,
+            0.2 + r() * 0.1,
+            2.2 + r() * 1.6,
+            0.18,
+            0.26,
+            true,
+          )
+        }
+      } else this.tarAcc = 0
+      // Ceiling layering: big slow billboards under the roof tinted by the lightest aroma, drifting to the vent.
+      if (caps.ceiling > 0 && this.palette.length > 0 && !s.outdoors && s.ceilingSteam > 0.1) {
+        let best = 0,
+          bestLift = -1
+        this.palette.forEach((e, i) => {
+          const lift = (ingredient(e.id)?.lift ?? 0) * e.share
+          if (lift > bestLift) {
+            bestLift = lift
+            best = i
+          }
+        })
+        const n = Math.min(
+          Math.round(caps.ceiling * clamp(s.ceilingSteam / 2.5)),
+          Math.max(0, this.count - count - 250),
+        )
+        const h01 = (k: number) => {
+          const x = Math.sin(k * 12.9898) * 43758.5453
+          return x - Math.floor(x)
+        }
+        for (let i = 0; i < n; i++) {
+          const life = 14 + 6 * h01(i + 3),
+            u = (t / life + h01(i * 3.1)) % 1,
+            cycle = Math.floor(t / life + h01(i * 3.1)),
+            sd = i * 7 + cycle * 31
+          const x0 = (h01(sd + 1) * 2 - 1) * (w - 0.4),
+            z0 = rear + 0.4 + h01(sd + 2) * (2 - rear - 0.8)
+          const dx = vent.x - x0,
+            dz = vent.z - z0,
+            dl = Math.max(0.3, Math.hypot(dx, dz))
+          const travel = (0.05 + 0.1 * h01(sd + 3)) * u * life
+          const x = x0 + (dx / dl) * Math.min(travel, dl * 0.85),
+            z = z0 + (dz / dl) * Math.min(travel, dl * 0.85),
+            y = 2.15 + 0.35 * h01(sd + 4)
+          if (behind(x, y, z)) continue
+          const r = 0.45 + 0.4 * h01(sd + 5)
+          add(x, y, z, r, r * 0.7, -20 - best, Math.sin(Math.PI * u) * 0.11 * clamp(s.ceilingSteam / 3))
+        }
+      }
+    }
     // Steam takes the share-weighted colour of the oils in the last pour (or steamed pee!).
-    const baseGoal = blend(s.pourMix, (i) => i.steam, pureSteam),
+    let goal: RGB
+    if (c.aromaRealism) {
+      // Chroma-limited scatter tint of the air, easing back to warm pure steam.
+      const fp = fogParams(s.aromas, s.scent),
+        pour = fogParams(s.pourMix),
+        k = Math.max(fp.tintAmt, 0.5 * pour.tintAmt * (s.pourAge < 6 ? 1 : 0))
+      const aim: RGB = fp.tintAmt >= 0.5 * pour.tintAmt ? fp.tint : pour.tint
+      goal = [0, 1, 2].map((i) => pureSteam[i] + (aim[i] - pureSteam[i]) * k) as RGB
+    } else {
+      const baseGoal = blend(s.pourMix, (i) => i.steam, pureSteam)
       goal =
         s.aromas.pee && s.aromas.pee > 0.05
           ? blend(s.aromas, (i) => i.steam, baseGoal)
-          : baseGoal,
-      ease = 1 - Math.exp(-dt * 2)
+          : baseGoal
+    }
+    const ease = 1 - Math.exp(-dt * 2)
     for (let i = 0; i < 3; i++) this.tint[i] += (goal[i] - this.tint[i]) * ease
     this.material.setFloat('time', t).setVector3('tint', new V(...this.tint))
     this.mesh.subMeshes[0].indexCount = count * 6
