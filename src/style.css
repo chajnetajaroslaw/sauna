@@ -3008,12 +3008,14 @@ details.group[open] summary svg:last-child {
 .gagTitleWrap kbd {
   min-width: 24px;
   height: 22px;
-  padding: 0 6px;
+  padding: 0 7px;
   border-radius: 7px;
   display: inline-grid;
   place-items: center;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: #fff6e2;
   background: #ffffff1a;
   border: 1px solid #ffffff34;

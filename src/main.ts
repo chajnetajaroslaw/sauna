@@ -1612,7 +1612,7 @@ function contents(kind: string): [string, string] {
             ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
             ['Toggle puke (relieves nausea)', 'K'],
             ['Fart (toggleable)', 'J'],
-            ['Fight down gag warning', 'N'],
+            ['Fight down gag (QTE)', 'Space / LMB / N'],
             ['Radar / Sense mode (dirt & items)', 'T'],
             ['Breathe · hold and release on gold', 'B · Space'],
             ['Fire extinguisher (by cabin door)', 'E grab · Hold LMB spray'],
@@ -1881,7 +1881,7 @@ function refresh() {
     }
     if (sk.gag > 0)
       badges.push(
-        `<span class="vTag vWarn">Gagging · ${c.sicknessMode >= 2 ? 'door or N' : 'step out'}</span>`,
+        `<span class="vTag vWarn">Gagging · ${c.sicknessMode >= 2 ? 'Space / LMB or door' : 'step out'}</span>`,
       )
     else if (sk.nausea >= 0.3 && chip[sk.cause])
       badges.push(`<span class="vTag vWarn">${chip[sk.cause]}</span>`)
@@ -2672,6 +2672,7 @@ document.addEventListener('click', (e) => {
 })
 let smokeKeyDown = false,
   smokeKeyAt = 0,
+  gagSpaceConsumed = false,
   beerKeyDown = false,
   beerKeyAt = 0,
   beerOffKeyDown = false,
@@ -2792,6 +2793,13 @@ document.addEventListener('keydown', (e) => {
   view.keys.add(e.code)
   if (e.repeat) return
   if (view.hands.active) {
+    if (e.code === 'Space' && view.sickState().qte.active) {
+      e.preventDefault()
+      sound.start()
+      gagSpaceConsumed = true
+      view.fightGag()
+      return
+    }
     if (view.breathState().active && (e.code === 'Space' || e.code === 'KeyB')) {
       e.preventDefault()
       sound.start()
@@ -2936,6 +2944,10 @@ document.addEventListener('keyup', (e) => {
   view.keys.delete(e.code)
   if (e.code === 'KeyH') view.hands.holdDry(false)
   if (e.code === 'KeyR') view.hands.holdAir('spin', false)
+  if (e.code === 'Space' && gagSpaceConsumed) {
+    gagSpaceConsumed = false
+    return
+  }
   if (e.code === 'Space' && view.breathState().active) {
     view.breathUp()
     return
@@ -3357,7 +3369,7 @@ view.run(
             : !qte.active && qte.result === 'missed'
               ? 'Missed… losing it!'
               : qte.inZone
-                ? 'NOW · Tap N!'
+                ? 'NOW · Space / LMB!'
                 : 'Hold it down',
         )
         const badges: string[] = []
@@ -3371,7 +3383,7 @@ view.run(
             ? qte.result === 'saved'
               ? 'Next wave will be tighter · get fresh air'
               : 'Stepping outside or opening the door cancels it'
-            : 'Tap N (or click bar) in the glow · ignore to puke',
+            : 'Space or LMB in the glow · E for door · ignore to puke',
         )
       }
       // Fire extinguisher gauge HUD when held
@@ -3699,7 +3711,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="vomitHud" hidden><div class="vomitTrack"><div id="vomitFill"></div></div><span id="vomitHint"></span></div>
 <div id="gagHud" class="glass" hidden>
   <div class="gagHead">
-    <div class="gagTitleWrap"><kbd>N</kbd><strong id="gagTitle">Hold it down</strong></div>
+    <div class="gagTitleWrap"><kbd>Space / LMB</kbd><strong id="gagTitle">Hold it down</strong></div>
     <div id="gagBadges"></div>
   </div>
   <div class="gagTrack">
@@ -3707,7 +3719,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
     <div id="gagCursor"></div>
   </div>
   <div class="gagTimerTrack"><div id="gagTimerFill"></div></div>
-  <span id="gagSub">Tap N (or click bar) in the glow · ignore to puke</span>
+  <span id="gagSub">Space or LMB in the glow · E for door · ignore to puke</span>
 </div>
 <div id="extHud" hidden><div class="extTrack"><div id="extFill"></div></div><span id="extHint"></span></div>
 <div id="breathHud" class="glass" hidden>

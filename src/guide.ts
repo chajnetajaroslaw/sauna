@@ -131,7 +131,7 @@ export function evaluateExit(c: Config, s: Sauna, inp: GuideInput): ExitAdvice {
     return {
       level: 'exit-now',
       badge: 'STEP OUT NOW!',
-      reason: c.sicknessMode >= 2 ? 'Step outside or press N to fight nausea.' : 'Step outside for fresh air.',
+      reason: c.sicknessMode >= 2 ? 'Step outside or press Space / LMB to fight nausea.' : 'Step outside for fresh air.',
       urgent: true,
     }
   }

@@ -522,6 +522,7 @@ export function createView(
     peeRmb = false,
     rmbWipe = false,
     breathLmb = false,
+    gagLmb = false,
     snowLmb = false,
     waving = false,
     cleaning = false,
@@ -548,6 +549,7 @@ export function createView(
       hands.carrier.stop()
       if (breathLmb) breathing.pressUp()
       breathLmb = false
+      gagLmb = false
       if (waving) hands.holdAir('wave', false)
       waving = false
       cleaning = false
@@ -633,7 +635,30 @@ export function createView(
     drag = false
     finishDrawing()
   }
+  function triggerFightGag() {
+    if (c.sicknessMode < 2) return false
+    const hadGag = sick.gag > 0
+    const ok = sick.fightDown(c)
+    if (ok) {
+      sound.gulp()
+      toasts.push(
+        sick.gagStreak > 1
+          ? `Swallowed it down! (×${sick.gagStreak} · next is harder)`
+          : 'Swallowed it down!',
+      )
+    } else if (hadGag) {
+      sound.retch()
+      toasts.push('Missed it… losing the fight!')
+    }
+    return ok
+  }
   canvas.onpointerdown = (e) => {
+    if (e.button === 0 && hands.active && sick.qteSnapshot().active) {
+      gagLmb = true
+      sound.start()
+      triggerFightGag()
+      return
+    }
     if (e.button === 0 && hands.active && breathing.active) {
       breathLmb = true
       if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId)
@@ -907,6 +932,10 @@ export function createView(
     look(-x * sens, -y * sens)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 0 && gagLmb) {
+      gagLmb = false
+      return
+    }
     if (e.button === 0 && snowLmb) {
       hands.carrier.stop()
       drag = snowLmb = false
@@ -1025,7 +1054,7 @@ export function createView(
     drag = false
     zoomRmb = false
     if (breathLmb) breathing.pressUp()
-    breathLmb = cleaning = waving = false
+    breathLmb = gagLmb = cleaning = waving = false
     hands.cancelAir()
     endRmbWipe()
     if (smokeLmb) {
@@ -1074,7 +1103,7 @@ export function createView(
     drag = false
     zoomRmb = false
     if (breathLmb) breathing.pressUp()
-    breathLmb = cleaning = waving = false
+    breathLmb = gagLmb = cleaning = waving = false
     hands.cancelAir()
     endRmbWipe()
     keys.clear()
@@ -2118,23 +2147,9 @@ export function createView(
     takeToasts() {
       return toasts.splice(0)
     },
-    /** Press N (or tap the QTE bar) while retching to swallow it down on the sweet spot. */
+    /** Press Space / LMB / N while retching to swallow it down on the sweet spot. */
     fightGag() {
-      if (c.sicknessMode < 2) return false
-      const hadGag = sick.gag > 0
-      const ok = sick.fightDown(c)
-      if (ok) {
-        sound.gulp()
-        toasts.push(
-          sick.gagStreak > 1
-            ? `Swallowed it down! (×${sick.gagStreak} · next is harder)`
-            : 'Swallowed it down!',
-        )
-      } else if (hadGag) {
-        sound.retch()
-        toasts.push('Missed it… losing the fight!')
-      }
-      return ok
+      return triggerFightGag()
     },
     setPee(on: boolean) {
       if (!c.peeEnabled) {
