@@ -1,5 +1,42 @@
 import type { Config, Sauna } from './model'
 import { sky } from './model'
+
+const SAMPLE_FILES = {
+  pissStart: 'sounds/piss_start.mp3',
+  pissLoop: 'sounds/piss_loop.mp3',
+  pissEnd: 'sounds/piss_end.mp3',
+  zipperDown: 'sounds/piss_zipper_down.mp3',
+  zipperUp: 'sounds/piss_zipper_up.mp3',
+  cough: 'sounds/coughs.mp3',
+  vomitStart: 'sounds/vomit_start.mp3',
+  vomitLoop: 'sounds/vomit_loop.mp3',
+  vomitEnd: 'sounds/vomit_end.mp3',
+  tapSplash: 'sounds/tap_splash.mp3',
+  glassBreak: 'sounds/glass_break.mp3',
+  fart1: 'sounds/fart1.mp3',
+  fart2: 'sounds/fart2.mp3',
+  fart3: 'sounds/fart3.mp3',
+  fart4: 'sounds/fart4.mp3',
+} as const
+
+const FART_IDS: readonly SampleId[] = ['fart1', 'fart2', 'fart3', 'fart4']
+
+type SampleId = keyof typeof SAMPLE_FILES
+
+type LoopStream = {
+  gain: GainNode
+  startSrc?: AudioBufferSourceNode
+  startGain?: GainNode
+  loopSrc?: AudioBufferSourceNode
+  loopGain?: GainNode
+  loopStartAt: number
+}
+
+const SAMPLE_BASE =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+  './'
+
 export const tracks = [
   {
     name: 'Still Water',
@@ -53,6 +90,238 @@ export class Sound {
   peeTick = 0
   next = 0
   muted = false
+  private rawSamples: Partial<Record<SampleId, Promise<ArrayBuffer | null>>> = {}
+  private samplePromises: Partial<Record<SampleId, Promise<AudioBuffer | null>>> = {}
+  private samples: Partial<Record<SampleId, AudioBuffer | null>> = {}
+  private peeStream?: LoopStream
+  private peePlaying = false
+  private vomitStream?: LoopStream
+  private vomitPlaying = false
+  private tapStream?: { src: AudioBufferSourceNode; gain: GainNode }
+  private tapPlaying = false
+  private coughUntil = 0
+  private lastFart = -1
+
+  constructor() {
+    this.prefetchSamples()
+  }
+
+  private prefetchSamples() {
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return
+    for (const [id, rel] of Object.entries(SAMPLE_FILES) as [SampleId, string][]) {
+      if (this.rawSamples[id]) continue
+      this.rawSamples[id] = fetch(`${SAMPLE_BASE}${rel}`)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .catch(() => null)
+    }
+  }
+
+  private decodeSamples() {
+    const a = this.ctx
+    if (!a) return
+    this.prefetchSamples()
+    for (const id of Object.keys(SAMPLE_FILES) as SampleId[]) {
+      if (this.samplePromises[id]) continue
+      const raw = this.rawSamples[id]
+      if (!raw) continue
+      this.samplePromises[id] = raw
+        .then((buf) => (buf ? a.decodeAudioData(buf.slice(0)) : null))
+        .then((decoded) => {
+          this.samples[id] = decoded
+          return decoded
+        })
+        .catch(() => {
+          this.samples[id] = null
+          return null
+        })
+    }
+  }
+
+  private playBuffer(
+    buf: AudioBuffer,
+    gain = 1,
+    rate = 1,
+    offset = 0,
+    maxDur?: number,
+  ) {
+    if (!this.ctx) return
+    const a = this.ctx
+    const now = a.currentTime + offset
+    const src = a.createBufferSource()
+    const g = a.createGain()
+    src.buffer = buf
+    src.playbackRate.value = rate
+    g.gain.setValueAtTime(gain, now)
+    if (maxDur !== undefined && maxDur < buf.duration / rate) {
+      const fade = Math.min(0.08, maxDur * 0.25)
+      g.gain.setValueAtTime(gain, now + Math.max(0, maxDur - fade))
+      g.gain.exponentialRampToValueAtTime(0.0001, now + maxDur)
+      src.connect(g).connect(this.amb)
+      src.start(now)
+      src.stop(now + maxDur + 0.01)
+    } else {
+      src.connect(g).connect(this.amb)
+      src.start(now)
+    }
+  }
+
+  private playSample(
+    id: SampleId,
+    gain = 1,
+    rate = 1,
+    maxDur?: number,
+    fallback?: () => void,
+  ) {
+    if (!this.ctx) return
+    const ready = this.samples[id]
+    if (ready) {
+      this.playBuffer(ready, gain, rate, 0, maxDur)
+      return
+    }
+    if (ready === null) {
+      fallback?.()
+      return
+    }
+    const p = this.samplePromises[id]
+    if (!p) {
+      fallback?.()
+      return
+    }
+    const requestedAt = this.ctx.currentTime
+    void p.then((buf) => {
+      if (!this.ctx) return
+      if (buf && this.ctx.currentTime - requestedAt < 0.35) {
+        this.playBuffer(buf, gain, rate, 0, maxDur)
+      } else if (!buf) {
+        fallback?.()
+      }
+    })
+  }
+
+  private startLoopStream(
+    startId: SampleId,
+    loopId: SampleId,
+    initialGain: number,
+  ): LoopStream | undefined {
+    const a = this.ctx
+    if (!a) return undefined
+    const startBuf = this.samples[startId]
+    const loopBuf = this.samples[loopId]
+    if (!startBuf && !loopBuf) return undefined
+
+    const now = a.currentTime
+    const gain = a.createGain()
+    gain.gain.setValueAtTime(0.0001, now)
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, initialGain), now + 0.025)
+    gain.connect(this.amb)
+
+    const stream: LoopStream = { gain, loopStartAt: now }
+
+    if (startBuf) {
+      const startSrc = a.createBufferSource()
+      const startGain = a.createGain()
+      startSrc.buffer = startBuf
+      startGain.gain.setValueAtTime(1, now)
+      startSrc.connect(startGain).connect(gain)
+
+      const xfade = Math.min(0.06, startBuf.duration * 0.15)
+      const loopAt = now + Math.max(0.01, startBuf.duration - xfade)
+      stream.startSrc = startSrc
+      stream.startGain = startGain
+      stream.loopStartAt = loopAt
+
+      if (loopBuf) {
+        startGain.gain.setValueAtTime(1, loopAt)
+        startGain.gain.linearRampToValueAtTime(0.0001, loopAt + xfade)
+        startSrc.stop(loopAt + xfade + 0.015)
+
+        const loopSrc = a.createBufferSource()
+        const loopGain = a.createGain()
+        const inset = Math.min(0.04, loopBuf.duration * 0.1)
+        loopSrc.buffer = loopBuf
+        loopSrc.loop = true
+        loopSrc.loopStart = inset
+        loopSrc.loopEnd = Math.max(inset + 0.05, loopBuf.duration - inset)
+        loopGain.gain.setValueAtTime(0.0001, now)
+        loopGain.gain.setValueAtTime(0.0001, loopAt)
+        loopGain.gain.linearRampToValueAtTime(1, loopAt + xfade)
+        loopSrc.connect(loopGain).connect(gain)
+        loopSrc.start(loopAt, inset)
+        stream.loopSrc = loopSrc
+        stream.loopGain = loopGain
+      }
+      startSrc.start(now)
+    } else if (loopBuf) {
+      const loopSrc = a.createBufferSource()
+      const loopGain = a.createGain()
+      const inset = Math.min(0.04, loopBuf.duration * 0.1)
+      loopSrc.buffer = loopBuf
+      loopSrc.loop = true
+      loopSrc.loopStart = inset
+      loopSrc.loopEnd = Math.max(inset + 0.05, loopBuf.duration - inset)
+      loopGain.gain.setValueAtTime(1, now)
+      loopSrc.connect(loopGain).connect(gain)
+      loopSrc.start(now, inset)
+      stream.loopSrc = loopSrc
+      stream.loopGain = loopGain
+    }
+    return stream
+  }
+
+  private stopLoopStream(stream: LoopStream | undefined, fade = 0.055) {
+    if (!stream || !this.ctx) return
+    const now = this.ctx.currentTime
+    const cur = Math.max(0.0001, stream.gain.gain.value)
+    stream.gain.gain.cancelScheduledValues(now)
+    stream.gain.gain.setValueAtTime(cur, now)
+    stream.gain.gain.exponentialRampToValueAtTime(0.0001, now + fade)
+    try {
+      stream.startSrc?.stop(now + fade + 0.015)
+    } catch {}
+    if (stream.loopSrc) {
+      if (now + fade < stream.loopStartAt) {
+        try {
+          stream.loopGain?.disconnect()
+          stream.loopSrc.stop(stream.loopStartAt)
+        } catch {}
+      } else {
+        try {
+          stream.loopSrc.stop(now + fade + 0.015)
+        } catch {}
+      }
+    }
+  }
+
+  private stopTapLoop(fade = 0.07) {
+    if (!this.tapStream || !this.ctx) {
+      this.tapStream = undefined
+      this.tapPlaying = false
+      return
+    }
+    const { src, gain } = this.tapStream
+    this.tapStream = undefined
+    this.tapPlaying = false
+    const now = this.ctx.currentTime
+    const cur = Math.max(0.0001, gain.gain.value)
+    gain.gain.cancelScheduledValues(now)
+    gain.gain.setValueAtTime(cur, now)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + fade)
+    try {
+      src.stop(now + fade + 0.015)
+    } catch {}
+  }
+
+  /** Silence continuous sample streams immediately (e.g. on scene reset). */
+  stopStreams() {
+    this.stopLoopStream(this.peeStream, 0.04)
+    this.peeStream = undefined
+    this.peePlaying = false
+    this.stopLoopStream(this.vomitStream, 0.04)
+    this.vomitStream = undefined
+    this.vomitPlaying = false
+    this.stopTapLoop(0.04)
+  }
+
   start() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') void this.ctx.resume()
@@ -143,6 +412,7 @@ export class Sound {
     this.extGain.gain.value = 0
     extSrc.connect(this.extFilter).connect(this.extGain).connect(this.amb)
     extSrc.start()
+    this.decodeSamples()
   }
   /** Pressurized CO2/foam rush while spraying the fire extinguisher. */
   updateExtinguisher(active: boolean, charge: number) {
@@ -278,14 +548,14 @@ export class Sound {
         this.burst(520, 0.27, 0.54, t)
         this.tone(169, 0.192, 0.15, t, false, 0.007, 75)
       }
-    if (key === 'pour' || key === 'refill') {
-      const d = key === 'pour' ? 0.76 : 0
-      for (let i = 0; i < (d ? 19 : 36); i++) {
+    if (key === 'pour') {
+      const d = 0.76
+      for (let i = 0; i < 19; i++) {
         const hz = 410 + Math.random() * 770
         this.tone(hz, 0.093, 0.017, d + i * 0.039, false, 0.015, hz * 1.67)
         this.burst(1630, 0.17, 0.075, d + i * 0.04)
       }
-      if (d && s.stones > 100)
+      if (s.stones > 100)
         this.burst(
           3780,
           3.98,
@@ -294,6 +564,60 @@ export class Sound {
           0.37,
         )
     }
+    if (key === 'refill') {
+      if (s.refillLeft > 0) {
+        // Continuous tap stream is driven in update() while s.refillLeft > 0.
+        if (this.samples.tapSplash === null) {
+          for (let i = 0; i < 36; i++) {
+            const hz = 410 + Math.random() * 770
+            this.tone(hz, 0.093, 0.017, i * 0.039, false, 0.015, hz * 1.67)
+            this.burst(1630, 0.17, 0.075, i * 0.04)
+          }
+        }
+      } else {
+        this.tapSplash(0.75, 0.85)
+      }
+    }
+  }
+  /** Play a random fart clip (never repeating the exact same one back-to-back). */
+  fart() {
+    this.start()
+    if (!this.ctx) return
+    let idx = Math.floor(Math.random() * FART_IDS.length)
+    if (FART_IDS.length > 1 && idx === this.lastFart)
+      idx = (idx + 1 + Math.floor(Math.random() * (FART_IDS.length - 1))) % FART_IDS.length
+    this.lastFart = idx
+    const rate = 0.94 + Math.random() * 0.14
+    this.playSample(FART_IDS[idx], 0.8, rate, undefined, () => {
+      this.tone(86, 0.32, 0.09, 0, false, 0.015, 52)
+      this.burst(340, 0.28, 0.28, 0.01, 0.02)
+    })
+  }
+  /** Short tap / water splash (rinsing towel under tap or pouring melted water). */
+  tapSplash(vol = 0.72, maxDur?: number) {
+    this.start()
+    if (!this.ctx) return
+    this.playSample('tapSplash', vol, 0.96 + Math.random() * 0.08, maxDur, () => {
+      this.burst(1250, 0.45, 0.2)
+    })
+  }
+  /** Glass bottle shattering on impact (sample with synthesized fallback). */
+  glassBreak(vol = 0.86) {
+    this.start()
+    if (!this.ctx) return
+    this.playSample('glassBreak', vol, 0.94 + Math.random() * 0.14, undefined, () => {
+      this.burst(4100, 0.51, 0.59)
+      for (let i = 0; i < 8; i++)
+        this.tone(
+          1380 + Math.random() * 2400,
+          0.22,
+          0.046,
+          0.032 * i,
+          false,
+          0.002,
+          920 + Math.random() * 1100,
+        )
+    })
   }
   cigLight() {
     this.start()
@@ -337,14 +661,22 @@ export class Sound {
   }
   cigCough(heavy = false) {
     this.start()
-    // Visceral throat cough bark + airy hack (+ slight wheeze if heavy).
-    const pitch = 135 + Math.random() * 28
-    this.burst(590 + Math.random() * 140, 0.26, heavy ? 0.56 : 0.42, 0, 0.008)
-    this.burst(1850 + Math.random() * 350, 0.19, heavy ? 0.28 : 0.2, 0.012, 0.006)
-    this.tone(pitch, 0.17, heavy ? 0.095 : 0.07, 0, false, 0.008, pitch * 0.55)
-    if (heavy) {
-      this.tone(1480, 0.42, 0.016, 0.18, false, 0.1, 1140)
-    }
+    if (!this.ctx) return
+    const now = this.ctx.currentTime
+    if (now < this.coughUntil) return
+    const rate = heavy ? 0.9 + Math.random() * 0.08 : 0.96 + Math.random() * 0.1
+    const buf = this.samples.cough
+    const dur = buf ? buf.duration / rate : 0.73
+    this.coughUntil = now + dur * 0.72
+    this.playSample('cough', heavy ? 0.85 : 0.65, rate, undefined, () => {
+      const pitch = 135 + Math.random() * 28
+      this.burst(590 + Math.random() * 140, 0.26, heavy ? 0.56 : 0.42, 0, 0.008)
+      this.burst(1850 + Math.random() * 350, 0.19, heavy ? 0.28 : 0.2, 0.012, 0.006)
+      this.tone(pitch, 0.17, heavy ? 0.095 : 0.07, 0, false, 0.008, pitch * 0.55)
+      if (heavy) {
+        this.tone(1480, 0.42, 0.016, 0.18, false, 0.1, 1140)
+      }
+    })
   }
   /** Continuous-feeling rubbing on glass: call every ~0.1 s while wiping. */
   wipe(speed = 0.5, wet = 0.5) {
@@ -401,18 +733,37 @@ export class Sound {
     this.burst(4900, 0.44, 0.27, 0, 0.015)
     this.burst(2400, 0.32, 0.14, 0.04, 0.02)
   }
+  /** Continuous vomit stream: vomit_start -> vomit_loop -> vomit_end. */
+  updateVomit(active: boolean) {
+    if (!this.ctx) return
+    if (active) {
+      if (!this.vomitPlaying) {
+        this.vomitPlaying = true
+        this.stopLoopStream(this.vomitStream, 0.03)
+        this.vomitStream = this.startLoopStream('vomitStart', 'vomitLoop', 0.8)
+      } else if (!this.vomitStream && (this.samples.vomitStart || this.samples.vomitLoop)) {
+        this.vomitStream = this.startLoopStream('vomitStart', 'vomitLoop', 0.8)
+      }
+    } else if (this.vomitPlaying) {
+      this.vomitPlaying = false
+      this.stopLoopStream(this.vomitStream, 0.06)
+      this.vomitStream = undefined
+      this.playSample('vomitEnd', 0.8)
+    }
+  }
   zipper(open: boolean) {
     this.start()
     if (!this.ctx) return
-    // Crisp metallic zipper teeth sweep: rising pitch on unzip, descending on zip up.
-    const steps = 11
-    for (let i = 0; i < steps; i++) {
-      const u = i / (steps - 1)
-      const f = open ? 1550 + u * 2650 : 4100 - u * 2450
-      const delay = i * 0.017
-      this.burst(f, 0.022, 0.14 + 0.05 * Math.sin(u * Math.PI), delay, 0.002)
-      this.tone(f * 0.48, 0.018, 0.018, delay, false, 0.002, f * 0.56)
-    }
+    this.playSample(open ? 'zipperDown' : 'zipperUp', 0.78, 1, undefined, () => {
+      const steps = 11
+      for (let i = 0; i < steps; i++) {
+        const u = i / (steps - 1)
+        const f = open ? 1550 + u * 2650 : 4100 - u * 2450
+        const delay = i * 0.017
+        this.burst(f, 0.022, 0.14 + 0.05 * Math.sin(u * Math.PI), delay, 0.002)
+        this.tone(f * 0.48, 0.018, 0.018, delay, false, 0.002, f * 0.56)
+      }
+    })
   }
   updatePee(
     active: boolean,
@@ -425,34 +776,60 @@ export class Sound {
     if (!this.ctx || !this.peeGain || !this.peeSizzle) return
     const now = this.ctx.currentTime
     if (!active || pressure < 0.04) {
+      if (this.peePlaying) {
+        this.peePlaying = false
+        this.stopLoopStream(this.peeStream, 0.055)
+        this.peeStream = undefined
+        this.playSample('pissEnd', 0.82)
+      }
       this.peeGain.gain.setTargetAtTime(0, now, 0.05)
       this.peeSizzle.gain.setTargetAtTime(0, now, 0.08)
       return
     }
+    const boostGain = boost ? 1.18 : 1
+    const sampleVol = (0.58 + 0.48 * Math.min(1.3, pressure)) * boostGain
+    if (!this.peePlaying) {
+      this.peePlaying = true
+      this.stopLoopStream(this.peeStream, 0.03)
+      this.peeStream = this.startLoopStream('pissStart', 'pissLoop', sampleVol)
+    } else if (!this.peeStream && (this.samples.pissStart || this.samples.pissLoop)) {
+      this.peeStream = this.startLoopStream('pissStart', 'pissLoop', sampleVol)
+    }
+
+    const usingSamples = !!this.peeStream
+    if (this.peeStream) {
+      this.peeStream.gain.gain.setTargetAtTime(sampleVol, now, 0.04)
+      if (this.peeStream.loopSrc && now >= this.peeStream.loopStartAt) {
+        const rate = 0.94 + 0.12 * Math.min(1.3, pressure) + (boost ? 0.07 : 0)
+        this.peeStream.loopSrc.playbackRate.setTargetAtTime(rate, now, 0.06)
+      }
+    }
+
     const freqMap: Record<string, number> = {
       snow: 2450,
       stones: 3150,
       tubStove: 3050,
       water: 1350,
       bucket: 1080,
+      snowPot: 1180,
       wood: 1550,
       ground: 1900,
     }
     const baseFreq = freqMap[surface] ?? 1750
     const pitch = baseFreq * (0.8 + 0.38 * pressure) * (boost ? 1.18 : 1)
     this.peeFilter.frequency.setTargetAtTime(pitch, now, 0.04)
-    const boostGain = boost ? 1.25 : 1
-    const vol =
+    const fallbackVol =
       (surface === 'snow'
         ? 0.21
-        : surface === 'water' || surface === 'bucket'
+        : surface === 'water' || surface === 'bucket' || surface === 'snowPot'
           ? 0.28
           : surface === 'stones'
             ? 0.29
             : 0.22) *
       (0.35 + 0.85 * pressure) *
-      boostGain
-    this.peeGain.gain.setTargetAtTime(vol, now, 0.04)
+      (boost ? 1.25 : 1)
+    // Keep synthetic bed silent once real pee samples are playing; keep stone sizzle & subtle surface hits.
+    this.peeGain.gain.setTargetAtTime(usingSamples ? 0 : fallbackVol, now, 0.04)
     const sizzleVol =
       surface === 'stones' && stoneHeat > 0.05
         ? Math.min(0.68, 0.24 + stoneHeat * 0.44) * (0.4 + 0.75 * pressure)
@@ -461,14 +838,15 @@ export class Sound {
           : 0
     this.peeSizzle.gain.setTargetAtTime(sizzleVol, now, 0.05)
 
-    // Punchy fluid droplet/splatter/sizzle micro-textures for rich tactile feel.
+    // Subtle surface impact accents (water splashes / hot stone crackles) layered gently with the stream.
     this.peeTick -= dt
     if (this.peeTick <= 0) {
       this.peeTick = 0.032 + Math.random() * 0.042
-      if (surface === 'water' || surface === 'bucket') {
-        const hz = 480 + Math.random() * 760 + (surface === 'bucket' ? 160 : 0)
-        this.tone(hz, 0.075, 0.028 * pressure, 0, false, 0.006, hz * 1.55)
-        this.burst(1250 + Math.random() * 550, 0.06, 0.075 * pressure, 0, 0.005)
+      const texScale = usingSamples ? 0.45 : 1
+      if (surface === 'water' || surface === 'bucket' || surface === 'snowPot') {
+        const hz = 480 + Math.random() * 760 + (surface === 'bucket' ? 160 : surface === 'snowPot' ? 240 : 0)
+        this.tone(hz, 0.075, 0.028 * pressure * texScale, 0, false, 0.006, hz * 1.55)
+        this.burst(1250 + Math.random() * 550, 0.06, 0.075 * pressure * texScale, 0, 0.005)
       } else if (surface === 'stones' && stoneHeat > 0.08) {
         this.burst(
           3500 + Math.random() * 1700,
@@ -477,7 +855,7 @@ export class Sound {
           0,
           0.01,
         )
-      } else if (surface === 'snow') {
+      } else if (!usingSamples && surface === 'snow') {
         this.burst(
           2500 + Math.random() * 1100,
           0.085,
@@ -485,7 +863,7 @@ export class Sound {
           0,
           0.006,
         )
-      } else if (surface === 'wood' || surface === 'ground') {
+      } else if (!usingSamples && (surface === 'wood' || surface === 'ground')) {
         this.burst(
           1350 + Math.random() * 650,
           0.065,
@@ -529,17 +907,32 @@ export class Sound {
       ],
     ] as const)
       gain.gain.setTargetAtTime(level, now, 0.095)
+    const tapOn = !s.paused && s.refillLeft > 0
+    if (tapOn) {
+      const tapBuf = this.samples.tapSplash
+      if (!this.tapPlaying && tapBuf) {
+        this.tapPlaying = true
+        const src = a.createBufferSource()
+        const gain = a.createGain()
+        const inset = Math.min(0.04, tapBuf.duration * 0.1)
+        src.buffer = tapBuf
+        src.loop = true
+        src.loopStart = inset
+        src.loopEnd = Math.max(inset + 0.05, tapBuf.duration - inset)
+        gain.gain.setValueAtTime(0.0001, now)
+        gain.gain.linearRampToValueAtTime(0.75, now + 0.035)
+        src.connect(gain).connect(this.amb)
+        src.start(now, inset)
+        this.tapStream = { src, gain }
+      }
+    } else if (this.tapPlaying) {
+      this.stopTapLoop(0.08)
+    }
     if (!s.paused) {
       this.cough -= dt
       if (c.sicknessMode === 0 && s.distress > 0.31 && this.cough <= 0) {
         this.cough = 4.2 - 2.6 * s.distress
-        for (const offset of [0, 0.28]) {
-          this.burst(580, 0.31, 0.52, offset)
-          this.burst(1770, 0.21, 0.23, offset + 0.014)
-          this.tone(138, 0.19, 0.075, offset, false, 0.012, 81)
-        }
-        if (s.distress > 0.65)
-          this.tone(1530, 1.52, 0.019, 0.36, false, 0.34, 1230)
+        this.cigCough(s.distress > 0.65)
       }
       if (s.outdoors && sky(c).weather === 3 && Math.random() < dt * 14)
         this.burst(3540, 0.077, 0.056)

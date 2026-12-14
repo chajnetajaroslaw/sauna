@@ -233,7 +233,8 @@ export function createHands(
   paintSnow?: (x: number, z: number, power?: number, radius?: number) => void,
   stains?: Stains,
   fire?: FireMap,
-  markSnow = (_x: number, _z: number) => {},
+  markSnow: (x: number, z: number) => number | void = () => 0,
+  peekSnowPee: (x: number, z: number) => number = () => 0,
 ) {
   const {
     grip,
@@ -1586,7 +1587,13 @@ export function createHands(
           holding = ''
           sound.burst(580, 0.16, 0.19)
           if (s.stones > 100) {
-            announce(scent ? scent + ' · fragrant steam' : 'Snow melting into steam')
+            announce(
+              pot.balls[slot]?.mix.pee
+                ? scent + ' · foul yellow steam!'
+                : scent
+                  ? scent + ' · fragrant steam'
+                  : 'Snow melting into steam',
+            )
           } else announce('Snowball on stones · heat above 100°C for steam')
         }, 2.25)
       }
@@ -1641,8 +1648,15 @@ export function createHands(
         }
       } else {
         const p = cover >= 0.15 && carrier.snowTarget()
-        if (p) return offer('Scoop · hold LMB and sweep or tap E · ' + pct(pot.volume / pot.capacity),
-          () => carrier.scoop(p, 150))
+        if (p) {
+          const yellow = peekSnowPee(p.x, p.z) > 0.08
+          return offer(
+            (yellow ? 'Scoop yellow snow' : 'Scoop') +
+              ' · hold LMB and sweep or tap E · ' +
+              pct(pot.volume / pot.capacity),
+            () => carrier.scoop(p, 150),
+          )
+        }
       }
       if (!s.outdoors)
         return selected ?? offer(
@@ -2237,7 +2251,7 @@ export function createHands(
     if (holding === 'towel' && towelSoil > 0) {
       add(bx + .186, 1.23, bz + .051, .32, 'Rinse towel under tap', () => {
         towelSoil = 0
-        sound.burst(1250, .45, .2)
+        sound.tapSplash(0.7, 0.65)
         announce('Towel rinsed')
       })
     } else if (bottle) {
@@ -2401,7 +2415,6 @@ export function createHands(
     if (canSpill()) return 'Spill beer'
     if (s.bathing) return holding ? 'Step out of tub' : ''
     if (getSeat() >= 0 && (meal || holding === 'beer')) return 'Stand up'
-    if (holding === 'beer') return 'Put it down'
     if (!holding || holding === 'log') {
       const option = target()?.alt
       if (option) return option
@@ -2463,10 +2476,6 @@ export function createHands(
       // A tap pours a short splash; holding R (beerSpill) keeps pouring.
       beerSpilling = true
       beerSpillTap = Math.max(beerSpillTap, 0.45)
-      return
-    }
-    if (action === 'Put it down') {
-      putBeerDown()
       return
     }
     const hit = target()
@@ -2856,99 +2865,208 @@ export function createHands(
       return { y: 0.397, outside: false, kind: 'step' }
     return { y: 0, outside: false, kind: 'floor' }
   }
-  function beerSpot(aimed: boolean) {
+  type Spot = { x: number; y: number; z: number; yaw: number; outdoors: boolean }
+  function spotAt(x: number, z: number): Spot {
+    const surf = surfaceAt(x, z)
+    return { x, y: surf.y + 0.095, z, yaw: cam.rotation.y, outdoors: surf.outside }
+  }
+  function clearSpot(p: Spot) {
+    const { w, rear, sx, sz, bx, bz } = dimensions(c)
+    const surf = surfaceAt(p.x, p.z)
+    if (p.outdoors !== s.outdoors || surf.kind === 'lake' || surf.kind === 'tub') return false
+    if (!p.outdoors && (Math.abs(p.x) > w - 0.07 || p.z < rear + 0.07 || p.z > 1.93 ||
+        (Math.abs(p.x - sx) < .57 && Math.abs(p.z - sz) < .56) ||
+        Math.hypot(p.x - bx, p.z - bz) < .29)) return false
+    if (p.outdoors) {
+      const { table, stove, stack, stump } = yard(c.level)
+      if (
+        (Math.abs(p.x - stove.x) < 0.44 && Math.abs(p.z - stove.z) < 0.46) || // hot tub stove
+        (Math.abs(p.x - stack.x) < 1.15 && Math.abs(p.z - stack.z) < 0.52) || // outdoor woodpile
+        (chop.billet && Math.hypot(p.x - stump.x, p.z - stump.z) < 0.3) // occupied chopping stump
+      )
+        return false
+      if (surf.kind === 'table') {
+        const dx = p.x - table.x,
+          dz = p.z - table.z
+        if (
+          (Math.abs(dx + 0.59) < 0.175 && Math.abs(dz - 0.18) < 0.13) || // first-aid kit
+          (Math.abs(dx - 0.025) < 0.415 && Math.abs(dz - 0.17) < 0.185) || // cutting board
+          Math.hypot(dx - 0.59, dz + 0.11) < 0.16 || // lantern
+          Math.hypot(dx + 0.36, dz + 0.07) < 0.08 // table beer bottle
+        )
+          return false
+      }
+    }
+    return !s.placedBeers.some(b => Math.abs(b.y - p.y) < .3 && Math.hypot(b.x - p.x, b.z - p.z) < .09)
+  }
+  /** Safe short-press spot: tub rim when soaking, bench beside you when seated, or safely at your feet. */
+  function safeFootSpot(hand: 'left' | 'right'): Spot | undefined {
     const { seats } = dimensions(c)
     const { tub } = yard(c.level)
     const eye = cam.position
     const dir = cam.getDirection(V.Forward())
-    let px = eye.x,
-      pz = eye.z,
-      py = 0,
-      isOutside = s.outdoors
-    const seat = getSeat()
+    const flat = new V(dir.x, 0, dir.z)
+    if (flat.length() < 0.01) flat.set(0, 0, 1)
+    else flat.normalize()
+    const right = new V(flat.z, 0, -flat.x)
+    const side = hand === 'left' ? -1 : 1
     if (s.bathing) {
-      // Set gently on the wooden hot tub rim right in front of you.
-      const flat = new V(dir.x, 0, dir.z)
-      if (flat.length() < 0.01) flat.set(0, 0, 1)
-      else flat.normalize()
-      px = tub.x + flat.x * 1.01
-      pz = tub.z + flat.z * 1.01
-      py = 1.02
-      isOutside = true
-    } else if (!aimed && seat >= 0 && seats[seat]) {
-      // Set neatly on the bench beside you.
+      const a0 = Math.atan2(flat.z, flat.x)
+      for (const da of [0, 0.24, -0.24, 0.48, -0.48, 0.78, -0.78, 1.15, -1.15, 1.6, -1.6, 2.2, -2.2, Math.PI]) {
+        const cand: Spot = {
+          x: tub.x + Math.cos(a0 + da) * 1.01,
+          y: 1.02 + 0.095,
+          z: tub.z + Math.sin(a0 + da) * 1.01,
+          yaw: cam.rotation.y,
+          outdoors: true,
+        }
+        if (clearSpot(cand)) return cand
+      }
+      return undefined
+    }
+    const seat = getSeat()
+    if (seat >= 0 && seats[seat]) {
       const q = seats[seat]
-      const right = new V(Math.cos(q.yaw), 0, -Math.sin(q.yaw))
-      px = q.x + right.x * 0.3
-      pz = q.z + right.z * 0.3
-      py = q.height
-      isOutside = false
-    } else {
-      // Prefer an aimed horizontal surface within reach, otherwise 0.78m ahead.
-      let found = false
-      const planes = s.outdoors
-        ? [1.02, 0.8735, 0.57, 0]
-        : [0.872, 0.79, 0.397, 0]
-      if (dir.y < -0.05) {
-        for (const h of planes) {
-          const dist = (h - eye.y) / dir.y
-          if (dist < 0.35 || dist > 1.95) continue
-          const hx = eye.x + dir.x * dist
-          const hz = eye.z + dir.z * dist
+      const sRight = new V(Math.cos(q.yaw), 0, -Math.sin(q.yaw))
+      const sFwd = new V(Math.sin(q.yaw), 0, Math.cos(q.yaw))
+      const seatOffsets: [number, number][] = [
+        [0, side * 0.3],
+        [0, -side * 0.3],
+        [0, side * 0.44],
+        [0, -side * 0.44],
+        [0.34, 0],
+        [0.34, side * 0.14],
+        [0.34, -side * 0.14],
+        [0.46, 0],
+      ]
+      for (const [f, r] of seatOffsets) {
+        const cand = spotAt(q.x + sFwd.x * f + sRight.x * r, q.z + sFwd.z * f + sRight.z * r)
+        if (clearSpot(cand)) return cand
+      }
+      return undefined
+    }
+    const baseY = surfaceAt(eye.x, eye.z).y
+    const offsets: [number, number][] = [
+      [0.24, side * 0.08],
+      [0.24, -side * 0.08],
+      [0.14, 0],
+      [0, 0],
+      [0.34, 0],
+      [0.32, side * 0.16],
+      [0.32, -side * 0.16],
+      [0.14, side * 0.22],
+      [0.14, -side * 0.22],
+      [-0.14, side * 0.22],
+      [-0.14, -side * 0.22],
+      [-0.24, 0],
+      [0.44, 0],
+      [0.42, side * 0.22],
+      [0.42, -side * 0.22],
+    ]
+    let fallback: Spot | undefined
+    for (const [f, r] of offsets) {
+      const px = eye.x + flat.x * f + right.x * r
+      const pz = eye.z + flat.z * f + right.z * r
+      const surf = surfaceAt(px, pz)
+      const cand: Spot = { x: px, y: surf.y + 0.095, z: pz, yaw: cam.rotation.y, outdoors: surf.outside }
+      if (!clearSpot(cand)) continue
+      if (Math.abs(surf.y - baseY) < 0.25) return cand
+      fallback ??= cand
+    }
+    return fallback
+  }
+  /** Precise raycasted spot under the crosshair for hold-G ghost placement. */
+  function aimedBeerSpot(): Spot {
+    const { tub } = yard(c.level)
+    const eye = cam.position
+    const dir = cam.getDirection(V.Forward())
+    const flat = new V(dir.x, 0, dir.z)
+    if (flat.length() < 0.01) flat.set(0, 0, 1)
+    else flat.normalize()
+    if (s.bathing) {
+      return {
+        x: tub.x + flat.x * 1.01,
+        y: 1.02 + 0.095,
+        z: tub.z + flat.z * 1.01,
+        yaw: cam.rotation.y,
+        outdoors: true,
+      }
+    }
+    let bestDist = Infinity
+    let best: Spot | undefined
+    const minDist = 0.28, maxDist = 2.35
+    if (dir.y < -0.02) {
+      const planes: [number, SurfaceKind][] = s.outdoors
+        ? [
+            [1.02, 'rim'],
+            [0.8735, 'table'],
+            [0.57, 'stump'],
+            [0, 'porch'],
+          ]
+        : [
+            [0.872, 'shelf'],
+            [0.79, 'bench'],
+            [0.397, 'step'],
+            [0, 'floor'],
+          ]
+      for (const [h, kind] of planes) {
+        const dist = (h - eye.y) / dir.y
+        if (dist < minDist || dist > maxDist || dist >= bestDist) continue
+        const hx = eye.x + dir.x * dist
+        const hz = eye.z + dir.z * dist
+        const surf = surfaceAt(hx, hz)
+        if (surf.kind === kind && Math.abs(surf.y - h) < 0.05) {
+          bestDist = dist
+          best = { x: hx, y: surf.y + 0.095, z: hz, yaw: cam.rotation.y, outdoors: surf.outside }
+        }
+      }
+      // Ray-march curved outdoor terrain/snow/shoreline so outdoor aiming lands directly under the reticle.
+      if (s.outdoors) {
+        const steps = 24
+        const limit = Math.min(maxDist, bestDist)
+        let prevT = minDist
+        let prevDiff = eye.y + dir.y * prevT - surfaceAt(eye.x + dir.x * prevT, eye.z + dir.z * prevT).y
+        for (let i = 1; i <= steps; i++) {
+          const t = minDist + ((limit - minDist) * i) / steps
+          const hx = eye.x + dir.x * t
+          const hz = eye.z + dir.z * t
           const surf = surfaceAt(hx, hz)
-          if (surf.kind !== 'tub' && Math.abs(surf.y - h) < 0.06) {
-            px = hx
-            pz = hz
-            py = surf.y
-            isOutside = surf.outside
-            found = true
+          const diff = eye.y + dir.y * t - surf.y
+          if (diff <= 0 && prevDiff >= 0) {
+            let lo = prevT, hi = t
+            for (let b = 0; b < 6; b++) {
+              const mid = (lo + hi) * 0.5
+              const ms = surfaceAt(eye.x + dir.x * mid, eye.z + dir.z * mid)
+              if (eye.y + dir.y * mid - ms.y <= 0) hi = mid
+              else lo = mid
+            }
+            const fx = eye.x + dir.x * hi
+            const fz = eye.z + dir.z * hi
+            const fs = surfaceAt(fx, fz)
+            if (fs.kind === 'ground' || fs.kind === 'lake' || fs.kind === 'porch') {
+              bestDist = hi
+              best = { x: fx, y: fs.y + 0.095, z: fz, yaw: cam.rotation.y, outdoors: fs.outside }
+            }
             break
           }
+          prevT = t
+          prevDiff = diff
         }
       }
-      if (!found) {
-        const flat = new V(dir.x, 0, dir.z)
-        if (flat.length() < 0.01) flat.set(0, 0, 1)
-        else flat.normalize()
-        px = eye.x + flat.x * 0.78
-        pz = eye.z + flat.z * 0.78
-        let surf = surfaceAt(px, pz)
-        if (surf.kind === 'tub') {
-          // Never sink a bottle in the tub: stand it on the nearest rim instead.
-          const out = new V(px - tub.x, 0, pz - tub.z)
-          if (out.length() < 0.01) out.set(0, 0, 1)
-          out.normalize().scaleInPlace(1.01)
-          px = tub.x + out.x
-          pz = tub.z + out.z
-          surf = surfaceAt(px, pz)
-        }
-        py = surf.y
-        isOutside = surf.outside
-      }
     }
-    return { x: px, y: py + 0.095, z: pz, yaw: cam.rotation.y, outdoors: isOutside }
-  }
-  type Spot = ReturnType<typeof beerSpot>
-  function clearSpot(p: Spot) {
-    const { w, rear, sx, sz, bx, bz } = dimensions(c)
-    const surf = surfaceAt(p.x, p.z)
-    if (p.outdoors !== s.outdoors || surf.kind === 'lake') return false
-    if (!p.outdoors && (Math.abs(p.x) > w - 0.07 || p.z < rear + 0.07 || p.z > 1.93 ||
-        (Math.abs(p.x - sx) < .57 && Math.abs(p.z - sz) < .56) ||
-        Math.hypot(p.x - bx, p.z - bz) < .29)) return false
-    if (p.outdoors && surf.kind === 'table') {
-      const { table } = yard(c.level)
-      const dx = p.x - table.x,
-        dz = p.z - table.z
-      if (
-        (Math.abs(dx + 0.59) < 0.175 && Math.abs(dz - 0.18) < 0.13) || // first-aid kit
-        (Math.abs(dx - 0.025) < 0.415 && Math.abs(dz - 0.17) < 0.185) || // cutting board
-        Math.hypot(dx - 0.59, dz + 0.11) < 0.16 || // lantern
-        Math.hypot(dx + 0.36, dz + 0.07) < 0.08 // table beer bottle
-      )
-        return false
+    if (best) return best
+    let px = eye.x + flat.x * 0.82
+    let pz = eye.z + flat.z * 0.82
+    let surf = surfaceAt(px, pz)
+    if (surf.kind === 'tub') {
+      const out = new V(px - tub.x, 0, pz - tub.z)
+      if (out.length() < 0.01) out.set(0, 0, 1)
+      out.normalize().scaleInPlace(1.01)
+      px = tub.x + out.x
+      pz = tub.z + out.z
+      surf = surfaceAt(px, pz)
     }
-    return !s.placedBeers.some(b => Math.abs(b.y - p.y) < .3 && Math.hypot(b.x - p.x, b.z - p.z) < .09)
+    return { x: px, y: surf.y + 0.095, z: pz, yaw: cam.rotation.y, outdoors: surf.outside }
   }
   let preview: ReturnType<typeof bottlePreview> | undefined
   let placement: { hand: 'left' | 'right'; start: number; spot?: Spot; valid: boolean } | undefined
@@ -2965,7 +3083,7 @@ export function createHands(
     if (!active || s.paused || s.incapacitated || !beerHandOf(placement.hand)) return cancelPlacement()
     if (performance.now() - placement.start < 180) return
     preview ??= bottlePreview(m.getScene())
-    const p = placement.spot = beerSpot(true)
+    const p = placement.spot = aimedBeerSpot()
     placement.valid = clearSpot(p)
     preview.mat.setVector3('eye', cam.position).setFloat('valid', Number(placement.valid))
     preview.mesh.position.set(p.x, p.y, p.z)
@@ -2983,6 +3101,11 @@ export function createHands(
     cancelPlacement()
     if (!active || s.paused || s.incapacitated || !hasBeer()) return
     const hand = side && beerHandOf(side) ? side : offhand === 'beer' ? 'left' : 'right'
+    const targetSpot = spot ?? safeFootSpot(hand)
+    if (!targetSpot) {
+      announce('No dry spot to set beer down')
+      return
+    }
     const placing = beerOf(hand)
     beerDrinkHeld = false
     beerQuickSip = 0
@@ -2990,7 +3113,7 @@ export function createHands(
     beerPullAmount = 0
     if (hand === 'right') beerSpilling = false
     const placed = s.placeBeer({
-      ...(spot ?? beerSpot(false)),
+      ...targetSpot,
       opened: placing.opened,
       level: placing.level,
     })
@@ -2999,7 +3122,13 @@ export function createHands(
     sound.tone(1160, 0.09, 0.032, 0, false, 0.003, 880)
     sound.burst(540, 0.085, 0.14)
     announce(
-      (s.bathing ? 'Set beer on tub rim' : 'Put beer down') +
+      (s.bathing
+        ? 'Set beer on tub rim'
+        : spot
+          ? 'Placed beer'
+          : getSeat() >= 0
+            ? 'Set beer beside you'
+            : 'Set beer at your feet') +
         (placed === 'evicted' ? ' · oldest bottle cleared' : ''),
     )
   }
@@ -3257,8 +3386,11 @@ export function createHands(
     const p = body.mesh.position.clone()
     body.mesh.dispose()
     dropped.splice(dropped.indexOf(body), 1)
-    sound.burst(water ? 790 : 4100, 0.51, 0.59)
-    if (water) return
+    if (water) {
+      sound.burst(790, 0.51, 0.59)
+      return
+    }
+    sound.glassBreak()
     // Whatever beer was left splashes out: snow stain, stone löyly or indoor aroma.
     const spilt = clamp(body.beerLevel ?? 0)
     if (spilt > 0.01) {
@@ -3279,16 +3411,6 @@ export function createHands(
         } else s.spillBeerIndoors(0.26 * spilt, c)
       }
     }
-    for (let i = 0; i < 8; i++)
-      sound.tone(
-        1380 + Math.random() * 2400,
-        0.22,
-        0.046,
-        0.032 * i,
-        false,
-        0.002,
-        920 + Math.random() * 1100,
-      )
     for (let j = 0; j < 18; j++) {
       const g = new Batch()
       const liquid = j > 10
@@ -4667,6 +4789,8 @@ export function createHands(
     finishPlacement,
     cancelPlacement,
     get placingBeer() { return !!placement },
+    get placingPreview() { return !!placement?.spot },
+    get placingValid() { return !!placement?.valid },
     beerDrink,
     beerQuickDrink,
     offhandLabel,

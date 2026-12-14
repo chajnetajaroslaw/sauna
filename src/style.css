@@ -1116,6 +1116,244 @@ iframe {
   background: linear-gradient(140deg, #34271ef2, #191512ee);
   animation: enter 0.18s ease-out;
 }
+#bucketInfo {
+  --mix-accent: #6bb8d6;
+  position: fixed;
+  pointer-events: none;
+  left: var(--gutter);
+  bottom: 132px;
+  width: 292px;
+  padding: 16px 17px 15px;
+  border-radius: 21px;
+  background: linear-gradient(148deg, #2b231df2, #151210f0);
+  border: 1px solid color-mix(in srgb, var(--mix-accent) 34%, #fff3df1c);
+  box-shadow:
+    0 18px 42px #00000062,
+    inset 0 1px 0 color-mix(in srgb, var(--mix-accent) 28%, #ffffff1a);
+  animation: enter 0.18s ease-out;
+  z-index: 6;
+}
+#bucketInfo[hidden] {
+  display: none;
+}
+#bucketInfo.foul {
+  border-color: #e4c13a66;
+  background: linear-gradient(148deg, #332a17f4, #19140df2);
+}
+.bucketTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 680;
+  font-size: 13.5px;
+  color: #fff6e9;
+}
+.bucketTitle svg {
+  color: var(--mix-accent);
+  flex-shrink: 0;
+}
+.bucketTitle .bBadge {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #ffffff12;
+  color: #e7d8c5;
+  white-space: nowrap;
+}
+.bBadge.infused {
+  background: color-mix(in srgb, var(--mix-accent) 24%, transparent);
+  color: #fff6e9;
+  border: 1px solid color-mix(in srgb, var(--mix-accent) 45%, transparent);
+}
+.bBadge.pure {
+  background: #6eb9d922;
+  color: #c8ecf8;
+}
+.bBadge.warm {
+  background: #ff9d4226;
+  color: #ffd3a0;
+}
+.bBadge.foul {
+  background: #e6c2292e;
+  color: #ffe67a;
+  border: 1px solid #e6c22959;
+}
+.bBadge.empty {
+  background: #ffffff0e;
+  color: #b7a896;
+}
+.bucketReadings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 11px 0 9px;
+}
+.bucketReadings > div {
+  padding: 6px 8px;
+  border-radius: 11px;
+  background: #ffffff08;
+  border: 1px solid #fff2df0f;
+}
+.bucketReadings b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fff6ea;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bucketReadings small {
+  display: block;
+  font-size: 9.5px;
+  color: #b7a896;
+  margin-top: 1px;
+}
+.bucketFillTrack {
+  height: 5px;
+  border-radius: 999px;
+  background: #ffffff12;
+  overflow: hidden;
+  margin-bottom: 11px;
+}
+.bucketFillTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--mix-accent) 72%, #fff),
+    var(--mix-accent)
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--mix-accent) 55%, transparent);
+  transition: width 0.16s ease;
+}
+.mixSection {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 13px;
+  background: #0000002c;
+  border: 1px solid #fff2df10;
+}
+.mixRecipe {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 680;
+  color: #ffe2ad;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #fff2df12;
+}
+.mixRecipe.clash {
+  color: #ffb89a;
+}
+.mixRecipe small {
+  margin-left: auto;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #c8b69f;
+}
+.mixList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mixRow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.mixHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #f4e8d8;
+}
+.mixName {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+.mixName i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px currentColor;
+}
+.mixRow.foul .mixName {
+  color: #ffe67a;
+}
+.mixHead b {
+  font-size: 11px;
+  font-weight: 700;
+  color: #d9c9b4;
+  font-variant-numeric: tabular-nums;
+}
+.mixBar {
+  height: 4px;
+  border-radius: 999px;
+  background: #ffffff10;
+  overflow: hidden;
+}
+.mixBar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  opacity: 0.92;
+}
+.mixEmpty {
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: #ffffff07;
+  border: 1px dashed #fff2df18;
+  font-size: 11.5px;
+  color: #c6b6a2;
+  text-align: center;
+}
+.mixSplash {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: #ffffff09;
+  font-size: 10.5px;
+  color: #e4d5c3;
+}
+.mixSplash i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.mixSplash small {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #a99a88;
+}
+.bucketAdvice {
+  margin-top: 9px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #cbbba6;
+}
+#bucketInfo.foul .bucketAdvice {
+  color: #f3dd8c;
+}
 .stoveTitle,
 .stoveReadings,
 .fuelLabel,
@@ -1174,10 +1412,11 @@ iframe {
   );
 }
 @media (max-width: 680px), (max-height: 620px) {
-  #stoveInfo {
+  #stoveInfo,
+  #bucketInfo {
     bottom: auto;
     top: 111px;
-    width: 210px;
+    width: 224px;
     padding: 12px;
     border-radius: 16px;
   }
@@ -1203,9 +1442,10 @@ iframe {
   }
 }
 @media (max-height: 500px) {
-  #stoveInfo {
+  #stoveInfo,
+  #bucketInfo {
     top: 64px;
-    width: 187px;
+    width: 196px;
   }
   #stoveInfo .stoveTitle svg,
   #stoveInfo .fuelLabel {
@@ -2406,7 +2646,8 @@ iframe {
   }
 }
 @media (min-width: 681px) and (max-height: 680px) {
-  .explore #stoveInfo {
+  .explore #stoveInfo,
+  .explore #bucketInfo {
     top: auto;
     bottom: 116px;
   }

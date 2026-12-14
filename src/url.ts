@@ -34,6 +34,7 @@ export type LaunchOptions = {
   hunger?: boolean
   peeEnabled?: boolean
   manualVomit?: boolean
+  fartEnabled?: boolean
   sicknessMode?: 0 | 1 | 2
   immuneSmoke?: boolean
   immuneAir?: boolean
@@ -353,6 +354,8 @@ export function parseLaunchParams(search: string): LaunchOptions {
   if (peeEnabled !== undefined) out.peeEnabled = peeEnabled
   const manualVomit = parseBool(get('puke', 'vomit', 'manualvomit'))
   if (manualVomit !== undefined) out.manualVomit = manualVomit
+  const fartEnabled = parseBool(get('fart', 'farting'))
+  if (fartEnabled !== undefined) out.fartEnabled = fartEnabled
   const sicknessMode = parseEnum(get('sickness', 'sicknessmode'), sicknessMap)
   if (sicknessMode !== undefined) out.sicknessMode = sicknessMode
   const immuneSmoke = parseBool(get('immunesmoke', 'smokeimmune'))
@@ -414,6 +417,7 @@ export function applyLaunchParams(c: Config, search: string): LaunchResult {
   setKey('hunger', opts.hunger)
   setKey('peeEnabled', opts.peeEnabled)
   setKey('manualVomit', opts.manualVomit)
+  setKey('fartEnabled', opts.fartEnabled)
   setKey('sicknessMode', opts.sicknessMode)
   setKey('immuneSmoke', opts.immuneSmoke)
   setKey('immuneAir', opts.immuneAir)

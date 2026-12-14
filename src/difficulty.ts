@@ -139,7 +139,7 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
     patch: {
       ...relaxed,
       fireRisk: true, fireSpread: true, airRisk: true,
-      manualVomit: true, peeEnabled: true, immuneSmoke: false, immuneAir: false,
+      manualVomit: true, peeEnabled: true, fartEnabled: true, immuneSmoke: false, immuneAir: false,
       saunaBeer: true, saunaCigarettes: false, saunaGrate: false, vomitCleanup: true,
       aromaHeatResponse: true,
     },
@@ -159,6 +159,7 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
       sicknessMode: 0,
       manualVomit: false,
       peeEnabled: false,
+      fartEnabled: false,
       immuneSmoke: true,
       immuneAir: true,
       saunaBeer: false,
@@ -188,6 +189,7 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
       sicknessMode: 2,
       manualVomit: true,
       peeEnabled: true,
+      fartEnabled: true,
       immuneSmoke: false,
       immuneAir: false,
       vomitCleanup: true,
@@ -239,7 +241,7 @@ export const legacyRealistic = (c: Pick<Config, 'woodSupply' | 'waterSupply'>) =
 export function applyPreset(c: Config, p: 0 | 1 | 2 | 3) {
   const before = sessionKeys.map((k) => c[k])
   if (c.peaceful) Object.assign(c, {
-    fireSpread: true, manualVomit: true, peeEnabled: true, immuneSmoke: false,
+    fireSpread: true, manualVomit: true, peeEnabled: true, fartEnabled: true, immuneSmoke: false,
     immuneAir: false, vomitCleanup: true, aromaHeatResponse: true,
   })
   Object.assign(c, presets[p])

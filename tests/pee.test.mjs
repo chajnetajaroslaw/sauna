@@ -125,6 +125,49 @@ test('Peeing into the sauna bucket contaminates bucket water for future pours', 
   assert.match(describe(s.aromas), /Steamed pee/)
 })
 
+test('Peeing on the snow bucket creates pee-infused snowballs or warm pee-infused water', () => {
+  const c = { ...defaults }
+  const s = new Sauna()
+  s.start(c)
+  s.stones = 220
+
+  // 1. Snow bucket with snow on the floor -> peeing soaks the snow for yellow snowballs.
+  Object.assign(s.pot, { location: 'floor', snow: 300, water: 0, mix: {} })
+  const { snowFloor } = dimensions(c)
+  s.bladder = 1
+  const pee = new PeeSystem()
+  pee.setHeld(true, s)
+  const eye = { x: snowFloor.x, y: 1.35, z: snowFloor.z - 0.55 }
+  const fwd = { x: 0, y: -0.78, z: 0.625 }
+  let hitSnowPot = false
+  for (let i = 0; i < 120; i++) {
+    const res = pee.step(1 / 60, c, s, eye, fwd, { x: 0, z: 0 }, 0)
+    if (res.hitSnowPotNow) hitSnowPot = true
+  }
+  assert.ok(hitSnowPot, 'pee stream should hit the snow bucket on the cabin floor')
+  assert.ok((s.pot.mix.pee || 0) > 0.2, 'snow bucket should accumulate pee infusion')
+  assert.equal(s.pot.water, 0, 'snow remains packable without locking out snowballs')
+
+  assert.equal(s.pot.pack(), true, 'can pack a pee-infused snowball')
+  assert.ok((s.pot.heldBall?.mix.pee || 0) > 0.1, 'snowball inherits pee infusion')
+  assert.equal(s.pot.placeBall(), 0)
+  for (let i = 0; i < 360; i++) s.step(1 / 60, c)
+  assert.ok((s.aromas.pee || 0) > 0.05, 'melting pee snowball releases pee aroma')
+
+  // 2. Empty snow bucket -> peeing creates warm pee-infused water that pours into the wooden bucket.
+  const s2 = new Sauna()
+  s2.start(c)
+  s2.water = 0
+  s2.pot.location = 'floor'
+  assert.equal(s2.peeInSnowPot(0.8), true)
+  assert.ok(s2.pot.water > 50, 'peeing in empty snow bucket fills it with liquid')
+  assert.ok(s2.pot.temp > 30, 'pee water is body-warm')
+  assert.ok((s2.pot.mix.pee || 0) > 1)
+  const poured = s2.pourPotToBucket()
+  assert.ok(poured > 50)
+  assert.ok((s2.bucketMix.pee || 0) > 1, 'pouring transfers pee infusion to wooden water bucket')
+})
+
 test('Multiple bench towels stay placed up to MAX_BENCH_TOWELS and smartly reposition oldest', () => {
   const s = new Sauna()
   assert.equal(MAX_BENCH_TOWELS, 6)

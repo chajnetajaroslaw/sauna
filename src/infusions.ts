@@ -138,6 +138,7 @@ const roast: Ingredient[] = [
 const ambient: Ingredient[] = [
   air({ id: 'tar', name: 'Scorched tar', color: hex('#4a3a2c'), steam: hex('#8b7a66'), potency: 1 }, 'ambient', { chroma: 0.4, aerosol: true, family: 'smoky', valence: -0.1, irritant: 0.6, nauseant: 0.4, pungency: 1.0, decay: 0.6, lift: 0.3, fx: 'wisp' }),
   air({ id: 'vomit', name: 'Sick', color: hex('#b4a35a'), steam: hex('#cdbd7c'), potency: 1 }, 'ambient', { chroma: 0.3, family: 'foul', valence: -1, irritant: 0.4, nauseant: 1, pungency: 0.4, decay: 0.45, lift: 0.2, fx: 'none' }),
+  air({ id: 'fart', name: 'Fart cloud', color: hex('#6f9646'), steam: hex('#a7be7e'), potency: 1.3 }, 'ambient', { chroma: 0.58, family: 'foul', valence: -0.95, irritant: 0.62, nauseant: 0.92, pungency: 0.48, decay: 0.65, lift: 0.25, fx: 'plume' }),
 ]
 export const ingredient = (id: string) =>
   ingredients.find((i) => i.id === id) ??

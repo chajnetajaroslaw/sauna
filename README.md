@@ -68,7 +68,7 @@ Press **E** to explore. At the cabin door, **E** passes through and **Q** opens 
 | E | Enter Explore | Use the object under the reticle |
 | Space | Light, load an empty stove or pour | Interact |
 | Q | | Toggle the targeted cabin door, otherwise toss or return the item |
-| G | | Tap to set down beer, hold to aim a preview, release to place or Escape to cancel |
+| G | | Tap to safely set beer at your feet (or bench/rim), hold to aim a ghost preview, release to place or Escape to cancel |
 | F / R | Add a log / refill | R for the contextual action |
 | U | Unstuck · return to clear floor | Same |
 | P / V | Pause simulation / reset view | Same |

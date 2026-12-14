@@ -203,14 +203,16 @@ try {
   assert.match(beerPrompt, /Take Beer/)
   await page.evaluate(() => qa.view.hands.use())
   await waitFrames(4)
-  assert.equal(await page.evaluate(() => qa.view.hands.altLabel()), 'Put it down')
-  // Aim at open table surface and press R to put beer down gently
+  assert.equal(await page.evaluate(() => qa.view.hands.altLabel()), '')
+  // Aim at open table surface and hold G to place beer precisely with ghost preview
   await page.evaluate(async () => {
     cam.setTarget(cam.position.clone().set(3.85, 0.87, -6.48))
     cam.getViewMatrix(true)
   })
   await waitFrames(2)
-  await page.keyboard.press('KeyR')
+  await page.keyboard.down('KeyG')
+  await page.waitForFunction(() => cam.getScene().getMeshByName('beer placement preview')?.isEnabled())
+  await page.keyboard.up('KeyG')
   await waitFrames(4)
   const beerPlacedState = await page.evaluate(() => {
     const beer = cam.getScene().getMeshByName('beer')

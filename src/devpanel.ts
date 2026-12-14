@@ -27,6 +27,7 @@ export type DevPanelView = {
   fps: number
   airReport(): AirSnapshot
   toggleManualVomit(): string
+  fart(): { status: string; indoors: boolean; concentration: number }
   devTools: {
     addNausea(delta: number): void
     clearNausea(): void
@@ -53,6 +54,7 @@ export function createDevPanel(opts: {
       | 'immuneAir'
       | 'manualVomit'
       | 'peeEnabled'
+      | 'fartEnabled'
       | 'vomitStomachLimit'
       | 'fireSpread'
       | 'radarEnabled',
@@ -196,6 +198,17 @@ export function createDevPanel(opts: {
                 ? 'Manual puking is disabled in Settings'
                 : 'Cannot puke right now',
       )
+    } else if (act === 'fart-do') {
+      const r = opts.view.fart()
+      opts.toast(
+        r.status === 'ok'
+          ? r.indoors
+            ? 'Pffrt… green haze in cabin'
+            : 'Pffrt… carried off by the breeze'
+          : r.status === 'disabled'
+            ? 'Farting is disabled in Settings'
+            : 'Cannot fart right now',
+      )
     } else if (act === 'tog-smoke') {
       opts.onToggleKey('immuneSmoke')
     } else if (act === 'tog-air') {
@@ -204,6 +217,8 @@ export function createDevPanel(opts: {
       opts.onToggleKey('manualVomit')
     } else if (act === 'tog-pee') {
       opts.onToggleKey('peeEnabled')
+    } else if (act === 'tog-fart') {
+      opts.onToggleKey('fartEnabled')
     } else if (act === 'tog-stomach') {
       opts.onToggleKey('vomitStomachLimit')
     } else if (act === 'tog-fire') {
@@ -236,6 +251,7 @@ export function createDevPanel(opts: {
     else if (sk.mode === 1) immBadges.push('<span class="devPill muted">Cough Only</span>')
     else immBadges.push('<span class="devPill warn">Auto-Vomit Ready</span>')
     if (opts.c.manualVomit) immBadges.push('<span class="devPill">K Puke</span>')
+    if (opts.c.fartEnabled) immBadges.push('<span class="devPill">J Fart</span>')
 
     const srcPairs: [string, number][] = [
       ['Smell', sk.sources.smell],
@@ -329,6 +345,7 @@ export function createDevPanel(opts: {
       `<button type="button" data-dev="nausea-clear" class="devToolBtn">${ico(Sparkles, 13)}<span>Clear nausea</span></button>` +
       `<button type="button" data-dev="stains-clear" class="devToolBtn">${ico(Trash2, 13)}<span>Clear stains</span></button>` +
       `<button type="button" data-dev="puke-toggle" class="devToolBtn">${ico(Frown, 13)}<span>Toggle puke (K)</span></button>` +
+      `<button type="button" data-dev="fart-do" class="devToolBtn">${ico(Wind, 13)}<span>Fart (J)</span></button>` +
       `<button type="button" data-dev="stomach-fill" class="devToolBtn">${ico(Droplet, 13)}<span>Fill stomach</span></button>` +
       `<button type="button" data-dev="bladder-fill" class="devToolBtn">${ico(Droplet, 13)}<span>Fill bladder</span></button>` +
       `<button type="button" data-dev="fire-ignite" class="devToolBtn">${ico(Flame, 13)}<span>Ignite cabin fire</span></button>` +
@@ -342,6 +359,7 @@ export function createDevPanel(opts: {
       tog('tog-puke', 'Manual puke (K)', c.manualVomit) +
       tog('tog-stomach', 'Stomach limit', c.vomitStomachLimit) +
       tog('tog-pee', 'Peeing (Z)', c.peeEnabled) +
+      tog('tog-fart', 'Farting (J)', c.fartEnabled) +
       tog('tog-fire', 'Fire spread', c.fireSpread) +
       tog('tog-radar', 'Radar mode (T)', c.radarEnabled) +
       `</div>` +

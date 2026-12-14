@@ -78,11 +78,23 @@ import { levels } from './levels'
 import { GAME_NAME, GAME_TITLE } from './brand'
 import { beerBrands } from './beers'
 import { cigaretteBrands } from './cigpacks'
+import { matchboxBrands } from './matchboxes'
 import { speakerFinishes, speakerSpot } from './speaker'
 import { scenarios } from './scenarios'
 import { clamp } from './model'
 import { createView } from './view'
-import { describe } from './infusions'
+import {
+  blend,
+  describe,
+  ingredient,
+  ingredients,
+  profile,
+  recipeOf,
+  shares,
+  total,
+  type Mix,
+} from './infusions'
+import { ballSize } from './snowpot'
 import {
   applyExperience,
   applyPreset,
@@ -272,8 +284,10 @@ ${toolbar('aroma', Leaf, 'Aroma')}${toolbar('music', Music2, 'Music')}</div>
   <div class="fuelLabel">Birch wood <span id="woodLeft"></span></div>
   <div class="fuelScale">${'<i></i>'.repeat(5)}</div>
   <div id="fireAdvice"></div>
-</section>`
+</section>
+<section id="bucketInfo" class="glass" hidden aria-label="Bucket infusion"></section>`
 const stoveInfo = $('stoveInfo')
+const bucketInfo = $('bucketInfo')
 const bodyHud = createBodyHud({
   rows: $('bodyRows'),
   chips: $('bodyChips'),
@@ -289,13 +303,232 @@ const bodyHud = createBodyHud({
 let tabHeld = false,
   lastHudAt = performance.now() / 1000
 const stoveTool = hud.querySelector<HTMLButtonElement>('.tool[data-a=stove]')!
-function stoveOverview(remaining: number) {
+const waterTool = hud.querySelector<HTMLButtonElement>('.tool[data-a=water]')!
+let lastBucketInfoSig = ''
+function bucketIngredientLabel(id: string) {
+  if (id === 'pee') return 'Pee'
+  if (id === 'beer') return 'Beer'
+  if (id === 'vomit') return 'Vomit'
+  return ingredient(id)?.name ?? id
+}
+function rgbCss(rgb: [number, number, number]) {
+  return `rgb(${Math.round(rgb[0] * 255)},${Math.round(rgb[1] * 255)},${Math.round(rgb[2] * 255)})`
+}
+function bucketOverview() {
+  const manual = view.hands.active
+  const hovered =
+    view.overBucket() ||
+    (!manual && waterTool.matches(':hover,:focus-visible') ? 'water' : '')
+  const show = !hidden && !current && !!hovered
+  bucketInfo.hidden = !show
+  if (!show) {
+    lastBucketInfoSig = ''
+    return false
+  }
+  const isSnow = hovered === 'snow'
+  const pot = s.pot
+  const mix: Mix = isSnow ? pot.mix : s.bucketMix
+  const vol = Math.round(isSnow ? pot.volume : s.water)
+  const cap = isSnow ? pot.capacity : 2000
+  const snowMl = isSnow ? Math.round(pot.snow) : 0
+  const waterMl = isSnow ? Math.round(pot.water) : vol
+  const quickAroma = !isSnow && c.aroma > 0 ? ingredients[c.aroma - 1] : undefined
+  const mixList = shares(mix)
+  const mixSum = total(mix)
+  const sig = [
+    hovered,
+    vol,
+    snowMl,
+    waterMl,
+    isSnow ? pot.location : '',
+    isSnow ? pot.stage : '',
+    isSnow ? Math.round(pot.temp) : Math.round(s.concentration * 10),
+    isSnow ? 0 : c.dose,
+    quickAroma?.id ?? '',
+    mixList.map((m) => `${m.id}:${Math.round(m.share * 100)}`).join(','),
+  ].join('|')
+  if (sig === lastBucketInfoSig) return true
+  lastBucketInfoSig = sig
+
+  const prof = profile(mix)
+  const recipe = recipeOf(mix)
+  const hasPee = (mix.pee || 0) > 1e-4
+  const hasVomit = (mix.vomit || 0) > 1e-4
+  const isFoul = hasPee || hasVomit || prof.valence < -0.25
+  const accentRgb: [number, number, number] =
+    mixSum > 1e-4
+      ? blend(mix, (i) => i.color, isSnow ? [0.76, 0.89, 1] : [0.42, 0.72, 0.84])
+      : quickAroma
+        ? quickAroma.color
+        : isSnow
+          ? [0.76, 0.89, 1]
+          : [0.42, 0.72, 0.84]
+  const accent = rgbCss(accentRgb)
+  bucketInfo.style.setProperty('--mix-accent', accent)
+  bucketInfo.classList.toggle('foul', isFoul)
+  bucketInfo.classList.toggle('infused', !isFoul && (mixList.length > 0 || !!quickAroma))
+
+  let badge = 'Pure'
+  let badgeCls = 'pure'
+  if (!vol) {
+    badge = 'Empty'
+    badgeCls = 'empty'
+  } else if (isFoul) {
+    badge = isSnow && snowMl > 0 ? 'Yellow snow' : 'Foul mix'
+    badgeCls = 'foul'
+  } else if (isSnow && pot.stage === 'Boiling') {
+    badge = 'Boiling'
+    badgeCls = 'warm'
+  } else if (mixList.length) {
+    badge = recipe ? recipe.name : 'Infused'
+    badgeCls = 'infused'
+  } else if (quickAroma) {
+    badge = quickAroma.name
+    badgeCls = 'infused'
+  } else {
+    badge = isSnow ? pot.stage : 'Pure water'
+  }
+
+  const fillPct = Math.min(100, Math.max(0, (vol / cap) * 100))
+  let statsHtml = ''
+  if (isSnow) {
+    const balls = snowMl > 0 ? Math.ceil(pot.snow / ballSize) : 0
+    const midVal =
+      snowMl > 0 && waterMl > 0
+        ? `${snowMl}s · ${waterMl}w`
+        : snowMl > 0
+          ? `${balls} ball${balls === 1 ? '' : 's'}`
+          : vol > 0
+            ? temp(pot.temp)
+            : '—'
+    const midLbl =
+      snowMl > 0 && waterMl > 0
+        ? 'Snow / melt'
+        : snowMl > 0
+          ? 'Snowballs'
+          : 'Temp'
+    const locLbl =
+      pot.location === 'stove'
+        ? 'Stove'
+        : pot.location === 'floor'
+          ? 'Floor'
+          : 'Porch'
+    statsHtml =
+      `<div><b>${vol} ml</b><small>of ${cap} ml</small></div>` +
+      `<div><b>${midVal}</b><small>${midLbl}</small></div>` +
+      `<div><b>${locLbl}</b><small>Place</small></div>`
+  } else {
+    const strength =
+      vol <= 0
+        ? '—'
+        : mixSum > 1e-4
+          ? s.concentration.toFixed(1) + ' /L'
+          : quickAroma
+            ? 'Panel'
+            : 'Pure'
+    const ladleAmt = Math.round(Math.min(c.dose, s.water))
+    statsHtml =
+      `<div><b>${vol} ml</b><small>of ${cap} ml</small></div>` +
+      `<div><b>${strength}</b><small>Strength</small></div>` +
+      `<div><b>${vol > 0 ? ladleAmt + ' ml' : '—'}</b><small>Ladle</small></div>`
+  }
+
+  let mixHtml = ''
+  if (mixList.length) {
+    const recipeTag = recipe
+      ? `<div class="mixRecipe${recipe.clash ? ' clash' : ''}">${icon(Sparkles, 12)}<span>${recipe.name}</span><small>${recipe.clash ? 'Clash' : 'Blend'}</small></div>`
+      : ''
+    const rows = mixList
+      .slice(0, 5)
+      .map((item) => {
+        const ing = ingredient(item.id)
+        const col = ing ? rgbCss(ing.color) : '#d8c8b6'
+        const pctShare = Math.max(1, Math.round(item.share * 100))
+        const rowCls =
+          item.id === 'pee' || item.id === 'vomit' || (ing && ing.valence < -0.25)
+            ? ' foul'
+            : ''
+        return (
+          `<div class="mixRow${rowCls}">` +
+          `<div class="mixHead"><span class="mixName"><i style="background:${col}"></i>${bucketIngredientLabel(item.id)}</span><b>${pctShare}%</b></div>` +
+          `<div class="mixBar"><span style="width:${pctShare}%;background:${col}"></span></div>` +
+          `</div>`
+        )
+      })
+      .join('')
+    mixHtml = `<div class="mixSection">${recipeTag}<div class="mixList">${rows}</div></div>`
+  } else {
+    const emptyText = !vol
+      ? isSnow
+        ? 'Empty · scoop snow beyond the porch'
+        : 'Empty · refill at the tap or pour melted snow'
+      : isSnow
+        ? snowMl > 0
+          ? 'Fresh snow · no infusions mixed yet'
+          : 'Plain meltwater · no infusions mixed yet'
+        : 'Pure water · no infusions mixed yet'
+    mixHtml = `<div class="mixEmpty">${emptyText}</div>`
+  }
+
+  const panelSplashHtml = quickAroma
+    ? `<div class="mixSplash"><i style="background:${rgbCss(quickAroma.color)}"></i><span>+ ${quickAroma.name} auto-splash</span><small>Aroma panel</small></div>`
+    : ''
+
+  let advice = ''
+  if (isSnow) {
+    if (hasPee && snowMl > 0) {
+      advice =
+        pot.location === 'floor'
+          ? 'Pee-infused snow · E to pack yellow snowballs!'
+          : 'Pee-infused snow · set on cabin floor to pack yellow snowballs'
+    } else if (hasPee && waterMl > 0) {
+      advice = 'Pee-infused water · ladle (R), simmer, or pour into bucket'
+    } else if (!vol) {
+      advice = 'E to pick up · scoop snow outside'
+    } else if (pot.location === 'floor' && snowMl > 0) {
+      advice = 'E to pack snowball · R to pick up · drip oil to infuse'
+    } else if (pot.location === 'stove' && waterMl > 0 && !snowMl) {
+      advice = 'Simmering · R to ladle · E to pick up and pour'
+    } else if (pot.location === 'stove') {
+      advice = 'Melting on stove · drip oil or splash beer to infuse'
+    } else {
+      advice = 'Bring inside with E · floor for snowballs or stove to melt'
+    }
+  } else {
+    if (hasPee) {
+      advice = 'Pee-infused water · steams foul yellow fog on hot stones!'
+    } else if (hasVomit) {
+      advice = 'Contaminated water · steams sick fumes on hot stones'
+    } else if (!vol) {
+      advice = 'Use the brass tap or pour melted snow to fill'
+    } else if (mixList.length) {
+      advice = 'E to scoop · Scroll to adjust ladle size'
+    } else {
+      advice = 'Drip oils from the shelf into the water, or scoop with E'
+    }
+  }
+
+  const headIcon = isSnow
+    ? snowMl > 0 || !vol
+      ? icon(Snowflake, 17)
+      : icon(Droplet, 17)
+    : icon(GlassWater, 17)
+  bucketInfo.innerHTML =
+    `<div class="bucketTitle">${headIcon}<span>${isSnow ? 'Snow bucket' : 'Scoop bucket'}</span><strong class="bBadge ${badgeCls}">${badge}</strong></div>` +
+    `<div class="bucketReadings">${statsHtml}</div>` +
+    `<div class="bucketFillTrack"><i style="width:${fillPct.toFixed(1)}%"></i></div>` +
+    mixHtml +
+    panelSplashHtml +
+    `<div class="bucketAdvice">${advice}</div>`
+  return true
+}
+function stoveOverview(remaining: number, suppress = false) {
   const manual = view.hands.active
   const showTub = view.overTubStove()
   const showSauna =
     !showTub &&
     (view.overStove() || stoveTool.matches(':hover,:focus-visible'))
-  stoveInfo.hidden = hidden || !!current || (!showSauna && !showTub)
+  stoveInfo.hidden = suppress || hidden || !!current || (!showSauna && !showTub)
   if (stoveInfo.hidden) return
   if (showTub) {
     const tubState = s.tubLit
@@ -814,6 +1047,10 @@ function contents(kind: string): [string, string] {
                   swh('manualVomit', 'Manual puke key (K)', 'Press K in Explore to toggle puking. Spawns particles & dirt and relieves nausea.'),
                 ) +
                 setItem(
+                  'fart gas smell cloud green key j cough puke gross',
+                  swh('fartEnabled', 'Farting (J)', 'Press J to fart. Adds a subtle green foul haze in the sauna; too many cause coughing & puking.'),
+                ) +
+                setItem(
                   'sickness nausea cough vomit puke auto bad air mode',
                   title('Sickness & auto-vomit') +
                     choose('sicknessMode', ['Off', 'Cough only', 'Cough + vomit']) +
@@ -971,6 +1208,14 @@ function contents(kind: string): [string, string] {
                     choose(
                       'cigaretteBrand',
                       cigaretteBrands.map((b) => b.name),
+                    ),
+                ) +
+                setItem(
+                  'matchbox brand matches zapalki gluszec',
+                  title('Matchbox') +
+                    choose(
+                      'matchboxBrand',
+                      matchboxBrands.map((b) => b.name),
                     ),
                 ) +
                 setItem(
@@ -1274,6 +1519,16 @@ function contents(kind: string): [string, string] {
               cigaretteBrands.map((b) => b.name),
             ),
           ) +
+          cfgSection(
+            'supplies',
+            'matchbox matches zapalki gluszec nordic',
+            'Matchbox',
+            matchboxBrands[c.matchboxBrand]?.name ?? '',
+            choose(
+              'matchboxBrand',
+              matchboxBrands.map((b) => b.name),
+            ),
+          ) +
           `<div id="designEmpty" class="setEmpty" hidden>No configurator options match that search.</div>` +
           '<div class="designFooter">' +
           action('undo', 'Discard', RotateCcw) +
@@ -1355,6 +1610,7 @@ function contents(kind: string): [string, string] {
             ['Set beer down / aim placement', 'Tap / hold G'],
             ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
             ['Toggle puke (relieves nausea)', 'K'],
+            ['Fart (toggleable)', 'J'],
             ['Fight down gag warning', 'N'],
             ['Radar / Sense mode (dirt & items)', 'T'],
             ['Breathe · hold and release on gold', 'B · Space'],
@@ -1752,7 +2008,8 @@ function refresh() {
     s.paused || (!s.lit && s.woodAge < 1.04)
   set('seat', view.seat < 0 ? 'Seating' : 'Seat ' + (view.seat + 1))
   const remaining = s.burnSeconds(c.draft)
-  stoveOverview(remaining)
+  const showingBucket = bucketOverview()
+  stoveOverview(remaining, showingBucket)
   set(
     'status',
     s.paused
@@ -1853,12 +2110,16 @@ function change(key: Key, value: string | boolean) {
   if (key === 'manualVomit' && !c.manualVomit) {
     view.setManualVomit(false)
   }
+  if (key === 'fartEnabled' && !c.fartEnabled) {
+    delete s.aromas.fart
+  }
   if (key === 'devPanel') {
     devPanel.sync()
     hud.querySelector('[data-a=devtoggle]')?.classList.toggle('active', c.devPanel)
   }
   if (key === 'speaker' || key === 'speakerColor') view.syncSpeaker()
   if (key === 'cigaretteBrand') view.syncCigaretteBrand()
+  if (key === 'matchboxBrand') view.syncMatchboxBrand()
   if (key === 'compactPlayer') syncVideoLayout()
   if (key === 'level') {
     Object.assign(c, levels[c.level].room)
@@ -2169,6 +2430,7 @@ function handle(a: string) {
       s.bladder = 0
     }
     if (!c.manualVomit) view.setManualVomit(false)
+    if (!c.fartEnabled) delete s.aromas.fart
     if (!c.saunaGrate) s.grill[0] = null
     if (rebuild) view.rebuild()
     if (needsNewSession) pendingRestart = true
@@ -2603,7 +2865,6 @@ document.addEventListener('keydown', (e) => {
           beerOffKeyAt = performance.now()
           view.hands.beerDrink(true, 'left')
         } else if (view.hands.offhand) view.hands.useOffhand()
-        else if (view.hands.holding === 'beer') view.hands.putBeerDown()
         else view.hands.smokeFlickAsh()
       }
       if (e.code === 'KeyQ') {
@@ -2621,6 +2882,7 @@ document.addEventListener('keydown', (e) => {
         else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
       }
       if (e.code === 'KeyK') toggleManualPuke()
+      if (e.code === 'KeyJ') triggerFart()
       if (e.code === 'KeyN') view.fightGag()
       if (e.code === 'KeyT') {
         if (!c.radarEnabled) {
@@ -2647,6 +2909,10 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyE') {
     explore(true)
+    return
+  }
+  if (e.code === 'KeyJ' && c.fartEnabled) {
+    triggerFart()
     return
   }
   const action: Record<string, string> = {
@@ -2758,6 +3024,22 @@ const devPanel = createDevPanel({
 })
 devPanel.sync()
 hud.querySelector('[data-a=devtoggle]')?.classList.toggle('active', c.devPanel)
+function triggerFart() {
+  if (!c.fartEnabled) {
+    toast('Farting is disabled · Enable in Settings → Sickness')
+    return
+  }
+  sound.start()
+  const res = view.fart()
+  if (res.status === 'ok') {
+    if (res.indoors) {
+      if (res.concentration >= 1.1) toast('Whew… cabin air is turning green! Crack the door')
+      else if (res.concentration >= 0.65) toast('Pffrt… getting pretty ripe in here')
+    }
+  } else if (res.status === 'blocked' && s.diving) {
+    toast('Bubbles underwater… surface first')
+  }
+}
 function toggleManualPuke() {
   if (!c.manualVomit) {
     toast('Manual puking is disabled · Enable in Settings → Sickness')
@@ -2950,7 +3232,9 @@ view.run(
                 ' · Steamed pee fog!'
               : ps.surface === 'bucket'
                 ? 'Peeing in the sauna bucket… · ' + pctBladder + '%'
-                : ps.surface === 'snow'
+                : ps.surface === 'snowPot'
+                  ? 'Peeing in the snow bucket… · ' + pctBladder + '%'
+                  : ps.surface === 'snow'
                   ? (ps.boost ? 'POWER STREAM!! · ' : 'Painting snow · ') +
                     pctBladder +
                     (ps.boost ? '%' : '% · RMB further')
@@ -3014,6 +3298,13 @@ view.run(
       } else if (ps.hitBucketNow && peeBucketToastCd <= 0) {
         peeBucketToastCd = 6.5
         toast('You peed in the sauna bucket…')
+      } else if (ps.hitSnowPotNow && peeBucketToastCd <= 0) {
+        peeBucketToastCd = 6.5
+        toast(
+          s.pot.snow > 0
+            ? 'You peed on the snow bucket… yellow snowballs await'
+            : 'You peed in the snow bucket…',
+        )
       } else if (ps.relieved) {
         toast('Ahh… sweet relief')
       }
@@ -3139,6 +3430,8 @@ view.run(
       $('pukeBtn').hidden =
         !c.manualVomit || s.diving || (!sk.manualVomiting && sk.nausea < 0.25 && sk.gag <= 0)
       $('pukeBtn').classList.toggle('urgent', sk.manualVomiting || sk.gag > 0 || sk.nausea >= 0.65)
+      $('fartBtn').hidden = !c.fartEnabled || s.diving
+      $('fartBtn').classList.toggle('urgent', !s.outdoors && (s.aromas.fart || 0) >= 0.85)
       set(
         'pukeBtnLabel',
         sk.manualVomiting
@@ -3147,13 +3440,13 @@ view.run(
             ? 'Puke (relief) · ' + Math.round(sk.nausea * 100) + '%'
             : 'Puke',
       )
-      // Legacy pee-aroma cough: only when the sickness system is switched off.
+      // Legacy pee/fart-aroma cough: only when the sickness system is switched off.
       if (
         c.sicknessMode === 0 &&
         !c.immuneAir &&
         !s.outdoors &&
         !s.paused &&
-        (s.aromas.pee || 0) > 0.58 &&
+        ((s.aromas.pee || 0) > 0.58 || (s.aromas.fart || 0) > 0.65) &&
         peeAromaCoughCd <= 0
       ) {
         peeAromaCoughCd = 9
@@ -3164,7 +3457,18 @@ view.run(
       const offLabel = view.hands.offhandLabel()
       const canPlaceBeer = view.hands.hasBeer()
       $('putBeerBtn').hidden = !canPlaceBeer
-      set('putBeerLabel', view.hands.placingBeer ? 'Release to place' : 'Set down · Hold to aim')
+      set(
+        'putBeerLabel',
+        view.hands.placingPreview
+          ? view.hands.placingValid
+            ? 'Release to place'
+            : 'Blocked · Esc cancels'
+          : s.bathing
+            ? 'Set on rim · Hold to aim'
+            : view.seat >= 0
+              ? 'Set beside · Hold to aim'
+              : 'Set at feet · Hold to aim',
+      )
       $('ashBtn').hidden = !offLabel && !(st.active && st.ashReady)
       set(
         'ashKey',
@@ -3382,6 +3686,7 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <button id="putBeerBtn" class="glass" hidden><kbd>G</kbd><span id="putBeerLabel">Set beer down</span></button>
 <button id="peeBtn" class="glass" hidden><kbd>Z</kbd><span id="peeBtnLabel">Pee</span></button>
 <button id="pukeBtn" class="glass" hidden><kbd>K</kbd><span id="pukeBtnLabel">Puke</span></button>
+<button id="fartBtn" class="glass" hidden><kbd>J</kbd><span id="fartBtnLabel">Fart</span></button>
 <button id="walkDrop" class="glass" hidden><kbd>Q</kbd><span id="throwLabel">Toss log</span></button></div>
 <div id="joystick"><div></div></div>`
 walkUI.hidden = true
@@ -3592,10 +3897,19 @@ $('ashBtn').onpointerup = $('ashBtn').onpointercancel = () => {
 $('ashBtn').onclick = () => {
   if (view.hands.offhand === 'beer') return
   if (view.hands.offhand) view.hands.useOffhand()
-  else if (view.hands.holding === 'beer') view.hands.putBeerDown()
   else view.hands.smokeFlickAsh()
 }
-$('putBeerBtn').onclick = () => view.hands.putBeerDown()
+$('putBeerBtn').onpointerdown = (e) => {
+  if (!view.hands.hasBeer()) return
+  sound.start()
+  $('putBeerBtn').setPointerCapture(e.pointerId)
+  view.hands.beginPlacement()
+}
+$('putBeerBtn').onpointerup = () => view.hands.finishPlacement()
+$('putBeerBtn').onpointercancel = () => view.hands.cancelPlacement()
+$('putBeerBtn').onclick = (e) => {
+  if (!e.detail) view.hands.putBeerDown()
+}
 $('peeBtn').onclick = () => {
   if (!c.peeEnabled) return
   sound.start()
@@ -3609,6 +3923,10 @@ $('peeBtn').onclick = () => {
 $('pukeBtn').onclick = () => {
   sound.start()
   toggleManualPuke()
+}
+$('fartBtn').onclick = () => {
+  sound.start()
+  triggerFart()
 }
 $('walkDrop').onclick = () => {
   if (!view.hands.toggleAimedDoor()) view.hands.toss()

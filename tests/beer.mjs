@@ -92,7 +92,7 @@ try {
   assert.match(await aim(...table), /Take Beer/)
   await H(() => qa.view.hands.use())
   await frames(4)
-  assert.equal(await H(() => qa.view.hands.altLabel()), 'Put it down')
+  assert.equal(await H(() => qa.view.hands.altLabel()), '')
   assert.match(await aim(...table), /Take Beer/)
   await H(() => qa.view.hands.use())
   await frames(6)
@@ -147,6 +147,12 @@ try {
   await frames(3)
   assert.equal(await H(() => qa.s.placedBeers.length), 2)
   assert.equal(await H(() => qa.view.hands.holding), '')
+  const footBottle = await H(() => {
+    const b = qa.s.placedBeers[1]
+    return { d: Math.hypot(b.x - cam.position.x, b.z - cam.position.z), y: b.y }
+  })
+  assert.ok(footBottle.d < 0.5, 'short-press G places beer safely near feet: ' + footBottle.d)
+  assert.ok(footBottle.y < 0.3, 'short-press G places beer on ground at feet, not table: ' + footBottle.y)
   for (let i = 0; i < 3; i++) {
     await aim(...table)
     await H(() => qa.view.hands.use())

@@ -187,6 +187,27 @@ test('Packing, returning and melting snow conserves partial scoops and their own
   assert.ok(pot.balls.every(b => !b))
 })
 
+test('Scooping outdoor yellow snow infuses snow bucket with pee and packs pee snowballs', () => {
+  const pot = new SnowPot()
+  pot.location = 'held'
+  assert.equal(pot.collect(150), 150)
+  // Faint or disappeared pee traces below threshold do not infuse.
+  assert.equal(pot.infuseSnowPee(150, 0.02), false)
+  assert.equal(pot.mix.pee, undefined)
+
+  // Scooping fresh yellow snow infuses pee proportionally.
+  assert.equal(pot.infuseSnowPee(150, 0.8), true)
+  assert.ok((pot.mix.pee || 0) > 0.5)
+
+  // Mixing clean snow and oil afterwards preserves proportional shares.
+  assert.equal(pot.collect(150), 150)
+  assert.equal(pot.infuse('pine', 2), true)
+  pot.location = 'floor'
+  assert.equal(pot.pack(), true)
+  assert.ok((pot.heldBall?.mix.pee || 0) > 0.25)
+  assert.ok((pot.heldBall?.mix.pine || 0) > 0.9)
+})
+
 test('Ritual fog builds over time, cools stones and never scorches or reuses ladle oil', () => {
   for (const fps of [20, 60, 144]) {
     const c = readConfig({ aromaHeatResponse: true, vent: 0.1 })

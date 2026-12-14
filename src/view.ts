@@ -2,6 +2,7 @@ import { windowGlass } from './glass'
 import { trails } from './trails'
 import { createBeerTexture, paintBeerBrand } from './beers'
 import { createCigPackTexture, paintCigaretteBrand } from './cigpacks'
+import { createMatchboxTexture, paintMatchboxBrand } from './matchboxes'
 import {
   createSpeakerTexture,
   paintSpeakerTexture,
@@ -11,6 +12,7 @@ import { ground, waterline, yard } from './levels'
 import { lampRGB } from './model'
 import { rmbIntent } from './intent'
 import { createHands } from './hands'
+import { potSpot } from './carriers'
 import type { Sound } from './audio'
 import { Matrix, Vector4 } from '@babylonjs/core/Maths/math.vector'
 import { Engine } from '@babylonjs/core/Engines/engine'
@@ -113,6 +115,7 @@ export function createView(
         'beerTex',
         'speakerTex',
         'cigPackTex',
+        'matchTex',
       ],
     },
   )
@@ -173,6 +176,7 @@ export function createView(
     fire = createFireMap(scene),
     beerTex = createBeerTexture(scene, c.beerBrand),
     cigPackTex = createCigPackTexture(scene, c.cigaretteBrand),
+    matchTex = createMatchboxTexture(scene, c.matchboxBrand),
     speakerTex = createSpeakerTexture(scene, c.speakerColor)
   m.setTexture('clearGlass', glass.texture)
   m.setTexture('stainsYard', stainMap.yard)
@@ -183,6 +187,7 @@ export function createView(
   m.setTexture('tracks', prints.texture)
   m.setTexture('beerTex', beerTex)
   m.setTexture('cigPackTex', cigPackTex)
+  m.setTexture('matchTex', matchTex)
   m.setTexture('speakerTex', speakerTex)
   let land = yard(c.level),
     submersion = 0,
@@ -227,7 +232,7 @@ export function createView(
     hands = createHands(cam, m, s, c, sound, glass, effects, (x, z, p, r) => {
       prints.paintPee(x, z, p, r)
       prints.flushDirty()
-    }, stainMap, fire, prints.scoop),
+    }, stainMap, fire, prints.scoop, prints.peeAt),
     pee = new PeeSystem(),
     sick = new SickSystem(),
     vomit = new VomitSystem(),
@@ -250,6 +255,7 @@ export function createView(
     floorHits: [],
     hitStonesNow: false,
     hitBucketNow: false,
+    hitSnowPotNow: false,
     hitTubStoveNow: false,
     relieved: false,
     emptied: false,
@@ -334,6 +340,7 @@ export function createView(
       o.dispose()
     paintBeerBrand(beerTex, c.beerBrand)
     paintCigaretteBrand(cigPackTex, c.cigaretteBrand)
+    paintMatchboxBrand(matchTex, c.matchboxBrand)
     paintSpeakerTexture(speakerTex, c.speakerColor)
     props = furnish(c, m)
     effects.cloud = []
@@ -441,6 +448,61 @@ export function createView(
       far = Math.min(far, Math.max(a, b))
     }
     return near < far && near < 5.5
+  }
+  function rayBoxHit(
+    eye: V,
+    dir: V,
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+  ) {
+    let near = 0,
+      far = Infinity
+    for (const [offset, d, half] of [
+      [cx - eye.x, dir.x, hx],
+      [cy - eye.y, dir.y, hy],
+      [cz - eye.z, dir.z, hz],
+    ]) {
+      if (Math.abs(d) < 0.00001) {
+        if (Math.abs(offset) > half) return -1
+        continue
+      }
+      const a = (offset - half) / d,
+        b = (offset + half) / d
+      near = Math.max(near, Math.min(a, b))
+      far = Math.min(far, Math.max(a, b))
+    }
+    return near < far ? near : -1
+  }
+  function overBucket(): 'water' | 'snow' | '' {
+    if (!hands.active && (!pointer || drag)) return ''
+    const dir = hands.active
+      ? cam.getDirection(V.Forward())
+      : lookRay(pointer!.x, pointer!.y)
+    const eye = cam.position
+    const maxDist = hands.active ? 3.8 : Infinity
+    const room = dimensions(c)
+    let best: 'water' | 'snow' | '' = ''
+    let bestDist = maxDist
+    if (!s.outdoors) {
+      const d = rayBoxHit(eye, dir, room.bx, 0.63, room.bz, 0.26, 0.24, 0.26)
+      if (d >= 0 && d < bestDist) {
+        best = 'water'
+        bestDist = d
+      }
+    }
+    if (s.pot.location !== 'held' && s.outdoors === (s.pot.location === 'porch')) {
+      const sp = potSpot(room, s.pot.location)
+      const d = rayBoxHit(eye, dir, sp.x, sp.y + 0.01, sp.z, 0.21, 0.17, 0.21)
+      if (d >= 0 && d < bestDist) {
+        best = 'snow'
+        bestDist = d
+      }
+    }
+    return best
   }
   canvas.onpointerleave = () => {
     pointer = undefined
@@ -1445,14 +1507,14 @@ export function createView(
       fireToastCd = Math.max(0, fireToastCd - simDt)
       if (!hands.active && vomit.manual) vomit.stop()
       const vres = vomit.step(simDt, c, s, p, dir, { x: pvx, z: pvz }, cover)
+      sound.updateVomit(!s.paused && vomit.active && !vres.dryHeave)
       if (vres.emptied) {
-        sound.retch()
+        if (vres.dryHeave) sound.retch()
         toasts.push('Stomach empty · wait or eat/drink to refill')
       } else if (vres.dryHeave) {
         sound.retch()
       }
       if (vres.manual) {
-        if (vres.heaveStarted) sound.retch()
         sick.relieveByPuke(simDt, vres.heaveStarted, vres.heaving, s)
       }
       if (vres.stains.length) {
@@ -1755,6 +1817,7 @@ export function createView(
       sick.reset()
       vomit.reset()
       pee.reset()
+      sound.stopStreams()
       breathing.stop()
       radarOn = false
       radarBlend = 0
@@ -1796,11 +1859,33 @@ export function createView(
         return 'empty' as const
       }
       const power = clamp(0.55 + 0.55 * sick.nausea, 0.55, 1.15)
+      sound.start()
       vomit.setManual(true, power, clamp(s.alcohol * 1.5 + (s.aromas.beer || 0)))
       return 'started' as const
     },
     toggleManualVomit() {
       return this.setManualVomit(!vomit.manual)
+    },
+    /** Release a fart: random sound, silky pale-green wisps, indoor foul gas. */
+    fart() {
+      const status = s.fart(c)
+      if (status === 'ok') {
+        sound.fart()
+        const fwd = cam.getDirection(V.Forward())
+        const flatBack = new V(-fwd.x, 0, -fwd.z)
+        if (flatBack.lengthSquared() < 1e-4) flatBack.set(0, 0, -1)
+        flatBack.normalize()
+        const dropY = s.kneeling ? 0.42 : seat >= 0 ? 0.56 : 0.72
+        const origin = cam.position
+          .add(new V(0, -dropY, 0))
+          .addInPlace(flatBack.scale(0.24))
+        effects.emitFart(origin, flatBack)
+      }
+      return {
+        status,
+        indoors: !s.outdoors,
+        concentration: s.aromas.fart || 0,
+      }
     },
     /** Toggle Radar / Sense mode (T) for spotting stains, fire hazards and interactive items. */
     toggleRadar(force?: boolean) {
@@ -2049,7 +2134,11 @@ export function createView(
         return 'disabled' as const
       }
       if (on && seat >= 0) sit(-1)
-      return pee.setHeld(on, s)
+      const wasUnzipped = pee.unzipped
+      const res = pee.setHeld(on, s)
+      if (on) sound.start()
+      if (res === 'started' && !wasUnzipped && pee.unzipped) sound.zipper(true)
+      return res
     },
     setUnzipped(on: boolean) {
       if (!c.peeEnabled) {
@@ -2090,6 +2179,7 @@ export function createView(
         stoneHeat: lastPee.stoneHeat,
         hitStonesNow: lastPee.hitStonesNow,
         hitBucketNow: lastPee.hitBucketNow,
+        hitSnowPotNow: lastPee.hitSnowPotNow,
         relieved: lastPee.relieved,
         emptied: lastPee.emptied,
         autoZipped: lastPee.autoZipped,
@@ -2106,6 +2196,7 @@ export function createView(
     },
     overStove,
     overTubStove,
+    overBucket,
     hands,
     stick,
     run,
@@ -2130,6 +2221,9 @@ export function createView(
     },
     syncCigaretteBrand() {
       paintCigaretteBrand(cigPackTex, c.cigaretteBrand)
+    },
+    syncMatchboxBrand() {
+      paintMatchboxBrand(matchTex, c.matchboxBrand)
     },
   }
 }

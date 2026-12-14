@@ -73,7 +73,7 @@ export function carriers(
   grip: TransformNode,
   log: Mesh,
   sound: Sound,
-  mark: (x: number, z: number) => void,
+  mark: (x: number, z: number) => number | void,
 ) {
   const pan = new Batch()
   pan.cyl(0, 0, 0, 0.12, 0.23, S.Steel, 1.28, 0.155, false)
@@ -169,8 +169,10 @@ export function carriers(
     kick = Math.min(1, kick + n / 85)
     if (stroke >= 28 || s.pot.full) {
       const count = Math.min(12, Math.ceil(stroke / 12))
+      const scoopedMl = stroke
       stroke = 0
-      mark(p.x, p.z)
+      const peeHit = mark(p.x, p.z) || 0
+      if (peeHit > 0.03) s.pot.infuseSnowPee(scoopedMl, peeHit)
       for (let i = 0; i < count; i++) {
         const f = flakes[next++ % flakes.length]
         f.age = -i * 0.01

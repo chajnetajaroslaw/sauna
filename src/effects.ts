@@ -63,7 +63,14 @@ void main(){
  float d=dot(q,q),k=attr.z,a=attr.w;
  if(d>=1.)discard;
  vec3 c=vec3(1.);
- if(k< -33.5){
+ if(k< -34.5){
+   // Silky pale olive-green fart wisps (same soft organic curl as cigarette smoke).
+   vec2 p=q*2.3+vec2(sin(time*.35)*.4,-time*.42);
+   float fog=quality<.5?nz(p*2.1):f(p*1.5+vec2(nz(p+time*.2),nz(p-time*.22))*.9);
+   float edge=pow(1.-d,1.45);
+   c=mix(vec3(.62,.74,.48),vec3(.86,.91,.74),smoothstep(.2,.82,fog))*(.65+.35*lampColor);
+   a*=edge*smoothstep(.12,.8,fog+.22);
+ }else if(k< -33.5){
    // Thick billowing cabin fire smoke: dark charcoal curls with warm flickering fire underglow.
    vec2 p=q*2.6+vec2(sin(time*.5+q.y*2.)*.35,-time*.95);
    float fog=quality<.5?nz(p*2.):f(p*1.5+vec2(nz(p+time*.3),nz(p-time*.28))*1.2);
@@ -255,6 +262,8 @@ type SmokePuff = {
   buoyancy: number
   /** Rendered with the brown-grey tar wisp sprite instead of tobacco smoke. */
   tar?: boolean
+  /** Rendered with silky pale-green fart wisps instead of tobacco smoke. */
+  fart?: boolean
 }
 type Spark = {
   pos: V
@@ -353,9 +362,11 @@ export class Effects {
     density: number,
     buoyancy = 0.24,
     tar = false,
+    fart = false,
   ) {
     this.smokePuffs.push({
       tar,
+      fart,
       pos: pos.clone(),
       vel: vel.clone(),
       age: 0,
@@ -424,12 +435,44 @@ export class Effects {
   /** Slots of the colour palette currently sent to the shader. */
   palette: PaletteEntry[] = []
   private tarAcc = 0
+  private fartAcc = 0
   private aromaMix: Mix = {}
   private pourMixRef: Mix = {}
   private aromaRealism = true
   private aromaFx = 1
   private mote: Mote = { x: 0, y: 0, z: 0, size: 0, alpha: 0 }
   private paletteData = new Float32Array(PALETTE_SIZE * 3)
+  /** Silky pale-green wisp trail released on a fart (cigarette-smoke subtlety). */
+  emitFart(origin: V, backDir: V) {
+    const dir = backDir.clone().normalize()
+    for (let i = 0; i < 6; i++) {
+      const vel = dir
+        .scale(0.32 + Math.random() * 0.45)
+        .addInPlaceFromFloats(
+          (Math.random() - 0.5) * 0.48,
+          0.06 + Math.random() * 0.16,
+          (Math.random() - 0.5) * 0.48,
+        )
+      const p = origin.add(
+        new V(
+          (Math.random() - 0.5) * 0.16,
+          (Math.random() - 0.5) * 0.1,
+          (Math.random() - 0.5) * 0.16,
+        ),
+      )
+      this.emitSmokePuff(
+        p,
+        vel,
+        0.04 + Math.random() * 0.025,
+        0.3 + Math.random() * 0.18,
+        2.5 + Math.random() * 1.2,
+        0.24 + Math.random() * 0.08,
+        0.13,
+        false,
+        true,
+      )
+    }
+  }
   /**
    * A cough: a few puffs of fog-coloured breath plus tiny spray droplets from the mouth.
    */
@@ -829,7 +872,7 @@ export class Effects {
       if (distCam < 0.04) continue
       const r = o.size + o.grow * Math.sqrt(u)
       const fade = smooth(o.age * 8.5) * Math.pow(1 - u, 1.45) * smooth(distCam / 0.11)
-      add(q.x, q.y, q.z, r, r * (1.06 + 0.14 * u), o.tar ? -13 : -8, o.density * fade)
+      add(q.x, q.y, q.z, r, r * (1.06 + 0.14 * u), o.fart ? -35 : o.tar ? -13 : -8, o.density * fade)
     }
     // Pressurized fire-extinguisher CO2 / foam clouds.
     this.foamPuffs = this.foamPuffs.filter((fp) => fp.age < fp.life)
@@ -1384,6 +1427,31 @@ export class Effects {
           )
         }
       } else this.tarAcc = 0
+      // Subtle low-hanging pale-green wisps while fart gas lingers indoors.
+      const fartK = clamp((s.aromas.fart || 0) * 0.65)
+      if (caps.tar > 0 && fartK > 0.12 && !s.outdoors) {
+        this.fartAcc += dt * (1.4 + 3.2 * fartK)
+        let live = 0
+        for (const o of this.smokePuffs) if (o.fart) live++
+        const maxFart = Math.max(8, Math.floor(caps.tar * 0.45))
+        const r = Math.random
+        while (this.fartAcc >= 1) {
+          this.fartAcc--
+          if (live >= maxFart || this.smokePuffs.length > 230) continue
+          live++
+          this.emitSmokePuff(
+            new V((r() * 2 - 1) * (w - 0.45), 0.38 + r() * 0.85, rear + 0.35 + r() * (1.9 - rear - 0.5)),
+            new V((r() - 0.5) * 0.12, 0.06 + r() * 0.1, (r() - 0.5) * 0.12),
+            0.055,
+            0.28 + r() * 0.14,
+            2.6 + r() * 1.5,
+            0.11 + 0.09 * fartK,
+            0.1,
+            false,
+            true,
+          )
+        }
+      } else this.fartAcc = 0
       // Ceiling layering: big slow billboards under the roof tinted by the lightest aroma, drifting to the vent.
       if (caps.ceiling > 0 && this.palette.length > 0 && !s.outdoors && s.ceilingSteam > 0.1) {
         let best = 0,

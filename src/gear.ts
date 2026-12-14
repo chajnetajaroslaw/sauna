@@ -3,6 +3,7 @@ import { kitchen } from './barbecue'
 import { CigaretteVisual } from './cigarette'
 import { addCigPack } from './cigpacks'
 import { buildBeerBottle } from './beers'
+import { addMatchbox } from './matchboxes'
 import { Batch, Surface as S, V, pi } from './geometry'
 import { dimensions, MAX_BEERS, MAX_BENCH_TOWELS, type Config } from './model'
 import type { yard } from './levels'
@@ -96,49 +97,7 @@ function shape(item: Item) {
     case 'cigarette':
       break
     case 'matches':
-      // Classic Nordic sauna matchbox: red-amber sleeve, dark striker strip, inner birch tray & tipped matches
-      {
-        const s0 = g.vertices
-        g.box(0, 0, 0, 0.056, 0.017, 0.038, S.Tint, 1, 0.002)
-        g.paint(s0, [0.76, 0.21, 0.11])
-        // Creamy Nordic label panel on top of matchbox
-        g.box(0, 0.0089, 0, 0.044, 0.0012, 0.027, S.Fabric, 0.94, 0.0005)
-        g.box(0, 0.0097, 0, 0.014, 0.001, 0.014, S.Brass, 1.15, 0.0005)
-        // Dark phosphorus striker strips on both long sides
-        for (const side of [-1, 1])
-          g.box(0, 0, side * 0.0193, 0.052, 0.013, 0.0015, S.Black, 1, 0.0004)
-        // Partially slid-out inner birch tray peeking out
-        g.box(0.012, 0, 0, 0.05, 0.014, 0.033, S.Wood, 1.32, 0.001)
-        // Little wooden matchsticks with crimson striker heads inside the open end
-        for (let i = -2; i <= 2; i++) {
-          const z = i * 0.0055
-          g.rod(
-            new V(0.014, 0.002, z),
-            new V(0.035 + (i % 2 ? 0.003 : 0), 0.0025, z),
-            0.0014,
-            S.Wood,
-            1.45,
-            0.0014,
-            6,
-          )
-          const h0 = g.vertices
-          g.oval(
-            0.036 + (i % 2 ? 0.003 : 0),
-            0.0025,
-            z,
-            0.0028,
-            0.0022,
-            0.0022,
-            S.Tint,
-            1,
-            0,
-            0,
-            0,
-            6,
-          )
-          g.paint(h0, [0.85, 0.15, 0.09])
-        }
-      }
+      addMatchbox(g)
       break
     case 'axe':
       rod(
@@ -239,7 +198,7 @@ export function equipment(
   const mounts = rack.build('pegs and pack', m)
   const indoorMatches = shape('matches').build('indoor matches', m)
   indoorMatches.position.copyFrom(matchIndoor)
-  indoorMatches.rotation.set(0, -0.22, 0)
+  indoorMatches.rotation.set(0, pi * 0.45, 0)
   const cloth = c.towels ? towel(m) : undefined
   const cig = new CigaretteVisual('cigarette', m)
   const bottle = buildBeerBottle(m, c.beerBrand, 'held beer', -1)
@@ -281,7 +240,11 @@ export function equipment(
       mesh.position.copyFrom(home)
       const rotation = new V(
         key === 'axe' ? 0.41 : 0,
-        key === 'beer' ? pi : ['whisk', 'fan'].includes(key) ? pi / 2 : 0,
+        key === 'beer' || key === 'matches'
+          ? pi
+          : ['whisk', 'fan'].includes(key)
+            ? pi / 2
+            : 0,
         key === 'axe' ? 0.73 : 0,
       )
       mesh.rotation.copyFrom(rotation)

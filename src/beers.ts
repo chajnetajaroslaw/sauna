@@ -243,24 +243,29 @@ export function bottlePreview(scene: Scene) {
       uniform mat4 worldViewProjection, world;
       uniform vec3 eye;
       varying float rim;
+      varying float base;
       void main(){
         vec3 p=(world*vec4(position,1.)).xyz;
         rim=1.-abs(dot(normalize(eye-p),mat3(world)*normal));
+        base=smoothstep(-0.089,-0.091,position.y);
         gl_Position=worldViewProjection*vec4(position,1.);
       }`,
     fragmentSource: `
       precision highp float;
       varying float rim;
+      varying float base;
       uniform float valid;
       void main(){
-        vec3 tint=mix(vec3(1.,.34,.19),vec3(.58,1.,.88),valid);
-        gl_FragColor=vec4(tint,.34+.61*rim*rim);
+        vec3 tint=mix(vec3(1.,.34,.19),vec3(.52,1.,.86),valid);
+        float alpha=mix(.30+.62*rim*rim,.86,base);
+        gl_FragColor=vec4(tint,alpha);
       }`,
   }, {
     attributes: ['position', 'normal'],
     uniforms: ['worldViewProjection', 'world', 'eye', 'valid'],
     needAlphaBlending: true,
   })
+  mat.backFaceCulling = false
   const g = new Batch()
   const profile = [[-.095,.036],[-.088,.041],[.06,.041],[.128,.021],[.19,.016],[.21,.019]]
   for (let i = 1; i < profile.length; i++) {
@@ -268,7 +273,18 @@ export function bottlePreview(scene: Scene) {
     g.rod(new V(0, y, 0), new V(0, top, 0), r, S.Tint, 1, radius, 16, false)
   }
   g.cyl(0, .21, 0, .019, .008, S.Tint, 1, .019, true, 16)
+  // Crisp surface footprint ring around the bottle base for exact placement alignment.
+  const ringSeg = 24, rIn = 0.045, rOut = 0.066, ringY = -0.092
+  const ringStart = g.vertices
+  for (let i = 0; i <= ringSeg; i++) {
+    const a = (i / ringSeg) * 2 * pi
+    const ca = Math.cos(a), sa = Math.sin(a)
+    g.vertex(new V(ca * rOut, ringY, sa * rOut), V.Up(), i / ringSeg, 1, S.Tint, 1)
+    g.vertex(new V(ca * rIn, ringY, sa * rIn), V.Up(), i / ringSeg, 0, S.Tint, 1)
+    if (i) g.quad(ringStart + (i - 1) * 2, 2)
+  }
   const mesh = g.build('beer placement preview', mat)
+  mesh.isPickable = false
   return { mesh, mat }
 }
 

@@ -61,6 +61,7 @@ export type PeeStepResult = {
   floorHits: { x: number; z: number }[]
   hitStonesNow: boolean
   hitBucketNow: boolean
+  hitSnowPotNow: boolean
   hitTubStoveNow: boolean
   relieved: boolean
   emptied: boolean
@@ -160,6 +161,7 @@ export class PeeSystem {
     const floorHits: PeeStepResult['floorHits'] = []
     let hitStonesNow = false
     let hitBucketNow = false
+    let hitSnowPotNow = false
     let hitTubStoveNow = false
     let relieved = false
     let emptied = false
@@ -187,6 +189,7 @@ export class PeeSystem {
         floorHits,
         hitStonesNow,
         hitBucketNow,
+        hitSnowPotNow,
         hitTubStoveNow,
         relieved,
         emptied,
@@ -334,6 +337,7 @@ export class PeeSystem {
     const nextParcels: PeeParcel[] = []
     let stonesImpactWeight = 0
     let bucketImpactWeight = 0
+    let snowPotImpactWeight = 0
     let indoorImpactWeight = 0
 
     for (const p of this.parcels) {
@@ -378,6 +382,9 @@ export class PeeSystem {
         } else if (hit === 'bucket') {
           hitBucketNow = true
           bucketImpactWeight += dt * 0.55
+        } else if (hit === 'snowPot') {
+          hitSnowPotNow = true
+          snowPotImpactWeight += dt * 0.55
         } else if (hit === 'wood' && inCabin) {
           if (hitY === 0.03) floorHits.push({ x: nx, z: nz })
           indoorImpactWeight += dt * 0.45
@@ -405,6 +412,9 @@ export class PeeSystem {
     }
     if (bucketImpactWeight > 0) {
       s.peeInBucket(Math.min(bucketImpactWeight, dt * 1.2))
+    }
+    if (snowPotImpactWeight > 0) {
+      s.peeInSnowPot(Math.min(snowPotImpactWeight, dt * 1.2))
     }
     if (indoorImpactWeight > 0) {
       s.peeIndoors(Math.min(indoorImpactWeight, dt * 1.0), c)
@@ -457,6 +467,7 @@ export class PeeSystem {
       floorHits,
       hitStonesNow,
       hitBucketNow,
+      hitSnowPotNow,
       hitTubStoveNow,
       relieved,
       emptied,
@@ -476,13 +487,13 @@ export class PeeSystem {
   ) {
     // Lively sparkling splash droplets bouncing off the impact point.
     const splashCount =
-      hit === 'stones' || hit === 'water' || hit === 'bucket' ? 3 : 2
+      hit === 'stones' || hit === 'water' || hit === 'bucket' || hit === 'snowPot' ? 3 : 2
     if (this.splashes.length < 210) {
       for (let i = 0; i < splashCount; i++) {
         if (hit === 'snow' && i > 0 && this.rand() > 0.6) continue
         const th = this.rand() * Math.PI * 2
         const spd =
-          (hit === 'stones' ? 0.78 : hit === 'water' || hit === 'bucket' ? 0.65 : 0.46) *
+          (hit === 'stones' ? 0.78 : hit === 'water' || hit === 'bucket' || hit === 'snowPot' ? 0.65 : 0.46) *
           (0.45 + this.rand() * 0.9)
         this.splashes.push({
           x,

@@ -7,6 +7,7 @@ export type Surface =
   | 'snow'
   | 'stones'
   | 'bucket'
+  | 'snowPot'
   | 'water'
   | 'wood'
   | 'tubStove'
@@ -28,24 +29,27 @@ export type SurfaceCtx = {
   sz: number
   bx: number
   bz: number
+  snowStand: { x: number; y: number; z: number }
+  snowFloor: { x: number; y: number; z: number }
+  potStand: { x: number; y: number; z: number }
   land: ReturnType<typeof yard>
   snowCover: number
 }
 
 export function surfaceCtx(c: Config, snowCover: number): SurfaceCtx {
-  const { w, rear, sx, sz, bx, bz } = dimensions(c)
-  return { w, rear, sx, sz, bx, bz, land: yard(c.level), snowCover }
+  const { w, rear, sx, sz, bx, bz, snowStand, snowFloor, potStand } = dimensions(c)
+  return { w, rear, sx, sz, bx, bz, snowStand, snowFloor, potStand, land: yard(c.level), snowCover }
 }
 
 /**
  * Classify where a point that moved from `prevY` to `y` ends up: oven stones,
- * water bucket, cabin walls and floor, tub stove, tub water, creek, snow or
- * bare ground. Shared by pee, vomit and (later) chopping debris. Pass a
- * `ctx` from `surfaceCtx()` when classifying many points in one frame.
+ * water bucket, snow bucket, cabin walls and floor, tub stove, tub water,
+ * creek, snow or bare ground. Shared by pee, vomit and (later) chopping debris.
+ * Pass a `ctx` from `surfaceCtx()` when classifying many points in one frame.
  */
 export function classifySurface(
   c: Config,
-  _s: Sauna,
+  s: Sauna,
   x: number,
   y: number,
   z: number,
@@ -53,42 +57,58 @@ export function classifySurface(
   snowCover: number,
   ctx: SurfaceCtx = surfaceCtx(c, snowCover),
 ): SurfaceHit {
-  const { w, rear, sx, sz, bx, bz, land } = ctx
+  const { w, rear, sx, sz, bx, bz, snowStand, snowFloor, potStand, land } = ctx
   const inCabin = Math.abs(x) <= w + 0.04 && z >= rear - 0.04 && z <= 2.04
+  const hitsPot = (sp: { x: number; y: number; z: number }) =>
+    Math.hypot(x - sp.x, z - sp.z) < 0.195 &&
+    y <= sp.y + 0.14 &&
+    prevY >= sp.y - 0.14
   let hit: Surface = ''
   let hitY = y
   if (inCabin) {
-    // 1. Sauna oven stones and hot stove body
-    const distStove = Math.hypot(x - sx, z - sz)
-    if (distStove < 0.49 && y <= 1.13 && prevY >= 0.72) {
-      hit = 'stones'
-      hitY = Math.max(y, 1.04)
-    } else if (Math.abs(x - sx) < 0.46 && Math.abs(z - sz) < 0.44 && y <= 1.05) {
-      hit = 'stones'
-    } else if (
-      // 2. Sauna water bucket
-      Math.hypot(x - bx, z - bz) < 0.215 &&
-      y <= 0.745 &&
-      prevY >= 0.44
-    ) {
-      hit = 'bucket'
-      hitY = 0.72
-    } else if (
-      // 3. Cabin walls
-      Math.abs(x) >= w - 0.045 ||
-      z <= rear + 0.045 ||
-      z >= 1.96
-    ) {
-      hit = 'wood'
-    } else if (y <= 0.03) {
-      // 4. Sauna floor
-      hit = 'wood'
-      hitY = 0.03
+    // 0. Snow bucket sitting on the stove or beside the wooden bucket
+    if (s.pot.location === 'stove' && hitsPot(potStand)) {
+      hit = 'snowPot'
+      hitY = potStand.y + 0.11
+    } else if (s.pot.location === 'floor' && hitsPot(snowFloor)) {
+      hit = 'snowPot'
+      hitY = snowFloor.y + 0.11
+    } else {
+      // 1. Sauna oven stones and hot stove body
+      const distStove = Math.hypot(x - sx, z - sz)
+      if (distStove < 0.49 && y <= 1.13 && prevY >= 0.72) {
+        hit = 'stones'
+        hitY = Math.max(y, 1.04)
+      } else if (Math.abs(x - sx) < 0.46 && Math.abs(z - sz) < 0.44 && y <= 1.05) {
+        hit = 'stones'
+      } else if (
+        // 2. Sauna water bucket
+        Math.hypot(x - bx, z - bz) < 0.215 &&
+        y <= 0.745 &&
+        prevY >= 0.44
+      ) {
+        hit = 'bucket'
+        hitY = 0.72
+      } else if (
+        // 3. Cabin walls
+        Math.abs(x) >= w - 0.045 ||
+        z <= rear + 0.045 ||
+        z >= 1.96
+      ) {
+        hit = 'wood'
+      } else if (y <= 0.03) {
+        // 4. Sauna floor
+        hit = 'wood'
+        hitY = 0.03
+      }
     }
   } else {
     // Outdoors
     const onPorch = z < rear && z >= rear - 1.98 && Math.abs(x) < w + 0.21
-    if (
+    if (s.pot.location === 'porch' && hitsPot(snowStand)) {
+      hit = 'snowPot'
+      hitY = snowStand.y + 0.11
+    } else if (
       Math.abs(x - land.stove.x) < 0.36 &&
       Math.abs(z - land.stove.z) < 0.38 &&
       y <= 0.96

@@ -9,7 +9,7 @@ uniform vec4 detail,beerData,fireFX,scanFX;
 uniform sampler2D stoneState;
 uniform vec4 plume,ladleAim;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
-uniform sampler2D cedar,land,grain,beerTex,speakerTex,cigPackTex;
+uniform sampler2D cedar,land,grain,beerTex,speakerTex,cigPackTex,matchTex;
 #define T sim.x
 #define FLAME sim.y
 #define DAY climate.x
@@ -555,6 +555,11 @@ vec3 shade(){
      col+=vec3(.18,.15,.12)*pow(sat(dot(refl,normalize(nearLamp-p))),16.)*LAMP;
      col+=vec3(.08,.075,.07)*fres;
    }
+ }else if(k==40){
+   vec3 mb=texture2D(matchTex,st).rgb;
+   float paper=.95+.08*noise(st*520.);
+   col=mb*paper*(light+vec3(.09,.075,.06))*(.82+.24*sat(n.y+.35));
+   col+=vec3(.11,.095,.08)*pow(sat(dot(refl,normalize(vec3(.2,.85,-.35)))),14.);
  }else if(k==38){
    vec3 pk=texture2D(cigPackTex,st).rgb;
    float paper=.95+.08*noise(st*480.);

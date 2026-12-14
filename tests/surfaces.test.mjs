@@ -48,3 +48,22 @@ test('building the context once matches the one-off call', () => {
     assert.deepEqual(classifySurface(c, s, x, y, z, py, 1, ctx), classifySurface(c, s, x, y, z, py, 1))
   }
 })
+
+test('snow bucket classifies as snowPot on porch, cabin floor, and stove', () => {
+  const { snowStand, snowFloor, potStand } = dimensions(c)
+  const local = new Sauna()
+  local.start(c)
+
+  local.pot.location = 'porch'
+  assert.equal(classifySurface(c, local, snowStand.x, snowStand.y + 0.05, snowStand.z, snowStand.y + 0.25, 1).hit, 'snowPot')
+
+  local.pot.location = 'floor'
+  assert.equal(classifySurface(c, local, snowFloor.x, snowFloor.y + 0.05, snowFloor.z, snowFloor.y + 0.25, 0).hit, 'snowPot')
+
+  local.pot.location = 'stove'
+  assert.equal(classifySurface(c, local, potStand.x, potStand.y + 0.05, potStand.z, potStand.y + 0.3, 0).hit, 'snowPot')
+
+  // Held pot does not collide as a stationary prop.
+  local.pot.location = 'held'
+  assert.notEqual(classifySurface(c, local, snowFloor.x, snowFloor.y + 0.05, snowFloor.z, snowFloor.y + 0.25, 0).hit, 'snowPot')
+})

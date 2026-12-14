@@ -87,6 +87,41 @@ export class SnowPot {
     this.snow += n
     return n
   }
+  /** Infuse snow scooped over an outdoor yellow-snow patch. */
+  infuseSnowPee(ml: number, intensity: number) {
+    if (!this.volume || ml <= 0 || intensity <= 0.03) return false
+    const strength = Math.min(1, intensity)
+    const addAmt = (ml / ballSize) * strength * 0.9
+    const room = Math.max(0, 12 - total(this.mix))
+    const n = Math.min(addAmt, room)
+    if (n <= 0) return false
+    this.mix.pee = (this.mix.pee || 0) + n
+    return true
+  }
+  /** Pee landing directly in the snow bucket: soaks snow for yellow snowballs or fills warm pee water. */
+  pee(amount: number) {
+    if (amount <= 0) return false
+    if (this.snow > 0) {
+      if (this.water > 0) {
+        const added = Math.min(Math.max(0, this.capacity - this.volume), amount * 110)
+        if (added > 0) {
+          this.temp = (this.water * this.temp + added * 36) / (this.water + added)
+          this.water += added
+        }
+      }
+    } else {
+      const added = Math.min(Math.max(0, this.capacity - this.water), amount * 130)
+      if (added > 0) {
+        this.temp = (this.water * this.temp + added * 36) / (this.water + added)
+        this.water += added
+      }
+    }
+    if (!this.volume) return false
+    const room = Math.max(0, 12 - total(this.mix))
+    const n = Math.min(amount * 2.2, room)
+    if (n > 0) this.mix.pee = (this.mix.pee || 0) + n
+    return true
+  }
   infuse(id: string, amount: number) {
     if (!this.volume || amount <= 0 || (id !== 'beer' && ingredient(id)?.kind !== 'oil'))
       return false

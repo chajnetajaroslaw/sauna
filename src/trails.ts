@@ -288,12 +288,54 @@ export function trails(scene: Scene, sound: Sound) {
     return cover
   }
   function scoop(x: number, z: number) {
-    const cx = Math.round((x + 12) * scale), cz = Math.round((z + 16) * scale)
-    for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) {
-      const p = ((cz + j) * size + cx + i) * 4
-      pixels[p] = Math.max(pixels[p], 255 * Math.max(0, 1 - (i * i + j * j) / 25))
+    const cx = Math.round((x + 12) * scale),
+      cz = Math.round((z + 16) * scale)
+    let peeSum = 0,
+      wSum = 0
+    for (let i = -5; i <= 5; i++) {
+      const px = cx + i
+      if (px < 0 || px >= size) continue
+      for (let j = -5; j <= 5; j++) {
+        const pz = cz + j
+        if (pz < 0 || pz >= size) continue
+        const w = Math.max(0, 1 - (i * i + j * j) / 25)
+        if (w <= 0) continue
+        const p = (pz * size + px) * 4
+        pixels[p] = Math.max(pixels[p], 255 * w)
+        if (cover > 0.06) {
+          const g = pixels[p + 1]
+          if (g > 0) {
+            peeSum += (g / 255) * w
+            const nextG = Math.max(0, Math.round(g * (1 - 0.55 * w)))
+            pixels[p + 1] = nextG < 6 ? 0 : nextG
+          }
+          wSum += w
+        }
+      }
     }
     markRect(cx - 5, cz - 5, cx + 5, cz + 5)
+    return wSum > 0 ? Math.min(1, (peeSum / wSum) * 1.35) : 0
   }
-  return { texture, update, clear, paintPee, flushDirty, scoop }
+  /** Fast O(1) yellow-snow check at world (x, z) for scoop prompt & sampling. */
+  function peeAt(x: number, z: number) {
+    if (cover <= 0.06) return 0
+    const cx = Math.round((x + 12) * scale),
+      cz = Math.round((z + 16) * scale)
+    let best = 0
+    for (const [dx, dz] of [
+      [0, 0],
+      [-2, 0],
+      [2, 0],
+      [0, -2],
+      [0, 2],
+    ]) {
+      const px = cx + dx,
+        pz = cz + dz
+      if (px < 0 || px >= size || pz < 0 || pz >= size) continue
+      const g = pixels[(pz * size + px) * 4 + 1]
+      if (g > best) best = g
+    }
+    return best / 255
+  }
+  return { texture, update, clear, paintPee, flushDirty, scoop, peeAt }
 }

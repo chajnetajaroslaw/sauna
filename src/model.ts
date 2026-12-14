@@ -92,6 +92,7 @@ export const defaults = {
   requireMatches: false,
   beerBrand: 0,
   cigaretteBrand: 0,
+  matchboxBrand: 0,
   season: 0,
   hour: 15.05,
   speed: 1,
@@ -160,6 +161,8 @@ export const defaults = {
   sicknessMode: 2,
   /** Toggleable manual puking with key K in Explore. */
   manualVomit: true,
+  /** Toggleable farting with key J. Clouds cabin air with green foul gas. */
+  fartEnabled: true,
   /** Ignore cigarette smoke irritation/nausea inside the sauna. */
   immuneSmoke: false,
   /** Ignore all bad air, foul scents, smoke, and stale-air distress. */
@@ -266,6 +269,7 @@ export function readConfig(data: any): Config {
     speakerColor: [0, 1, 2, 3],
     beerBrand: [0, 1],
     cigaretteBrand: [0, 1],
+    matchboxBrand: [0, 1],
     dose: scoopSizes,
     speed: [0, 1, 4, 12],
     bodyRate: [0.8, 1, 1.25],
@@ -967,6 +971,9 @@ export class Sauna {
   peeing = false
   peePressure = 0
   peeRelief = 0
+  /** Cooldown between farts (seconds) and total session fart counter. */
+  fartCd = 0
+  fartCount = 0
   peeStonesHit = 0
   hiccupTimer = 14
   hiccupPulse = 0
@@ -1087,6 +1094,11 @@ export class Sauna {
     this.ripple = 1
     this.swirl = 1
   }
+  /** Peeing into the snow bucket creates pee-infused snow (for yellow snowballs) or pee-infused water. */
+  peeInSnowPot(amount: number) {
+    if (this.paused || amount <= 0) return false
+    return this.#pot.pee(amount)
+  }
   /** Peeing on the indoor sauna floor or benches leaves a faint unmistakable whiff. */
   peeIndoors(amount: number, c: Config) {
     if (this.paused || this.outdoors || amount <= 0) return
@@ -1096,6 +1108,25 @@ export class Sauna {
       (this.aromas.pee || 0) + amount * 0.14 * scale,
     )
     this.scent = clamp(total(this.aromas))
+  }
+  /** Release a fart: clouds indoor sauna air with green foul gas that can trigger coughing & puking. */
+  fart(c: Config): 'ok' | 'disabled' | 'cooldown' | 'blocked' {
+    if (!c.fartEnabled) return 'disabled'
+    if (this.paused || this.incapacitated || this.diving) return 'blocked'
+    if (this.fartCd > 0) return 'cooldown'
+    this.fartCd = 0.55
+    this.fartCount++
+    this.appetite.fullness = Math.max(0, this.appetite.fullness - 0.015)
+    if (!this.outdoors) {
+      const scale = 46 / roomVolume(c)
+      this.aromas.fart = Math.min(2.2, (this.aromas.fart || 0) + 0.36 * scale)
+      this.scent = clamp(total(this.aromas))
+      // Light haze lets the subtle green volumetric tint read even in a dry sauna.
+      if (this.mist < 1.2) this.mist = Math.min(1.2, this.mist + 0.14 * scale)
+      if (this.ceilingSteam < 0.9)
+        this.ceilingSteam = Math.min(0.9, this.ceilingSteam + 0.06 * scale)
+    }
+    return 'ok'
   }
   /** Spilling beer on sauna oven stones boils into malty beer steam & intoxicating aroma. */
   spillBeerOnStones(amount: number, c: Config) {
@@ -1457,6 +1488,11 @@ export class Sauna {
       this.bladder = 0
       this.peeing = false
       this.peePressure = 0
+    }
+    this.fartCd = Math.max(0, this.fartCd - dt)
+    if (!c.fartEnabled && this.aromas.fart) {
+      delete this.aromas.fart
+      this.scent = clamp(total(this.aromas))
     }
     this.peeStonesHit = Math.max(0, this.peeStonesHit - dt * 1.45)
     this.peeRelief = Math.max(0, this.peeRelief - dt * 1.1)
