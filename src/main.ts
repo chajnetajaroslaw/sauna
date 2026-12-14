@@ -74,6 +74,7 @@ import {
 import { levels } from './levels'
 import { GAME_NAME, GAME_TITLE } from './brand'
 import { beerBrands } from './beers'
+import { cigaretteBrands } from './cigpacks'
 import { speakerFinishes, speakerSpot } from './speaker'
 import { scenarios } from './scenarios'
 import { clamp } from './model'
@@ -113,6 +114,7 @@ import {
   ytInfo,
   ytLabel,
 } from './ythistory'
+import { applyLaunchParams, configToPersist, type YouTubeLaunch } from './url'
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T
 const icon = (i: IconNode, size = 20) =>
@@ -130,13 +132,18 @@ let data
 try {
   data = JSON.parse(localStorage.getItem(store) || '{}')
 } catch {}
-const c = readConfig(data),
+const baseConfig = readConfig(data),
+  c = { ...baseConfig },
+  launch = applyLaunchParams(c, location.search),
   s = new Sauna(),
   sound = new Sound()
 s.start(c)
 const save = () => {
   try {
-    localStorage.setItem(store, JSON.stringify(c))
+    localStorage.setItem(
+      store,
+      JSON.stringify(configToPersist(c, baseConfig, launch.overridden)),
+    )
   } catch {}
 }
 const view = createView($<HTMLCanvasElement>('room'), c, s, sound, save)
@@ -197,7 +204,8 @@ let current = '',
   lastSeason = -1,
   previous = { ...c },
   exploreModal = false,
-  lastYtUrl = '',
+  lastYtUrl = launch.youtube?.url ?? '',
+  pendingYt: YouTubeLaunch | null = null,
   lastConditionHtml = '',
   videoPos: { x: number; y: number } | null = null
 const temp = (n: number) =>
@@ -727,6 +735,11 @@ function contents(kind: string): [string, string] {
             'beerBrand',
             beerBrands.map((b) => b.name),
           ) +
+          title('Cigarette brand') +
+          choose(
+            'cigaretteBrand',
+            cigaretteBrands.map((b) => b.name),
+          ) +
           progressCard() +
           title('Air') +
           choose('aromaFx', ['Off', 'Light', 'Full']) +
@@ -896,6 +909,11 @@ function contents(kind: string): [string, string] {
           choose(
             'beerBrand',
             beerBrands.map((b) => b.name),
+          ) +
+          title('Cigarette brand') +
+          choose(
+            'cigaretteBrand',
+            cigaretteBrands.map((b) => b.name),
           ) +
           '<div class="designFooter">' +
           action('undo', 'Discard', RotateCcw) +
@@ -1396,15 +1414,19 @@ function change(key: Key, value: string | boolean) {
   Object.assign(c, {
     [key]: typeof value === 'boolean' ? value : Number(value),
   })
+  launch.overridden.delete(key)
   if (key === 'saunaGrate' && !c.saunaGrate) s.grill[0] = null
   if (key === 'peeEnabled' && !c.peeEnabled) {
     view.setUnzipped(false)
     s.bladder = 0
   }
   if (key === 'speaker' || key === 'speakerColor') view.syncSpeaker()
+  if (key === 'cigaretteBrand') view.syncCigaretteBrand()
   if (key === 'compactPlayer') syncVideoLayout()
   if (key === 'level') {
     Object.assign(c, levels[c.level].room)
+    for (const k of ['width', 'depth', 'layout', 'wood'] as const)
+      launch.overridden.delete(k)
     view.rebuild()
   }
   if (key === 'scenario') {
@@ -1420,6 +1442,8 @@ function change(key: Key, value: string | boolean) {
   if (key === 'quality' || key === 'renderScale' || key === 'autoQuality') view.resize()
   // Any manual edit of a preset key turns the header to Custom (or back).
   if ((presetKeys as readonly string[]).includes(key)) {
+    launch.overridden.delete('difficulty')
+    launch.overridden.delete('realistic')
     c.difficulty = matchPreset(c)
     set('diffName', difficultyNames[c.difficulty])
   }
@@ -1461,11 +1485,90 @@ function syncVideoLayout() {
     toggleBtn.setAttribute('aria-label', tip)
   }
   const titleEl = video.querySelector('.videoTitle')
-  if (titleEl)
-    titleEl.textContent = c.compactPlayer ? 'YouTube · Audio' : 'YouTube'
+  if (titleEl) {
+    titleEl.textContent = pendingYt
+      ? pendingYt.kind === 'playlist'
+        ? 'Playlist · Click to play'
+        : 'Music · Click to play'
+      : c.compactPlayer
+        ? 'YouTube · Audio'
+        : 'YouTube'
+  }
   requestAnimationFrame(clampVideoPosition)
 }
+const ytIframeHtml = (src: string) =>
+  `<iframe title="YouTube music player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src="${src}"></iframe>`
+function detachPendingYtListeners() {
+  document.removeEventListener('pointerdown', onPendingYtPointer, true)
+  document.removeEventListener('keydown', onPendingYtKey, true)
+}
+function cancelPendingYouTube() {
+  pendingYt = null
+  video.classList.remove('pending')
+  detachPendingYtListeners()
+}
+function activatePendingYouTube() {
+  const yt = pendingYt
+  if (!yt) return false
+  cancelPendingYouTube()
+  sound.play(-1)
+  video.hidden = false
+  const stage = video.querySelector('.videoStage')
+  if (stage) {
+    video.querySelector('[data-a=startvideo]')?.remove()
+    stage.innerHTML = ytIframeHtml(yt.embedUrl)
+    syncVideoLayout()
+  } else {
+    openYouTubePlayer(yt.embedUrl)
+  }
+  if (current === 'music') renderPanel(true)
+  return true
+}
+function onPendingYtPointer(e: PointerEvent) {
+  if (!pendingYt) return
+  const target = e.target as Element | null
+  if (target?.closest('[data-a=stopvideo]')) {
+    // Wait for the click handler to close #video so the button doesn't shift under the pointer.
+    pendingYt = null
+    detachPendingYtListeners()
+    return
+  }
+  // Let player bar buttons handle their own click without shifting layout mid-click.
+  if (target?.closest('#video button')) return
+  activatePendingYouTube()
+}
+function onPendingYtKey(e: KeyboardEvent) {
+  if (!pendingYt) return
+  if (
+    e.key === 'Escape' ||
+    e.key === 'Shift' ||
+    e.key === 'Control' ||
+    e.key === 'Alt' ||
+    e.key === 'Meta'
+  )
+    return
+  activatePendingYouTube()
+}
+function openPendingYouTube(yt: YouTubeLaunch) {
+  pendingYt = yt
+  video.hidden = false
+  video.classList.add('pending')
+  video.innerHTML =
+    `<div class="videoBar" title="Drag to move player">` +
+    `<span class="videoDrag">${icon(GripHorizontal, 16)}<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><strong class="videoTitle">Music · Click to play</strong></span>` +
+    `<span class="videoActions">` +
+    btn('startvideo', icon(Play, 14), '', 'Start background music') +
+    btn('togglecompact', icon(Minimize2, 15), '', 'Compact audio-only mode') +
+    btn('music', icon(Music2, 15), '', 'Music & speaker settings') +
+    btn('stopvideo', icon(X, 15), '', 'Close player') +
+    `</span></div>` +
+    `<div class="videoStage">${btn('startvideo', icon(Play, 15) + 'Start background music', 'videoStartBtn', 'Start background music')}</div>`
+  syncVideoLayout()
+  document.addEventListener('pointerdown', onPendingYtPointer, true)
+  document.addEventListener('keydown', onPendingYtKey, true)
+}
 function openYouTubePlayer(src: string) {
+  cancelPendingYouTube()
   sound.play(-1)
   video.hidden = false
   video.innerHTML =
@@ -1476,7 +1579,7 @@ function openYouTubePlayer(src: string) {
     btn('music', icon(Music2, 15), '', 'Music & speaker settings') +
     btn('stopvideo', icon(X, 15), '', 'Close player') +
     `</span></div>` +
-    `<div class="videoStage"><iframe title="YouTube music player" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src="${src}"></iframe></div>`
+    `<div class="videoStage">${ytIframeHtml(src)}</div>`
   syncVideoLayout()
 }
 let videoDrag:
@@ -1574,6 +1677,9 @@ function handle(a: string) {
     const p = Number(key) as 0 | 1 | 2 | 3
     if (!(p >= 0 && p <= 3)) return
     const { needsNewSession } = applyPreset(c, p)
+    for (const k of presetKeys) launch.overridden.delete(k)
+    launch.overridden.delete('difficulty')
+    launch.overridden.delete('realistic')
     if (needsNewSession) pendingRestart = true
     save()
     renderPanel(true)
@@ -1618,10 +1724,16 @@ function handle(a: string) {
     renderPanel(true)
     return
   }
+  if (op === 'startvideo') {
+    activatePendingYouTube()
+    return
+  }
   if (op === 'togglecompact') {
     c.compactPlayer = !c.compactPlayer
+    launch.overridden.delete('compactPlayer')
     save()
-    syncVideoLayout()
+    if (pendingYt) activatePendingYouTube()
+    else syncVideoLayout()
     if (current === 'music') renderPanel(true)
     toast(c.compactPlayer ? 'Compact audio-only mode' : 'Video player expanded')
     return
@@ -1648,6 +1760,7 @@ function handle(a: string) {
     return
   }
   if (op === 'track' || op === 'stopvideo') {
+    cancelPendingYouTube()
     video.hidden = true
     video.innerHTML = ''
     if (op === 'track') {
@@ -1794,6 +1907,11 @@ function openMusicInExplore() {
   open('music')
 }
 function quickToggleMusic() {
+  if (pendingYt) {
+    activatePendingYouTube()
+    toast('YouTube playing')
+    return
+  }
   if (!video.hidden) {
     handle('stopvideo')
     toast('YouTube stopped')
@@ -2016,10 +2134,16 @@ function bodyFrame(dt: number) {
 let acc = 0,
   peeStoneToastCd = 0,
   peeBucketToastCd = 0,
-  peeAromaCoughCd = 3
+  peeAromaCoughCd = 3,
+  pendingLaunchToast = ''
 refresh()
 view.run(
   (dt) => {
+    if (pendingLaunchToast && !$('loading')) {
+      const msg = pendingLaunchToast
+      pendingLaunchToast = ''
+      if (view.hands.active) toast(msg)
+    }
     if (c.autoQuality && !current && !s.paused && !$('loading')) {
       const tier = graphics.sample(dt, c.quality, c.renderScale)
       if (tier !== undefined) {
@@ -2411,7 +2535,7 @@ document.body.insertAdjacentHTML(
 view.hands.wire(toast, view.sit, () => view.seat, {
   open: openMusicInExplore,
   toggle: quickToggleMusic,
-  playing: () => !video.hidden,
+  playing: () => !video.hidden && !pendingYt,
 })
 let locked = false
 function hasFinePointer() {
@@ -2430,7 +2554,15 @@ function lockExplorePointer() {
     set('look', 'Click · Look')
   }
 }
-function explore(on: boolean) {
+function exploreHint() {
+  const r = rules(c)
+  if (r.gatherWater && r.mustSplit)
+    return 'Turn around · gather water on the porch and split wood outside'
+  if (r.mustSplit) return 'Turn around · split wood outside to stock the rack'
+  if (r.gatherWater) return 'Turn around · gather water on the porch'
+  return 'E to interact · At the door, E passes through and Q opens or closes'
+}
+function explore(on: boolean, interactive = true) {
   cancelDoorHold()
   view.setUnzipped(false)
   exploreModal = false
@@ -2445,15 +2577,20 @@ function explore(on: boolean) {
   view.stick.z = 0
   view.keys.clear()
   if (on) {
-    sound.start()
     set('look', hasFinePointer() ? 'Click · Look' : 'Drag · Look')
-    lockExplorePointer()
-    toast(
-      rules(c).gatherWater || rules(c).mustSplit
-        ? 'Turn around · gather water on the porch and split wood outside'
-        : 'E to interact · At the door, E passes through and Q opens or closes',
-    )
-  } else if (document.pointerLockElement) document.exitPointerLock()
+    if (interactive) {
+      sound.start()
+      lockExplorePointer()
+      toast(exploreHint())
+    } else if ($('loading')) {
+      pendingLaunchToast = exploreHint()
+    } else {
+      toast(exploreHint())
+    }
+  } else {
+    pendingLaunchToast = ''
+    if (document.pointerLockElement) document.exitPointerLock()
+  }
 }
 $('walkMusic').onclick = () => openMusicInExplore()
 $('kneel').onclick = () => view.kneel()
@@ -2594,3 +2731,5 @@ joy.onlostpointercapture = () => {
   view.stick.x = view.stick.z = 0
   ;(joy.firstElementChild as HTMLElement).style.transform = 'none'
 }
+if (launch.explore) explore(true, false)
+if (launch.youtube) openPendingYouTube(launch.youtube)

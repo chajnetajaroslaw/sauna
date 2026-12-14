@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Smoking } from '../src/smoking.ts'
-import { Sauna, defaults } from '../src/model.ts'
+import { Sauna, defaults, readConfig } from '../src/model.ts'
 import { describe } from '../src/infusions.ts'
 
 function run(sm, seconds, dt = 1 / 60) {
@@ -155,4 +155,12 @@ test('Smoking indoors builds sauna fog and adds Cigarette smoke aroma', () => {
   assert.ok(s.mist > 0.2)
   assert.ok(s.aromas.smoke > 0.3)
   assert.match(describe(s.aromas), /Cigarette smoke/)
+})
+
+test('cigaretteBrand defaults to Klubowe (0) and validates config values', () => {
+  assert.equal(defaults.cigaretteBrand, 0)
+  assert.equal(readConfig({}).cigaretteBrand, 0)
+  assert.equal(readConfig({ cigaretteBrand: 1 }).cigaretteBrand, 1)
+  assert.equal(readConfig({ cigaretteBrand: 99 }).cigaretteBrand, 0)
+  assert.equal(readConfig({ cigaretteBrand: 'klubowe' }).cigaretteBrand, 0)
 })

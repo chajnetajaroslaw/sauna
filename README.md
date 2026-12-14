@@ -11,6 +11,17 @@ A single-player, first-person wood-fired sauna in Babylon.js. Run **Start Sauna.
 - Realistic enables cold exposure, open-firebox hazards, stale air, blackouts and fatal outcomes. In **Settings** you can disable fire, stale air, blackouts and fatalities individually. Exposure accelerates in the creek and when wet. A heated room or tub restores warmth. Open the cabin door or vent to clear stale air, and close the stove hatch to contain sparks. The simulation uses fictional game values and accelerated time.
 - Click the **timer** to choose Free play, Fire & ice or Aufguss. Objectives appear on the left. Choose Lake Inari or Pine Lodge under **Customize**.
 
+## Launch URL parameters
+
+The default URL launches in the regular mode using saved local settings. Add query parameters to share a specific starting setup without overwriting the recipient's saved defaults:
+
+- `?explore=1&wood=split` (shorthand: `?explore&split`) — launch straight into **Explore** mode (`E`) with an empty indoor rack so you must cut logs outside first.
+- `?explore=1&wood=split&yt=<VIDEO_ID>` or `&list=<PLAYLIST_ID>` — also queue custom YouTube background music (accepts bare video IDs, playlist IDs, full YouTube links, or both `yt` + `list`). Opens in compact audio-only mode and starts automatically on the first click or keypress to satisfy browser autoplay rules. Add `t=90` / `start=1m30s` to seek, `loop=0` to disable looping, or `video=1` to show the expanded video player.
+- `explore=1` / `mode=explore` (`0` or omitted for default mode) — start in Explore mode on foot.
+- `wood=split` | `stocked` | `endless` (aliases `logs`, or shorthand flags `split=1` / `cut=1` / `chop=1`) — set the firewood supply rule.
+- `yt` / `v` / `music` / `bgm` / `list` / `playlist` — custom YouTube video or playlist background music.
+- Optional overrides: `difficulty=relaxed|normal|realistic|hardcore`, `water=tap|gather`, `matches=0|1`, `hunger=0|1`, `chopDifficulty=casual|skilled|master`, `chopInjury=off|cuts|hazardous`, `scenario=free|fire|aufguss`, `level=inari|lodge`, `season=winter|spring|summer|autumn`, `compact=0|1`, `video=0|1`.
+
 ## Explore on foot
 
 Press **E** to explore. At the cabin door, **E** passes through and **Q** opens or closes the door. An open door cools and ventilates the room.

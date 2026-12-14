@@ -9,7 +9,7 @@ uniform vec4 detail,beerData;
 uniform sampler2D stoneState;
 uniform vec4 plume,ladleAim;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
-uniform sampler2D cedar,land,grain,beerTex,speakerTex;
+uniform sampler2D cedar,land,grain,beerTex,speakerTex,cigPackTex;
 #define T sim.x
 #define FLAME sim.y
 #define DAY climate.x
@@ -173,18 +173,42 @@ vec3 exterior(vec3 ray){
  col=mix(col,vec3(.74,.805,.89)*(.13+.8*DAY),clouds*(climate.z>1.5?.92:.46));
  return col;
 }
+// Smooth analytical water droplets on a jittered grid: crisp up close, never pixelated.
+float glassDrop(vec2 p,float scale,float density,float maxR,float paneDist){
+ vec2 g=p*scale;
+ vec2 cell=floor(g),f=fract(g);
+ vec2 m=mod(cell,256.);
+ float h1=fract(sin(dot(m,vec2(127.1,311.7)))*43758.5453);
+ if(h1<density)return 0.;
+ float h2=fract(sin(dot(m,vec2(269.5,183.3)))*43758.5453);
+ float h3=fract(sin(dot(m,vec2(419.2,371.9)))*43758.5453);
+ float rad=mix(maxR*.42,maxR,fract(h1*19.3));
+ vec2 c=rad+(1.-2.*rad)*vec2(h2,h3);
+ vec2 q=(f-c)/rad;
+ q.y*=.9;
+ float r=length(q);
+ float px=paneDist*.0012*scale/rad;
+ float edge=max(.14,px);
+ float fade=1.-smoothstep(.55,1.85,px);
+ float body=1.-smoothstep(1.-edge,1.+edge,r);
+ float spec=1.-smoothstep(0.,max(.38,px*1.3),length(q-vec2(-.22,.28)));
+ return (body*.13+spec*.82*body)*fade;
+}
 vec3 glassView(vec3 surface,vec3 fogged){
  vec3 d=P-eye;
  if(options.w<.5||eye.z>=1.97||eye.z<R||abs(eye.x)>W||P.z<2.1)return fogged;
- vec2 p=eye.xy+d.xy*((1.97-eye.z)/d.z);
+ float tPane=(1.97-eye.z)/d.z;
+ vec2 p=eye.xy+d.xy*tPane;
  vec2 uv=(p-vec2(-W+.19,.928))/vec2(2.*W-1.79,1.457);
  if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.))))return fogged;
+ float paneDist=length(d)*tPane;
  vec3 gtex=texture2D(clearGlass,uv).rgb;
  float clear=gtex.r,breath=gtex.g;
  float edge=min(min(p.x+W-.19,W-1.6-p.x),min(p.y-.928,2.385-p.y));
  float beads=fbm(p*41.);
- float moisture=.22*(1.-smoothstep(.0,.21,edge))*beads+detail.x*(.2+.22*beads+.21*smoothstep(.71,.83,noise(p*191.)));
- float breathFog=breath*(.42+.28*beads+.2*smoothstep(.65,.82,noise(p*175.)));
+ float fineFog=fbm(p*115.+vec2(3.7,1.9));
+ float moisture=.22*(1.-smoothstep(.0,.21,edge))*beads+detail.x*(.22+.24*beads+.14*smoothstep(.42,.8,fineFog));
+ float breathFog=breath*(.44+.3*beads+.14*smoothstep(.42,.8,fineFog));
  // Fog regrows as patchy coalescing droplets: big beads return first, small ones last.
  float coalesce=smoothstep(clamp(beads,.18,.8)-.18,clamp(beads,.18,.8)+.18,clear);
  float totalMoisture=sat(moisture*(1.-coalesce)+breathFog);
@@ -192,10 +216,17 @@ vec3 glassView(vec3 surface,vec3 fogged){
  float shine=exp(-length((abs(ref)-vec2(W-.16,1.75))*vec2(6.,3.)));
  // Preserve some contrast through backlit glass, even during heavy pours.
  vec3 window=mix(fogged,surface,detail.x*(.19+.23*clear));
- // Residual wetness along wipe edges: glinting beads and a soft sheen.
+ // Residual wetness along wipe edges: soft sheen everywhere, crisp analytical beads on Standard/Full detail.
  float wetStreak=gtex.b*(1.-totalMoisture);
- float wetSheen=wetStreak*(.3+.7*beads);
- float glint=wetStreak*smoothstep(.74,.9,noise(p*230.));
+ float wetSheen=wetStreak*(.22+.55*beads);
+ float glint=0.;
+ if(steamLayers.w>.5 && wetStreak>.02){
+   float rim=smoothstep(.06,.55,wetStreak);
+   glint=rim*glassDrop(p,78.,.74,.19,paneDist)*.62;
+   if(steamLayers.w>1.5){
+     glint+=wetStreak*glassDrop(p+vec2(.37,.61),155.,.78,.20,paneDist)*.38;
+   }
+ }
  // Trails on very damp glass, evaluated only on the pane at Full detail.
  if(steamLayers.w>1.5 && detail.x>.35){
    float lane=floor(p.x*19.);
@@ -208,8 +239,9 @@ vec3 glassView(vec3 surface,vec3 fogged){
    glint+=run*bead*.45;
    totalMoisture*=1.-run*(.38*trail+.2*bead);
  }
- vec3 wetLight=lampRGB*LAMP*.34+vec3(.1,.115,.13)*(.25+.75*DAY);
- return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),totalMoisture)+shine*lampRGB*.4*LAMP+wetSheen*wetLight*.5+glint*(wetLight*.9+.03);
+ vec3 wetLight=lampRGB*LAMP*.3+vec3(.12,.14,.17)*(.25+.75*DAY);
+ vec3 glintLight=mix(wetLight,vec3(.92,.95,1.)*(.22+.55*DAY+.28*LAMP),.58);
+ return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),totalMoisture)+shine*lampRGB*.4*LAMP+wetSheen*wetLight*.28+glint*glintLight;
 }
 vec3 fire(float power){
  vec2 uv=st;
@@ -506,6 +538,11 @@ vec3 shade(){
      col+=vec3(.18,.15,.12)*pow(sat(dot(refl,normalize(nearLamp-p))),16.)*LAMP;
      col+=vec3(.08,.075,.07)*fres;
    }
+ }else if(k==38){
+   vec3 pk=texture2D(cigPackTex,st).rgb;
+   float paper=.95+.08*noise(st*480.);
+   col=pk*paper*(light+vec3(.09,.075,.06))*(.82+.24*sat(n.y+.35));
+   col+=vec3(.14,.12,.1)*pow(sat(dot(refl,normalize(vec3(.2,.85,-.35)))),14.);
  }else if(k==35){
    vec4 lbl=texture2D(beerTex,st);
    if(lbl.a<.45)discard;

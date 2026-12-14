@@ -1,6 +1,7 @@
 import { towel } from './towel'
 import { kitchen } from './barbecue'
 import { CigaretteVisual } from './cigarette'
+import { addCigPack } from './cigpacks'
 import { buildBeerBottle } from './beers'
 import { Batch, Surface as S, V, pi } from './geometry'
 import { dimensions, MAX_BEERS, MAX_BENCH_TOWELS, type Config } from './model'
@@ -166,7 +167,7 @@ export function equipment(
   // Front wooden ledge of the indoor log rack (y = 0.872), completely clear of the oil tray.
   const matchIndoor = new V(w - 0.445, 0.881, rear + 0.74)
   const cigIndoor = c.saunaCigarettes
-    ? new V(w - 0.442, 0.887, rear + 0.4)
+    ? new V(w - 0.454, 0.887, rear + 0.4)
     : undefined
   const beerIndoor = c.saunaBeer
     ? new V(w - 0.445, 0.967, rear + 0.585)
@@ -175,7 +176,7 @@ export function equipment(
   const homes: Record<Item, V> = {
     axe: new V(stump.x + 0.35, 0.24, stump.z + 0.18),
     beer: new V(table.x - 0.36, 0.97, table.z - 0.07),
-    cigarette: new V(cigX, 0.909, cigZ - 0.01),
+    cigarette: new V(cigX - 0.064, 0.878, cigZ - 0.01),
     matches: matchOutdoor,
     fan: new V(-w + 0.16, 1.53, rear + 1.12),
     whisk: new V(-w + 0.14, 1.54, rear + 1.95),
@@ -194,24 +195,8 @@ export function equipment(
       S.Brass,
     )
   }
-  const addCigPack = (b: Batch, px: number, py: number, pz: number) => {
-    b.box(px, py, pz, 0.104, 0.03, 0.14, S.Fabric)
-    b.box(px, py + 0.001, pz + 0.046, 0.105, 0.032, 0.039, S.Brass)
-    // Spare cigarettes peeking subtly from the open pack.
-    for (let i = -2; i <= 2; i++) {
-      b.rod(
-        new V(px + i * 0.014, py + 0.004, pz - 0.064),
-        new V(px + i * 0.014, py + 0.004, pz - 0.082 - (i % 2 ? 0.007 : 0)),
-        0.0046,
-        S.Brass,
-        1.05,
-        0.0046,
-        8,
-      )
-    }
-  }
-  addCigPack(rack, cigX, 0.888, cigZ)
-  if (cigIndoor) addCigPack(rack, cigIndoor.x, cigIndoor.y, cigIndoor.z)
+  addCigPack(rack, cigX, 0.888, cigZ, pi)
+  if (cigIndoor) addCigPack(rack, cigIndoor.x, cigIndoor.y, cigIndoor.z, pi * 0.48)
   const mounts = rack.build('pegs and pack', m)
   const indoorMatches = shape('matches').build('indoor matches', m)
   indoorMatches.position.copyFrom(matchIndoor)

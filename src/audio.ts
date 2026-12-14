@@ -527,11 +527,32 @@ export function youtubeSource(input: string) {
           : url.searchParams.get('v') ||
             (['shorts', 'embed', 'live'].includes(parts[1]) ? parts[2] : '')
     const list = url.searchParams.get('list')
+    const validV = v && /^[\w-]{11}$/.test(v) ? v : ''
+    const validList = list && /^[\w-]{10,}$/.test(list) ? list : ''
+    if (!validV && !validList) return ''
     const base = 'https://www.youtube-nocookie.com/embed/'
-    if (v && /^[\w-]{11}$/.test(v))
-      return base + v + '?playsinline=1&autoplay=1'
-    if (list && /^[\w-]{10,}$/.test(list))
-      return base + 'videoseries?list=' + list + '&playsinline=1&autoplay=1'
+    const qp = new URLSearchParams()
+    if (validList) qp.set('list', validList)
+    qp.set('playsinline', '1')
+    qp.set('autoplay', '1')
+    qp.set('loop', '1')
+    if (validV && !validList) qp.set('playlist', validV)
+    const rawT = (url.searchParams.get('t') || url.searchParams.get('start') || '')
+      .trim()
+      .toLowerCase()
+    if (validV && rawT) {
+      let sec = 0
+      if (/^\d+$/.test(rawT)) sec = Number(rawT)
+      else {
+        const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(rawT)
+        if (m && (m[1] || m[2] || m[3]))
+          sec = Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0)
+      }
+      if (sec > 0 && sec <= 86400) qp.set('start', String(sec))
+    }
+    return validV
+      ? base + validV + '?' + qp.toString()
+      : base + 'videoseries?' + qp.toString()
   } catch {}
   return ''
 }

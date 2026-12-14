@@ -23,6 +23,7 @@ import type { Sound } from './audio'
 import { ventSpot, shelfSpot } from './room'
 import { speakerSpot } from './speaker'
 import { bottlePreview, getBeerBrand } from './beers'
+import { getCigaretteBrand } from './cigpacks'
 import { ingredient, describe, type RGB } from './infusions'
 import type { Glass } from './glass'
 import { BRUSH } from './glassField'
@@ -1446,7 +1447,9 @@ export function createHands(
               ? s.hat
                 ? 'Hang up hat'
                 : 'Wear sauna hat'
-              : 'Take ' + names[item.key],
+              : item.key === 'cigarette'
+                ? 'Take ' + getCigaretteBrand(c.cigaretteBrand).name
+                : 'Take ' + names[item.key],
           () => {
             if (lightDirectly) {
               lightCigarette('matches')
@@ -1491,7 +1494,7 @@ export function createHands(
           cp.y + 0.015,
           cp.z,
           0.145,
-          'Take Cigarette',
+          'Take ' + getCigaretteBrand(c.cigaretteBrand).name,
           () => pickup('cigarette'),
           2.25,
         )

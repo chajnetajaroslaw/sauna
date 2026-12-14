@@ -1,6 +1,7 @@
 import { windowGlass } from './glass'
 import { trails } from './trails'
 import { createBeerTexture, paintBeerBrand } from './beers'
+import { createCigPackTexture, paintCigaretteBrand } from './cigpacks'
 import {
   createSpeakerTexture,
   paintSpeakerTexture,
@@ -103,6 +104,7 @@ export function createView(
         'stainsRoom',
         'beerTex',
         'speakerTex',
+        'cigPackTex',
       ],
     },
   )
@@ -161,12 +163,14 @@ export function createView(
     glass = windowGlass(scene, c),
     stainMap = createStains(scene),
     beerTex = createBeerTexture(scene, c.beerBrand),
+    cigPackTex = createCigPackTexture(scene, c.cigaretteBrand),
     speakerTex = createSpeakerTexture(scene, c.speakerColor)
   m.setTexture('clearGlass', glass.texture)
   m.setTexture('stainsYard', stainMap.yard)
   m.setTexture('stainsRoom', stainMap.room)
   m.setTexture('tracks', prints.texture)
   m.setTexture('beerTex', beerTex)
+  m.setTexture('cigPackTex', cigPackTex)
   m.setTexture('speakerTex', speakerTex)
   let land = yard(c.level),
     submersion = 0,
@@ -304,6 +308,7 @@ export function createView(
     for (const o of [props.bucket, props.ladle, props.hatch, props.log])
       o.dispose()
     paintBeerBrand(beerTex, c.beerBrand)
+    paintCigaretteBrand(cigPackTex, c.cigaretteBrand)
     paintSpeakerTexture(speakerTex, c.speakerColor)
     props = furnish(c, m)
     effects.cloud = []
@@ -1363,9 +1368,13 @@ export function createView(
         c.window && towardWindow,
         weather > 1,
       )
+      const videoEl = document.getElementById('video')
       const musicActive =
         !sound.muted &&
-        (sound.track >= 0 || !document.getElementById('video')?.hidden)
+        (sound.track >= 0 ||
+          (!!videoEl &&
+            !videoEl.hidden &&
+            !videoEl.classList.contains('pending')))
       const musicEnergy = musicActive ? Math.max(0.38, c.music) : 0
       props.speaker.update(s.time, musicEnergy)
       m.setVector4(
@@ -1630,6 +1639,9 @@ export function createView(
     syncSpeaker() {
       props.speaker.setVisible(c.speaker)
       paintSpeakerTexture(speakerTex, c.speakerColor)
+    },
+    syncCigaretteBrand() {
+      paintCigaretteBrand(cigPackTex, c.cigaretteBrand)
     },
   }
 }
