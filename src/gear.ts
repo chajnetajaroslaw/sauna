@@ -17,6 +17,7 @@ export const names = {
   cigarette: 'Cigarette',
   matches: 'Matches',
   axe: 'Splitting axe',
+  extinguisher: 'Fire extinguisher',
 }
 export type Item = keyof typeof names
 function shape(item: Item) {
@@ -152,6 +153,34 @@ function shape(item: Item) {
       box(0, 0.451, 0.078, 0.073, 0.102, 0.164, S.Steel, 1.52)
       box(0, 0.454, 0.18, 0.041, 0.144, 0.069, S.Slate, 1.43)
       box(0, 0.454, 0.218, 0.012, 0.144, 0.014, S.Brass)
+      break
+    case 'extinguisher': {
+      // Classic red pressurized fire extinguisher with brass valve, gauge, squeeze lever & nozzle hose.
+      const red = [0.82, 0.105, 0.085] as const
+      const c0 = g.vertices
+      cyl(0, -0.04, 0, 0.074, 0.36, S.Tint, 1, 0.074, true)
+      g.oval(0, 0.14, 0, 0.074, 0.048, 0.074, S.Tint, 1, 0, 0, 0, 14)
+      g.paint(c0, red)
+      // Black rubber base ring & top collar
+      cyl(0, -0.222, 0, 0.077, 0.022, S.Black, 1, 0.076, true)
+      // White safety label band around front of cylinder
+      cyl(0, -0.02, 0, 0.0755, 0.125, S.Fabric, 0.94, 0.0755, false)
+      box(0, 0.015, 0.074, 0.064, 0.022, 0.005, S.Black, 1, 0.001)
+      // Brass valve neck & pressure gauge
+      cyl(0, 0.205, 0, 0.022, 0.056, S.Brass, 1.15, 0.02, true)
+      cyl(0, 0.212, 0.027, 0.014, 0.01, S.Brass, 1.2)
+      g.oval(0, 0.212, 0.032, 0.011, 0.011, 0.004, S.Fabric, 0.96, 0, 0, 0, 10)
+      // Carrying grip (back) and upper squeeze trigger lever
+      rod(new V(0, 0.212, -0.014), new V(0, 0.194, -0.102), 0.01, S.Black, 1, 0.009, 6)
+      rod(new V(0, 0.228, -0.012), new V(0, 0.252, -0.108), 0.009, S.Black, 1, 0.008, 6)
+      // Brass safety pin ring
+      g.oval(0.024, 0.222, -0.018, 0.012, 0.012, 0.003, S.Brass, 1.2, 0, 0, 0, 8)
+      // Flexible black hose looping forward to flared discharge horn
+      rod(new V(0, 0.21, 0.016), new V(0.044, 0.185, 0.078), 0.011, S.Black, 1, 0.01, 7)
+      rod(new V(0.044, 0.185, 0.078), new V(0.042, 0.08, 0.125), 0.01, S.Black, 1, 0.011, 7)
+      rod(new V(0.042, 0.08, 0.125), new V(0.024, 0.055, 0.225), 0.012, S.Black, 1, 0.026, 10)
+      break
+    }
   }
   return g
 }
@@ -160,7 +189,7 @@ export function equipment(
   m: Material,
   land: ReturnType<typeof yard>,
 ) {
-  const { w, rear } = dimensions(c),
+  const { w, rear, door } = dimensions(c),
     { table, stump } = land
   const cigX = table.x + 0.075,
     cigZ = table.z - 0.165
@@ -173,6 +202,8 @@ export function equipment(
     ? new V(w - 0.445, 0.967, rear + 0.585)
     : undefined
   const matchOutdoor = new V(table.x + 0.24, 0.884, table.z - 0.16)
+  // Mounted on the rear cabin wall right beside the door, always clear of door swing and log rack.
+  const extX = Math.min(door + 0.78, (door + w) * 0.5)
   const homes: Record<Item, V> = {
     axe: new V(stump.x + 0.35, 0.24, stump.z + 0.18),
     beer: new V(table.x - 0.36, 0.97, table.z - 0.07),
@@ -182,6 +213,7 @@ export function equipment(
     whisk: new V(-w + 0.14, 1.54, rear + 1.95),
     hat: new V(-w + 0.21, 1.53, rear + 2.55),
     towel: new V(-w + 0.4, 0.93, 0.14),
+    extinguisher: new V(extX, 0.82, rear + 0.155),
   }
   const grill = kitchen(c, land, m)
   const rack = new Batch()
@@ -194,6 +226,13 @@ export function equipment(
       0.016,
       S.Brass,
     )
+  }
+  // Dark steel wall bracket for the fire extinguisher beside the cabin door
+  {
+    const ep = homes.extinguisher
+    rack.box(ep.x, ep.y - 0.02, rear + 0.042, 0.11, 0.34, 0.022, S.Steel, 1.35, 0.003)
+    rack.box(ep.x, ep.y - 0.23, rear + 0.125, 0.13, 0.018, 0.16, S.Steel, 1.3, 0.002)
+    rack.box(ep.x, ep.y + 0.06, rear + 0.105, 0.165, 0.024, 0.022, S.Black, 1, 0.002)
   }
   addCigPack(rack, cigX, 0.888, cigZ, pi)
   if (cigIndoor) addCigPack(rack, cigIndoor.x, cigIndoor.y, cigIndoor.z, pi * 0.48)

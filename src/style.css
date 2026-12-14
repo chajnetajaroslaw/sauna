@@ -3183,3 +3183,531 @@ details.group[hidden] {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
 }
+
+
+/* ── Non-Invasive Cabin Scent Whisper Strip ─────────────────────────────── */
+#scentStrip {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  pointer-events: none;
+  font-size: 11px;
+  color: #f6ead9d6;
+  background: #140f0bb8;
+  border: 1px solid #fff2df1f;
+  backdrop-filter: blur(10px);
+  max-width: min(520px, 92vw);
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity 0.25s ease;
+}
+#scentStrip[hidden] {
+  display: none;
+}
+.scentLead {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: #d4bfa4a8;
+  margin-right: 2px;
+}
+.scentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #ffffff0a;
+  font-weight: 560;
+}
+.scentChip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 6px currentColor;
+  flex-shrink: 0;
+}
+.scentChip small {
+  font-size: 9.5px;
+  color: #e4d4be96;
+  font-weight: 500;
+}
+.scentChip.fresh {
+  background: #6ad99b18;
+  color: #ddfbe9;
+}
+.scentChip.foul {
+  background: #e8673a22;
+  color: #ffd5c2;
+}
+
+/* ── Sauna Procedure Guide & Exit Timing Advisor ──────────────────────── */
+#guideHud {
+  position: fixed;
+  top: 102px;
+  right: 16px;
+  z-index: 12;
+  width: min(296px, 84vw);
+  padding: 10px 12px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #f7ece0;
+  background: #17110cc9;
+  border: 1px solid #ffe8c824;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 26px #00000044;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+#guideHud[hidden] {
+  display: none;
+}
+#guideHud.lvl-1 {
+  width: min(262px, 78vw);
+  padding: 8px 11px;
+}
+#guideHud.urgent {
+  border-color: #ff6b4a99;
+  box-shadow: 0 8px 28px #66120666, 0 0 18px #ff5a3644;
+  animation: guidePulse 1.35s ease-in-out infinite;
+}
+@keyframes guidePulse {
+  0%, 100% { border-color: #ff6b4a88; }
+  50% { border-color: #ff9f6a; }
+}
+.guideTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.exitPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.25px;
+  background: #ffffff14;
+  color: #f5e6d3;
+}
+.exitPill.e-warming {
+  background: #ffaa4422;
+  color: #ffd799;
+}
+.exitPill.e-can-exit {
+  background: #48d68b2a;
+  color: #9bf5c4;
+  border: 1px solid #5ee29c44;
+}
+.exitPill.e-exit-soon {
+  background: #ff9d3830;
+  color: #ffd18a;
+  border: 1px solid #ffae4d55;
+}
+.exitPill.e-exit-now {
+  background: #ef3f2a55;
+  color: #fff2ee;
+  border: 1px solid #ff7b61aa;
+}
+.exitPill.e-cooling {
+  background: #53b8f228;
+  color: #b7e4ff;
+}
+.exitPill.e-reenter {
+  background: #ffd16628;
+  color: #ffe8a3;
+}
+.guideCycle {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #fff3e226;
+  background: #ffffff0c;
+  color: #e2d1bc;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.guideCycle:hover {
+  background: #ffffff1a;
+  color: #fff4e4;
+}
+.guideHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.guideHead kbd,
+.guideList kbd {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #ffe3b822;
+  border: 1px solid #ffe3b838;
+  color: #ffe6bf;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  flex-shrink: 0;
+}
+.guideSub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #e2d2bec4;
+}
+.guideList {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid #ffffff14;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.guideList li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbbba7aa;
+}
+.guideList li i {
+  font-style: normal;
+  width: 12px;
+  text-align: center;
+  font-weight: 700;
+}
+.guideList li.done {
+  color: #8ee0b2aa;
+  text-decoration: line-through;
+}
+.guideList li.active {
+  color: #fff3e2;
+  font-weight: 620;
+}
+.guideList li.urgent {
+  color: #ffb09c;
+  font-weight: 700;
+}
+.guideTip {
+  margin-top: 2px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #ffcf8714;
+  border: 1px solid #ffcf8722;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #f6dfb8d8;
+}
+
+/* ── Radar / Sense Mode 2D Overlay ────────────────────────────────────── */
+#radarLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  overflow: hidden;
+}
+#radarLayer[hidden] {
+  display: none;
+}
+.radarBanner {
+  position: fixed;
+  top: 104px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: #dff7ff;
+  background: #0b1b22cc;
+  border: 1px solid #59def255;
+  box-shadow: 0 4px 18px #04131966;
+}
+.radarBanner .rStain {
+  color: #c8ff54;
+}
+.radarBanner .rFire {
+  color: #ff8b52;
+}
+.radarBanner small {
+  color: #a4d9e8aa;
+}
+.radarPin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 640;
+  white-space: nowrap;
+  color: #f4fbff;
+  background: #0c1920c8;
+  border: 1px solid #7fe9f766;
+  box-shadow: 0 2px 10px #00000066;
+}
+.radarPin i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6ee9f7;
+  box-shadow: 0 0 8px #6ee9f7;
+}
+.radarPin small {
+  font-size: 9.5px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.radarPin.k-stain {
+  border-color: #b7ff3c99;
+  background: #1a2409d8;
+  color: #e6ffb0;
+}
+.radarPin.k-stain i {
+  background: #b7ff3c;
+  box-shadow: 0 0 10px #b7ff3c;
+}
+.radarPin.k-fire {
+  border-color: #ff6633cc;
+  background: #2f0d05e0;
+  color: #ffd4c2;
+}
+.radarPin.k-fire i {
+  background: #ff5522;
+  box-shadow: 0 0 12px #ff5522;
+}
+.radarPin.k-safety {
+  border-color: #4be8ff99;
+}
+.radarPin.k-clean i {
+  background: #5ee9b5;
+  box-shadow: 0 0 8px #5ee9b5;
+}
+.radarPin.k-station i,
+.radarPin.k-item i {
+  background: #ffcf70;
+  box-shadow: 0 0 8px #ffcf70;
+}
+.radarPin.urgent {
+  animation: radarBounce 0.9s ease-in-out infinite;
+}
+@keyframes radarBounce {
+  0%, 100% { transform: translate(-50%, -100%) scale(1); }
+  50% { transform: translate(-50%, -108%) scale(1.06); }
+}
+
+/* ── Fire Extinguisher Pressure Gauge HUD ─────────────────────────────── */
+#extHud {
+  position: fixed;
+  bottom: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+#extHud[hidden] {
+  display: none;
+}
+.extTrack {
+  width: 210px;
+  height: 7px;
+  border-radius: 999px;
+  background: #1b0e0cd8;
+  border: 1px solid #ff9a8a44;
+  overflow: hidden;
+}
+#extFill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #e03c2a, #ff7854 70%, #eef9ff);
+  transition: width 0.08s linear;
+}
+#extHud.spraying #extFill {
+  box-shadow: 0 0 12px #eef9ffaa;
+}
+#extHud.low #extFill {
+  background: linear-gradient(90deg, #b81d18, #ff5238);
+}
+#extHint {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff3ea;
+  text-shadow: 0 1px 6px #000b;
+}
+
+/* ── Playful Rhythmic QTE Breathing Minigame HUD ──────────────────────── */
+#breathHud {
+  position: fixed;
+  bottom: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px 12px 14px;
+  border-radius: 22px;
+  background: #12151bd9;
+  border: 1px solid #9ad9ff3a;
+  box-shadow: 0 12px 34px #04080e77, 0 0 24px #6bd2ff1e;
+  backdrop-filter: blur(16px);
+  cursor: pointer;
+  user-select: none;
+  max-width: min(440px, 92vw);
+}
+#breathHud[hidden] {
+  display: none;
+}
+#breathHud[data-phase='hold'] {
+  border-color: #ffd47077;
+  box-shadow: 0 12px 34px #04080e77, 0 0 26px #ffd47033;
+}
+#breathHud[data-phase='exhale'] {
+  border-color: #6fe6b566;
+}
+.breathVisual {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  flex-shrink: 0;
+}
+.breathVisual svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.bTrack {
+  fill: #0b111888;
+  stroke: #ffffff1f;
+  stroke-width: 2;
+}
+.bSweet {
+  fill: none;
+  stroke: #ffd26688;
+  transition: opacity 0.2s;
+}
+.bGate {
+  fill: none;
+  stroke: #ffcf54;
+  stroke-width: 7;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px #ffcf54cc);
+  transition: opacity 0.16s;
+}
+.bRing {
+  fill: #70d6ff1c;
+  stroke: #8ce4ff;
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 8px #70d6ff99);
+}
+#breathHud[data-phase='hold'] .bRing {
+  fill: #ffd47022;
+  stroke: #ffe08a;
+  filter: drop-shadow(0 0 10px #ffd470aa);
+}
+#breathHud[data-phase='exhale'] .bRing {
+  fill: #6ee8b720;
+  stroke: #8ff5cb;
+  filter: drop-shadow(0 0 10px #6ee8b799);
+}
+.bSpark {
+  fill: #fff7d4;
+  filter: drop-shadow(0 0 8px #ffcf54);
+  transition: opacity 0.12s;
+}
+.breathCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.breathCenter b {
+  font-size: 12px;
+  letter-spacing: 0.9px;
+  color: #fff6e8;
+}
+.breathCenter small {
+  font-size: 10px;
+  color: #a8d9eecc;
+  font-weight: 600;
+}
+#breathGrade {
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  background: #ffd466;
+  color: #1f1406;
+  box-shadow: 0 4px 14px #ffd46688;
+  animation: gradePop 0.32s cubic-bezier(0.2, 1.4, 0.3, 1);
+}
+#breathHud[data-grade='good'] #breathGrade {
+  background: #72e8b6;
+  color: #082418;
+  box-shadow: 0 4px 14px #72e8b677;
+}
+#breathHud[data-grade='miss'] #breathGrade {
+  background: #ff7c61;
+  color: #240904;
+  box-shadow: 0 4px 14px #ff7c6166;
+}
+@keyframes gradePop {
+  0% { transform: translate(-50%, 6px) scale(0.75); opacity: 0; }
+  100% { transform: translate(-50%, 0) scale(1); opacity: 1; }
+}
+.breathText {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+#breathPrompt {
+  font-size: 12.5px;
+  color: #fff7ec;
+  line-height: 1.25;
+}
+#breathCoach {
+  font-size: 11px;
+  color: #c5d9e8c8;
+  line-height: 1.35;
+}
+#radarBtn.on {
+  background: #3bd3e833;
+  border-color: #6ce8f888;
+  color: #d6fbff;
+}
+#breathBtn.on {
+  background: #6ee8b72e;
+  border-color: #82f0c477;
+  color: #d8ffef;
+}
+#breathBtn.urgent {
+  border-color: #ffd27288;
+  color: #ffe8b0;
+}

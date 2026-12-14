@@ -12,7 +12,7 @@ import { lampRGB } from './model'
 import { rmbIntent } from './intent'
 import { createHands } from './hands'
 import type { Sound } from './audio'
-import { Vector4 } from '@babylonjs/core/Maths/math.vector'
+import { Matrix, Vector4 } from '@babylonjs/core/Maths/math.vector'
 import { Engine } from '@babylonjs/core/Engines/engine'
 import { Scene } from '@babylonjs/core/scene'
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
@@ -28,6 +28,10 @@ import { SickSystem, GAG_TIME } from './sickness'
 import { VomitSystem } from './vomit'
 import { analyzeAir } from './airanalyzer'
 import { stains as createStains } from './stains'
+import { fireMap as createFireMap } from './firemap'
+import { buildGuide } from './guide'
+import { BreathingGame, type BreathMode } from './breathing'
+import { ingredient } from './infusions'
 import { furnish } from './room'
 import { blend, fogParams } from './infusions'
 import { rules } from './difficulty'
@@ -85,6 +89,8 @@ export function createView(
         'oil',
         'detail',
         'beerData',
+        'fireFX',
+        'scanFX',
         'airflow',
         'lampRGB',
         'perfume',
@@ -103,6 +109,7 @@ export function createView(
         'clearGlass',
         'stainsYard',
         'stainsRoom',
+        'fireRoom',
         'beerTex',
         'speakerTex',
         'cigPackTex',
@@ -163,12 +170,16 @@ export function createView(
   const prints = trails(scene, sound),
     glass = windowGlass(scene, c),
     stainMap = createStains(scene),
+    fire = createFireMap(scene),
     beerTex = createBeerTexture(scene, c.beerBrand),
     cigPackTex = createCigPackTexture(scene, c.cigaretteBrand),
     speakerTex = createSpeakerTexture(scene, c.speakerColor)
   m.setTexture('clearGlass', glass.texture)
   m.setTexture('stainsYard', stainMap.yard)
   m.setTexture('stainsRoom', stainMap.room)
+  m.setTexture('fireRoom', fire.room)
+  m.setVector4('fireFX', new Vector4(0, 0, 0, 0))
+  m.setVector4('scanFX', new Vector4(0, 0, 0, 0))
   m.setTexture('tracks', prints.texture)
   m.setTexture('beerTex', beerTex)
   m.setTexture('cigPackTex', cigPackTex)
@@ -216,11 +227,18 @@ export function createView(
     hands = createHands(cam, m, s, c, sound, glass, effects, (x, z, p, r) => {
       prints.paintPee(x, z, p, r)
       prints.flushDirty()
-    }, stainMap),
+    }, stainMap, fire),
     pee = new PeeSystem(),
     sick = new SickSystem(),
     vomit = new VomitSystem(),
+    breathing = new BreathingGame(),
     stick = { x: 0, z: 0 }
+  let radarOn = false,
+    radarBlend = 0,
+    scanRadius = 0,
+    scanWaveAlpha = 0,
+    scanClock = 0,
+    fireToastCd = 0
   let lastPee: PeeStepResult = {
     active: false,
     unzipped: false,
@@ -290,9 +308,13 @@ export function createView(
     hands.reset()
     prints.clear()
     stainMap.clear()
+    fire.clear()
     s.indoorStain = 0
+    s.fireSpreadIntensity = 0
+    s.fireChar = 0
     sick.reset()
     vomit.reset()
+    breathing.stop()
     floor = walkArea(c)
     land = yard(c.level)
     s.clearTowels()
@@ -436,6 +458,7 @@ export function createView(
     peeRmb = false,
     rmbWipe = false,
     cleaning = false,
+    extLmb = false,
     penMode: 'finger' | 'palm' = 'finger'
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault()
@@ -455,6 +478,10 @@ export function createView(
     }
     if (e.button === 0) {
       cleaning = false
+      if (extLmb) {
+        extLmb = false
+        hands.setExtinguishing(false)
+      }
       if (ladleLmb) {
         ladleLmb = false
         hands.pourMode.cancel()
@@ -634,8 +661,39 @@ export function createView(
       zoomRmb = true
       return
     }
-    if (e.button === 0 && e.pointerType === 'mouse' && hands.active &&
-        hands.holding === 'water' && hands.pourMode.press(e.timeStamp)) {
+    const preCleanDir =
+      document.pointerLockElement === canvas
+        ? cam.getDirection(V.Forward())
+        : lookRay(e.clientX, e.clientY)
+    if (e.button === 0 && hands.active && hands.holding === 'extinguisher') {
+      extLmb = true
+      drag = true
+      px = e.clientX
+      py = e.clientY
+      moved = 0
+      sound.start()
+      if (s.extinguisherCharge <= 0.005) {
+        toasts.push('Extinguisher empty · Mount on wall bracket to refill')
+      }
+      if (
+        e.pointerType === 'mouse' &&
+        !document.pointerLockElement &&
+        !document.body.classList.contains('explorePanel')
+      ) {
+        try {
+          Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+        } catch {}
+      }
+      return
+    }
+    if (
+      e.button === 0 &&
+      e.pointerType === 'mouse' &&
+      hands.active &&
+      hands.holding === 'water' &&
+      !hands.canClean(preCleanDir) &&
+      hands.pourMode.press(e.timeStamp)
+    ) {
       ladleLmb = true
       drag = true
       px = e.clientX
@@ -821,6 +879,11 @@ export function createView(
       return
     }
     drag = false
+    if (extLmb) {
+      extLmb = false
+      hands.setExtinguishing(false)
+      return
+    }
     if (cleaning) {
       cleaning = false
       return
@@ -1308,13 +1371,25 @@ export function createView(
         }
         if (ev.gagCancelled) toasts.push('Fresh air · stomach settles')
         if (ev.vomit) {
-          vomit.start(ev.vomit.power, clamp(s.alcohol * 1.5 + (s.aromas.beer || 0)))
-          if (Math.random() < 0.25) toasts.push(quips[Math.floor(Math.random() * quips.length)])
+          if (c.vomitStomachLimit && s.stomachFill <= 0.03) {
+            sound.retch()
+            toasts.push('Dry heave · stomach is empty')
+          } else {
+            vomit.start(ev.vomit.power, clamp(s.alcohol * 1.5 + (s.aromas.beer || 0)))
+            if (Math.random() < 0.25) toasts.push(quips[Math.floor(Math.random() * quips.length)])
+          }
         }
       }
       stoneToast = Math.max(0, stoneToast - simDt)
+      fireToastCd = Math.max(0, fireToastCd - simDt)
       if (!hands.active && vomit.manual) vomit.stop()
       const vres = vomit.step(simDt, c, s, p, dir, { x: pvx, z: pvz }, cover)
+      if (vres.emptied) {
+        sound.retch()
+        toasts.push('Stomach empty · wait or eat/drink to refill')
+      } else if (vres.dryHeave) {
+        sound.retch()
+      }
       if (vres.manual) {
         if (vres.heaveStarted) sound.retch()
         sick.relieveByPuke(simDt, vres.heaveStarted, vres.heaving, s)
@@ -1335,6 +1410,60 @@ export function createView(
       if (stainMap.field.fade(simDt, { cleanup: c.vomitCleanup }) && s.indoorStain)
         s.indoorStain = stainMap.field.total('indoor', 'vomit')
       stainMap.flush()
+      // Dynamic cabin fire spread, timber char, ember heat & extinguisher foam!
+      const fireStep = fire.field.step(simDt, c, s)
+      s.fireSpreadIntensity = fireStep.intensity
+      s.fireChar = fireStep.charred
+      if (fireStep.sparked && fireToastCd <= 0) {
+        fireToastCd = 10
+        toasts.push('Sparks caught the cedar! Grab the Fire Extinguisher by the door!')
+      }
+      if (extLmb && hands.active && hands.holding === 'extinguisher') {
+        const d =
+          document.pointerLockElement === canvas || !pointer
+            ? dir
+            : lookRay(pointer.x, pointer.y)
+        hands.sprayExtinguisher(d, simDt)
+      } else {
+        hands.setExtinguishing(false)
+      }
+      sound.updateExtinguisher(hands.extinguishing, s.extinguisherCharge)
+      fire.flush()
+      const fireHotspots = c.fireSpread ? fire.field.hotspots(c, 16) : []
+      // Breathing QTE minigame step & physiological payoffs.
+      if (breathing.active) {
+        const bev = breathing.step(simDt)
+        if (bev.chime) sound.breathChime(bev.chime.hz, bev.chime.perfect, bev.chime.streak)
+        if (bev.exhaleStarted) {
+          sound.cigExhale(0.65)
+          effects.emitCalmBreath(p, dir)
+        }
+        if (bev.relief.shock > 0) s.body.shock = Math.max(0, s.body.shock - bev.relief.shock)
+        if (bev.relief.nausea > 0) {
+          sick.nausea = Math.max(0, sick.nausea - bev.relief.nausea)
+          if (sick.nausea < 0.25) sick.queasy = false
+        }
+        if (bev.relief.distress > 0) s.distress = Math.max(0, s.distress - bev.relief.distress)
+        if (bev.relief.clarity > 0) s.clarity = Math.min(1, s.clarity + bev.relief.clarity)
+        if (bev.completed) {
+          toasts.push(`Breath Flow complete · ${bev.completed.score} pts · ${bev.completed.fact}`)
+        }
+      }
+      // Radar / Sense mode scan wave & smooth blend
+      if (!c.radarEnabled && radarOn) radarOn = false
+      radarBlend += ((radarOn ? 1 : 0) - radarBlend) * (1 - Math.exp(-dt * 7))
+      if (scanWaveAlpha > 0.005) {
+        scanRadius += dt * 9.5
+        scanWaveAlpha = Math.max(0, scanWaveAlpha - dt * 0.85)
+      }
+      if (radarOn) {
+        scanClock += dt
+        if (scanClock >= 4.2) {
+          scanClock = 0
+          scanRadius = 0
+          scanWaveAlpha = 0.65
+        }
+      }
       if (cleaning && hands.active) {
         const d =
           document.pointerLockElement === canvas || !pointer
@@ -1393,6 +1522,17 @@ export function createView(
       ).setVector4(
         'beerData',
         new Vector4(bs.fill, bs.sloshX, bs.sloshZ, bs.foam),
+      ).setVector4(
+        'fireFX',
+        new Vector4(
+          fireStep.lightX,
+          fireStep.lightZ,
+          c.fireSpread ? fireStep.lightPower : s.fire > 0.15 ? s.fire * 0.65 : 0,
+          fireStep.emberPower,
+        ),
+      ).setVector4(
+        'scanFX',
+        new Vector4(radarBlend, scanRadius, scanClock, scanWaveAlpha),
       )
       m.setVector3('lampRGB', new V(...lampRGB(c)))
         .setVector4('perfume', perfume)
@@ -1491,6 +1631,7 @@ export function createView(
         p.add(cam.getDirection(new V(0.15, -0.14, 0.55))),
         pee,
         vomit,
+        fireHotspots,
       )
       if (!hands.active) props.ladle.setEnabled(true)
       hands.update(dt, distance > 0.0001, props)
@@ -1528,10 +1669,17 @@ export function createView(
       hands.reset()
       prints.clear()
       stainMap.clear()
+      fire.clear()
       s.indoorStain = 0
+      s.fireSpreadIntensity = 0
+      s.fireChar = 0
       sick.reset()
       vomit.reset()
       pee.reset()
+      breathing.stop()
+      radarOn = false
+      radarBlend = 0
+      scanWaveAlpha = 0
       effects.cloud = []
       effects.clearSmoke()
       effects.emit = 0
@@ -1549,6 +1697,7 @@ export function createView(
         immune: sick.immunity > 0,
         vomiting: vomit.active,
         manualVomiting: vomit.manual,
+        stomachFill: s.stomachFill,
       }
     },
     /** Toggleable manual puking via K in Explore: spawns mess and relieves nausea. */
@@ -1563,12 +1712,174 @@ export function createView(
         return was ? ('stopped' as const) : ('idle' as const)
       }
       if (s.paused || s.incapacitated || s.diving) return 'blocked' as const
+      if (c.vomitStomachLimit && s.stomachFill <= 0.03) {
+        sound.retch()
+        return 'empty' as const
+      }
       const power = clamp(0.55 + 0.55 * sick.nausea, 0.55, 1.15)
       vomit.setManual(true, power, clamp(s.alcohol * 1.5 + (s.aromas.beer || 0)))
       return 'started' as const
     },
     toggleManualVomit() {
       return this.setManualVomit(!vomit.manual)
+    },
+    /** Toggle Radar / Sense mode (T) for spotting stains, fire hazards and interactive items. */
+    toggleRadar(force?: boolean) {
+      if (!c.radarEnabled) {
+        radarOn = false
+        return false
+      }
+      radarOn = force !== undefined ? force : !radarOn
+      sound.radarPing(radarOn)
+      if (radarOn) {
+        scanRadius = 0
+        scanWaveAlpha = 0.95
+        scanClock = 0
+      }
+      return radarOn
+    },
+    get radarOn() {
+      return radarOn
+    },
+    /** Projected 2D Radar markers (only populated while radarOn is true). */
+    radarTargets() {
+      if (!radarOn || !hands.active) return []
+      const w = engine.getRenderWidth(true)
+      const h = engine.getRenderHeight(true)
+      const vp = scene.getTransformMatrix()
+      const viewport = cam.viewport.toGlobal(w, h)
+      const eye = cam.position
+      const fwd = cam.getDirection(V.Forward())
+      type Pin = {
+        x: number
+        y: number
+        dist: number
+        label: string
+        kind: 'stain' | 'fire' | 'clean' | 'safety' | 'station' | 'item'
+        urgent?: boolean
+      }
+      const pins: Pin[] = []
+      const project = (
+        wx: number,
+        wy: number,
+        wz: number,
+        label: string,
+        kind: Pin['kind'],
+        urgent = false,
+        maxDist = 9.5,
+      ) => {
+        const dx = wx - eye.x,
+          dy = wy - eye.y,
+          dz = wz - eye.z
+        const dist = Math.hypot(dx, dy, dz)
+        if (dist > maxDist || dist < 0.25) return
+        if (dx * fwd.x + dy * fwd.y + dz * fwd.z <= 0.08) return
+        const proj = V.Project(new V(wx, wy, wz), Matrix.Identity(), vp, viewport)
+        if (proj.z < 0 || proj.z > 1) return
+        const sx = (proj.x / w) * 100
+        const sy = (proj.y / h) * 100
+        if (sx < 3 || sx > 97 || sy < 5 || sy > 95) return
+        pins.push({ x: sx, y: sy, dist, label, kind, urgent })
+      }
+      // 1. Stain hotspots (highest priority when cleaning!)
+      const where = s.outdoors ? 'yard' : 'indoor'
+      for (const cl of stainMap.field.clusters(where, 6)) {
+        project(
+          cl.x,
+          cl.y + 0.08,
+          cl.z,
+          cl.kind === 'vomit' ? 'Vomit stain' : 'Blood stain',
+          'stain',
+          true,
+          8.5,
+        )
+      }
+      // 2. Active fire hotspots
+      if (!s.outdoors && c.fireSpread) {
+        for (const hs of fire.field.hotspots(c, 5)) {
+          project(hs.x, hs.y + 0.28, hs.z, 'Active Fire!', 'fire', true, 10)
+        }
+      }
+      // 3. Interactive props & stations
+      for (const it of hands.radarInteractables()) {
+        project(it.x, it.y, it.z, it.label, it.kind, !!it.urgent, s.outdoors ? 14 : 8)
+      }
+      return pins
+    },
+    /** Live cabin scents smelled at player head height for non-invasive HUD whisper strip. */
+    smellHints() {
+      if (s.outdoors) return []
+      const exp = s.smellAt(cam.position.y)
+      const list: {
+        id: string
+        name: string
+        exposure: number
+        color: [number, number, number]
+        valence: number
+        strength: string
+      }[] = []
+      for (const [id, e] of Object.entries(exp)) {
+        if (e < 0.06) continue
+        const ing = ingredient(id)
+        if (!ing) continue
+        const strength =
+          e >= 0.72
+            ? 'strong'
+            : e >= 0.36
+              ? 'noticeable'
+              : 'faint'
+        list.push({
+          id,
+          name: ing.name,
+          exposure: e,
+          color: ing.color,
+          valence: ing.valence,
+          strength,
+        })
+      }
+      list.sort((a, b) => b.exposure - a.exposure)
+      return list.slice(0, 3)
+    },
+    /** Live procedure guide & exit-timing advisor. */
+    guideState() {
+      return buildGuide(c, s, {
+        holding: hands.holding,
+        towelSoil: hands.towelSoil,
+        nausea: sick.nausea,
+        gag: sick.gag,
+        fireActive: fire.field.stats.active,
+        stainsCount: s.indoorStain,
+        breathingActive: breathing.active,
+        radarOn,
+      })
+    },
+    /** Breathing QTE minigame controls & live snapshot. */
+    startBreathing(forcedMode?: BreathMode) {
+      if (!c.breathingGame || s.paused || s.incapacitated || s.diving) return false
+      const mode: BreathMode =
+        forcedMode ??
+        (s.body.shock > 0.28
+          ? 'cold-shock'
+          : sick.nausea >= 0.25 || sick.gag > 0
+            ? 'nausea'
+            : !s.outdoors && (s.bodyHeat > 0.65 || s.air > 72)
+              ? 'heat'
+              : 'zen')
+      breathing.start(mode, 3)
+      sound.breathChime(329.63, false, 1)
+      return true
+    },
+    stopBreathing() {
+      breathing.stop()
+    },
+    breathDown() {
+      breathing.pressDown()
+    },
+    breathUp() {
+      breathing.pressUp()
+    },
+    breathState() {
+      return breathing.snapshot()
     },
     /** Full Air Analyzer telemetry & predictions for the DEV panel. */
     airReport() {
@@ -1610,6 +1921,24 @@ export function createView(
       },
       fillBladder() {
         if (c.peeEnabled) s.bladder = 1
+      },
+      fillStomach() {
+        s.stomachFill = 1
+      },
+      igniteCabinFire() {
+        c.fireRisk = true
+        c.fireSpread = true
+        const { sx, sz } = dimensions(c)
+        fire.field.ignite(sx, sz - 0.72, 0.42, 0.85, c)
+        fire.flush()
+        s.fire = Math.max(s.fire, 0.35)
+        s.fireSpreadIntensity = fire.field.stats.intensity
+      },
+      clearFire() {
+        fire.clear()
+        s.fire = 0
+        s.fireSpreadIntensity = 0
+        s.fireChar = 0
       },
     },
     /** Short messages queued by the sickness system, drained by main.ts into toasts. */

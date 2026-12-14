@@ -68,6 +68,10 @@ export type VomitStepResult = {
   /** Surface of the biggest landing this frame, for the splat sound. */
   splat: Surface
   finished: boolean
+  /** True on the frame the stomach ran completely empty and stopped vomiting. */
+  emptied: boolean
+  /** True when trying to heave on an empty stomach. */
+  dryHeave: boolean
 }
 
 export const MAX_PARCELS = 140
@@ -173,25 +177,40 @@ export class VomitSystem {
       stains: [],
       splat: '',
       finished: false,
+      emptied: false,
+      dryHeave: false,
     }
     if (dt <= 0 || s.paused) return res
     if (this.manual && (!c.manualVomit || s.incapacitated || s.diving)) {
       this.stop()
       res.manual = false
     }
+    const limited = c.vomitStomachLimit
     if (this.manual) {
-      const idx = Math.floor(this.manualT / MANUAL_CYCLE)
-      const u = (this.manualT % MANUAL_CYCLE) / PULSE
-      const pulse = u >= 0 && u <= 1 ? Math.max(0, Math.sin(Math.PI * u)) : 0
-      res.heaving = pulse > 0
-      if (pulse > 0) {
-        if (idx !== this.lastHeaveIdx) {
-          this.lastHeaveIdx = idx
-          res.heaveStarted = true
+      if (limited && s.stomachFill <= 0.015) {
+        this.stop()
+        res.manual = false
+        res.emptied = true
+        res.dryHeave = true
+      } else {
+        const idx = Math.floor(this.manualT / MANUAL_CYCLE)
+        const u = (this.manualT % MANUAL_CYCLE) / PULSE
+        const pulse = u >= 0 && u <= 1 ? Math.max(0, Math.sin(Math.PI * u)) : 0
+        res.heaving = pulse > 0
+        if (pulse > 0) {
+          if (idx !== this.lastHeaveIdx) {
+            this.lastHeaveIdx = idx
+            res.heaveStarted = true
+          }
+          const emittedNow = this.emit(dt, pulse, eye, forward, playerVel, limited ? s : undefined)
+          if (limited && emittedNow >= 0 && s.stomachFill <= 0.015) {
+            this.stop()
+            res.manual = false
+            res.emptied = true
+          }
         }
-        this.emit(dt, pulse, eye, forward, playerVel)
+        this.manualT += dt
       }
-      this.manualT += dt
     } else if (this.t >= 0) {
       const pulse = this.pulseAt(this.t)
       res.heaving = pulse > 0
@@ -201,7 +220,12 @@ export class VomitSystem {
           this.lastHeaveIdx = idx
           res.heaveStarted = true
         }
-        this.emit(dt, pulse, eye, forward, playerVel)
+        if (limited && s.stomachFill <= 0.015) {
+          res.dryHeave = res.heaveStarted
+        } else {
+          this.emit(dt, pulse, eye, forward, playerVel, limited ? s : undefined)
+          if (limited && s.stomachFill <= 0.015) res.emptied = true
+        }
       }
       this.t += dt
       if (this.t > HEAVES[HEAVES.length - 1] + PULSE + 0.05) {
@@ -323,6 +347,7 @@ export class VomitSystem {
     eye: { x: number; y: number; z: number },
     forward: { x: number; y: number; z: number },
     playerVel: { x: number; z: number },
+    drainFrom?: Sauna,
   ) {
     const hLen = Math.hypot(forward.x, forward.z) || 1
     const hx = forward.x / hLen,
@@ -338,8 +363,13 @@ export class VomitSystem {
     const ox = eye.x + hx * 0.14,
       oy = eye.y - 0.06,
       oz = eye.z + hz * 0.14
+    let spawned = 0
     for (let i = 0; i < count; i++) {
       if (this.parcels.length >= MAX_PARCELS) break
+      if (drainFrom) {
+        if (drainFrom.stomachFill <= 0.015) break
+        drainFrom.drainStomach(0.0068)
+      }
       const chunk = this.rand() < 0.3
       const cone = 0.32
       const ax = (this.rand() - 0.5) * 2 * cone,
@@ -371,7 +401,9 @@ export class VomitSystem {
         id: this.nextId++,
       })
       this.emitted += 1 / EXPECTED
+      spawned++
     }
+    return spawned
   }
 
   private splash(x: number, y: number, z: number, hue: number, n: number, radius: number) {

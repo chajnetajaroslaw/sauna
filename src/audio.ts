@@ -42,6 +42,8 @@ export class Sound {
   ladleHiss?: GainNode
   ladleHissFilter?: BiquadFilterNode
   ladleTrickle?: GainNode
+  extGain?: GainNode
+  extFilter?: BiquadFilterNode
   ladleTick = 0
   ladleWasPouring = false
   noise!: AudioBuffer
@@ -129,6 +131,55 @@ export class Sound {
     this.ladleTrickle.gain.value = 0
     trickleSrc.connect(trickleFilter).connect(this.ladleTrickle).connect(this.amb)
     trickleSrc.start()
+
+    const extSrc = a.createBufferSource()
+    this.extFilter = a.createBiquadFilter()
+    this.extGain = a.createGain()
+    extSrc.buffer = this.noise
+    extSrc.loop = true
+    this.extFilter.type = 'bandpass'
+    this.extFilter.frequency.value = 2400
+    this.extFilter.Q.value = 0.65
+    this.extGain.gain.value = 0
+    extSrc.connect(this.extFilter).connect(this.extGain).connect(this.amb)
+    extSrc.start()
+  }
+  /** Pressurized CO2/foam rush while spraying the fire extinguisher. */
+  updateExtinguisher(active: boolean, charge: number) {
+    if (!this.ctx || !this.extGain || !this.extFilter) return
+    const now = this.ctx.currentTime
+    if (!active || charge <= 0.005) {
+      this.extGain.gain.setTargetAtTime(0, now, 0.045)
+      return
+    }
+    const p = 0.45 + 0.55 * charge
+    this.extFilter.frequency.setTargetAtTime(1600 + 1850 * p, now, 0.05)
+    this.extGain.gain.setTargetAtTime(0.32 * p, now, 0.03)
+  }
+  /** Sonar harmonic pulse when toggling Radar / Sense mode. */
+  radarPing(on: boolean) {
+    this.start()
+    if (!this.ctx) return
+    if (on) {
+      this.tone(540, 0.22, 0.055, 0, false, 0.008, 860)
+      this.tone(1080, 0.34, 0.028, 0.04, false, 0.01, 1320)
+    } else {
+      this.tone(720, 0.16, 0.042, 0, false, 0.006, 420)
+    }
+  }
+  /** Warm musical chime for Breathing QTE hits (or gentle low thud on miss). */
+  breathChime(hz: number, perfect: boolean, streak: number) {
+    this.start()
+    if (!this.ctx) return
+    if (streak <= 0) {
+      this.tone(175, 0.14, 0.04, 0, false, 0.01, 130)
+      return
+    }
+    this.tone(hz, perfect ? 0.42 : 0.24, perfect ? 0.065 : 0.042, 0, false, 0.012, hz * 1.005)
+    if (perfect) {
+      this.tone(hz * 1.5, 0.36, 0.032, 0.035, false, 0.012, hz * 1.505)
+      if (streak >= 3) this.tone(hz * 2, 0.44, 0.022, 0.07, false, 0.015, hz * 2.01)
+    }
   }
   /**
    * Steered ladle: flow in ml/s, boil rate in ml/s, temperature of the stone

@@ -34,6 +34,9 @@ export type DevPanelView = {
     ventilate(): void
     clearStains(): void
     fillBladder(): void
+    fillStomach(): void
+    igniteCabinFire(): void
+    clearFire(): void
   }
 }
 
@@ -44,7 +47,16 @@ export function createDevPanel(opts: {
   temp: (n: number) => string
   toast: (msg: string) => void
   onClose: () => void
-  onToggleKey: (key: 'immuneSmoke' | 'immuneAir' | 'manualVomit' | 'peeEnabled') => void
+  onToggleKey: (
+    key:
+      | 'immuneSmoke'
+      | 'immuneAir'
+      | 'manualVomit'
+      | 'peeEnabled'
+      | 'vomitStomachLimit'
+      | 'fireSpread'
+      | 'radarEnabled',
+  ) => void
 }) {
   const root = document.createElement('aside')
   root.id = 'devPanel'
@@ -162,6 +174,15 @@ export function createDevPanel(opts: {
     } else if (act === 'bladder-fill') {
       opts.view.devTools.fillBladder()
       opts.toast(opts.c.peeEnabled ? 'DEV · Bladder 100%' : 'Peeing is disabled in Settings')
+    } else if (act === 'stomach-fill') {
+      opts.view.devTools.fillStomach()
+      opts.toast('DEV · Stomach 100%')
+    } else if (act === 'fire-ignite') {
+      opts.view.devTools.igniteCabinFire()
+      opts.toast('DEV · Cabin fire ignited! Grab Fire Extinguisher by door')
+    } else if (act === 'fire-clear') {
+      opts.view.devTools.clearFire()
+      opts.toast('DEV · Fire & char cleared')
     } else if (act === 'puke-toggle') {
       const r = opts.view.toggleManualVomit()
       opts.toast(
@@ -169,9 +190,11 @@ export function createDevPanel(opts: {
           ? 'Puking… · Press K to stop'
           : r === 'stopped'
             ? 'Stopped puking'
-            : r === 'disabled'
-              ? 'Manual puking is disabled in Settings'
-              : 'Cannot puke right now',
+            : r === 'empty'
+              ? 'Stomach empty · wait or eat/drink to refill'
+              : r === 'disabled'
+                ? 'Manual puking is disabled in Settings'
+                : 'Cannot puke right now',
       )
     } else if (act === 'tog-smoke') {
       opts.onToggleKey('immuneSmoke')
@@ -181,6 +204,12 @@ export function createDevPanel(opts: {
       opts.onToggleKey('manualVomit')
     } else if (act === 'tog-pee') {
       opts.onToggleKey('peeEnabled')
+    } else if (act === 'tog-stomach') {
+      opts.onToggleKey('vomitStomachLimit')
+    } else if (act === 'tog-fire') {
+      opts.onToggleKey('fireSpread')
+    } else if (act === 'tog-radar') {
+      opts.onToggleKey('radarEnabled')
     } else if (act === 'copy') {
       const snap = lastSnapshot ?? opts.view.airReport()
       const payload = JSON.stringify(snap, null, 2)
@@ -300,7 +329,10 @@ export function createDevPanel(opts: {
       `<button type="button" data-dev="nausea-clear" class="devToolBtn">${ico(Sparkles, 13)}<span>Clear nausea</span></button>` +
       `<button type="button" data-dev="stains-clear" class="devToolBtn">${ico(Trash2, 13)}<span>Clear stains</span></button>` +
       `<button type="button" data-dev="puke-toggle" class="devToolBtn">${ico(Frown, 13)}<span>Toggle puke (K)</span></button>` +
+      `<button type="button" data-dev="stomach-fill" class="devToolBtn">${ico(Droplet, 13)}<span>Fill stomach</span></button>` +
       `<button type="button" data-dev="bladder-fill" class="devToolBtn">${ico(Droplet, 13)}<span>Fill bladder</span></button>` +
+      `<button type="button" data-dev="fire-ignite" class="devToolBtn">${ico(Flame, 13)}<span>Ignite cabin fire</span></button>` +
+      `<button type="button" data-dev="fire-clear" class="devToolBtn">${ico(Sparkles, 13)}<span>Clear fire & char</span></button>` +
       `<button type="button" data-dev="copy" class="devToolBtn">${ico(Copy, 13)}<span>Copy JSON</span></button>` +
       `</div>` +
       `<div class="devSec">Quick Immunity & Feature Switches</div>` +
@@ -308,7 +340,10 @@ export function createDevPanel(opts: {
       tog('tog-smoke', 'Smoke immune', c.immuneSmoke) +
       tog('tog-air', 'Bad air immune', c.immuneAir) +
       tog('tog-puke', 'Manual puke (K)', c.manualVomit) +
+      tog('tog-stomach', 'Stomach limit', c.vomitStomachLimit) +
       tog('tog-pee', 'Peeing (Z)', c.peeEnabled) +
+      tog('tog-fire', 'Fire spread', c.fireSpread) +
+      tog('tog-radar', 'Radar mode (T)', c.radarEnabled) +
       `</div>` +
       `<div class="devFoot">${ico(ShieldCheck, 13)}<span>Press <kbd>F9</kbd> anytime to toggle DEV panel. More debug tools coming soon.</span></div>`
     )

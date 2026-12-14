@@ -188,4 +188,57 @@ export class StainField {
       this.mark(m, 0, 0, m.size - 1, m.size - 1)
     }
   }
+  /**
+   * Scan the stain map into coarse world-space hotspots for Radar / Sense mode.
+   * Returns centroids sorted by strength, with dominant kind ('vomit' | 'blood').
+   */
+  clusters(where: StainWhere, max = 8) {
+    const m = this.map(where)
+    const block = where === 'indoor' ? 8 : 16
+    const cells = Math.floor(m.size / block)
+    const out: { x: number; y: number; z: number; kind: StainKind; strength: number }[] = []
+    const x0 = where === 'yard' ? YARD.x0 : INDOOR.x0
+    const z0 = where === 'yard' ? YARD.z0 : INDOOR.z0
+    const spanX = where === 'yard' ? YARD.span : INDOOR.spanX
+    const spanZ = where === 'yard' ? YARD.span : INDOOR.spanZ
+    for (let bj = 0; bj < cells; bj++) {
+      for (let bi = 0; bi < cells; bi++) {
+        let sumV = 0,
+          sumB = 0,
+          wx = 0,
+          wz = 0,
+          wy = 0,
+          wt = 0
+        for (let dj = 0; dj < block; dj += 2) {
+          const j = bj * block + dj
+          for (let di = 0; di < block; di += 2) {
+            const i = bi * block + di
+            const k = (j * m.size + i) * 4
+            const b = m.data[k],
+              v = m.data[k + 1]
+            const w = Math.max(b, v)
+            if (w < 18) continue
+            sumB += b
+            sumV += v
+            wx += i * w
+            wz += j * w
+            wy += m.data[k + 3] * w
+            wt += w
+          }
+        }
+        if (wt < 60) continue
+        const px = wx / wt,
+          pz = wz / wt
+        out.push({
+          x: x0 + (px / m.size) * spanX,
+          y: where === 'indoor' ? (wy / wt / 255) * HEIGHT_SCALE : 0.05,
+          z: z0 + (pz / m.size) * spanZ,
+          kind: sumV >= sumB ? 'vomit' : 'blood',
+          strength: Math.min(1, wt / (255 * 14)),
+        })
+      }
+    }
+    out.sort((a, b) => b.strength - a.strength)
+    return out.slice(0, max)
+  }
 }

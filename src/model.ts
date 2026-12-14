@@ -190,6 +190,16 @@ export const defaults = {
   sicknessSens: 1,
   /** Stains need scrubbing or rinsing. Off lets them fade on their own. */
   vomitCleanup: true,
+  /** Vomiting empties the stomach and stops until it refills over time or with food/drink. */
+  vomitStomachLimit: true,
+  /** Toggleable Sense / Radar overlay (T) highlighting dirt, fire hazards and interactive items. */
+  radarEnabled: true,
+  /** Cabin fires spread across floor, benches and walls, leaving charred wood until extinguished. */
+  fireSpread: true,
+  /** Procedure helper guidance level: 0 Off, 1 Subtle step pill, 2 Full checklist + waypoints. */
+  guideLevel: 1,
+  /** Interactive rhythmic QTE breathing minigame (N) for relaxation, cold shock & nausea relief. */
+  breathingGame: true,
   /** Hit-stop and camera kick on axe strikes (also needs `motion`). */
   chopFx: true,
 }
@@ -248,6 +258,7 @@ export function readConfig(data: any): Config {
     fogRegrowth: [0, 1, 2],
     aromaFx: [0, 1, 2],
     sicknessMode: [0, 1, 2],
+    guideLevel: [0, 1, 2],
     sicknessSens: [0, 1, 2, 3],
     speakerColor: [0, 1, 2, 3],
     beerBrand: [0, 1],
@@ -883,6 +894,14 @@ export class Sauna {
   hiccupPulse = 0
   pendingHiccup = false
   appetite = { fullness: 1, poison: 0 }
+  /** Available stomach contents for vomiting (0..1). Refills over time or via food/drink. */
+  stomachFill = 1
+  /** Pressurized fire extinguisher tank level (0..1). */
+  extinguisherCharge = 1
+  /** Active spreading cabin fire coverage (0..1), synced from FireField. */
+  fireSpreadIntensity = 0
+  /** Cumulative charred cabin timber score (0..1), synced from FireField. */
+  fireChar = 0
   get alcoholStage() {
     if (this.alcohol < 0.08) return ''
     if (this.alcohol < 0.28) return 'Relaxed'
@@ -914,6 +933,8 @@ export class Sauna {
     else this.alcohol = clamp(this.alcohol + gain, 0, 1)
     // Drinking beer fills the bladder (~68% per full 500 ml bottle) when pee system is enabled.
     if (fillBladder) this.bladder = clamp(this.bladder + frac * 0.68, 0, 1)
+    // Liquid also refills stomach reserve (~35% per full bottle).
+    this.stomachFill = clamp(this.stomachFill + frac * 0.35, 0, 1)
   }
   /** Jumping into the cold creek gives an immediate sobering shock. */
   coldPlunge(c: Config) {
@@ -936,6 +957,17 @@ export class Sauna {
     const drained = Math.min(this.bladder, amount)
     this.bladder = Math.max(0, this.bladder - drained)
     return drained
+  }
+  /** Consume stomach contents while vomiting; returns the actual drained fraction. */
+  drainStomach(amount: number) {
+    if (this.paused || amount <= 0 || this.stomachFill <= 0) return 0
+    const drained = Math.min(this.stomachFill, amount)
+    this.stomachFill = Math.max(0, this.stomachFill - drained)
+    return drained
+  }
+  /** Refill the fire extinguisher back to full pressure. */
+  refillExtinguisher() {
+    this.extinguisherCharge = 1
   }
   /** Pee hitting sauna oven stones boils into thick fog and pungent pee aroma. */
   peeOnStones(amount: number, c: Config) {
@@ -1051,6 +1083,12 @@ export class Sauna {
   bite(meal: Meal, c: Config) {
     if (this.paused || !meal.bites) return
     meal.bites--
+    // Eating food quickly replenishes stomach volume (even when Realistic hunger is off).
+    this.stomachFill = clamp(
+      this.stomachFill + (meal.kind === 'steak' ? 0.3 : 0.25),
+      0,
+      1,
+    )
     if (!rules(c).hunger) return
     const a = this.appetite
     if (meal.state !== 'Ready')
@@ -1254,9 +1292,21 @@ export class Sauna {
     if (c.bodyModel) this.bodyStep(dt, c, outdoor, rained)
     else this.legacyBody(dt, c, outdoor, rained)
     const unsafe = this.hatchOpen && this.lit && this.burn > 0.85
-    this.fire = c.fireRisk
-      ? clamp(this.fire + dt * (unsafe ? 0.047 : -0.13))
-      : 0
+    const spreadActive = c.fireSpread && this.fireSpreadIntensity > 0.015
+    const fireDelta = unsafe
+      ? 0.047 + (spreadActive ? this.fireSpreadIntensity * 0.05 : 0)
+      : spreadActive
+        ? (this.fireSpreadIntensity - this.fire) * 0.45 + 0.012 * this.fireSpreadIntensity
+        : -0.13
+    this.fire = c.fireRisk ? clamp(this.fire + dt * fireDelta) : 0
+    if (spreadActive && c.fireRisk) {
+      this.smoke = clamp(this.smoke + dt * this.fireSpreadIntensity * 0.55)
+      if (!this.outdoors) {
+        this.aromas.smoke = Math.min(1.4, (this.aromas.smoke || 0) + dt * this.fireSpreadIntensity * 0.18)
+        this.aromas.char = Math.min(1.2, (this.aromas.char || 0) + dt * this.fireSpreadIntensity * 0.14)
+        this.scent = clamp(total(this.aromas))
+      }
+    }
     const fresh = this.doorOpen ? 1 : c.vent
     const stale = clamp((this.air - 74) / 10) * clamp(1 - fresh * 5)
     this.oxygen = c.airRisk
@@ -1285,6 +1335,10 @@ export class Sauna {
       const a = this.appetite
       a.fullness = Math.max(0, a.fullness - (dt / 390) * (a.poison ? 2 : 1))
       a.poison = Math.max(0, a.poison - dt)
+    }
+    // Stomach slowly refills passively (~75 s from empty to full) so puking recovers over time.
+    if (this.stomachFill < 1) {
+      this.stomachFill = Math.min(1, this.stomachFill + dt / 75)
     }
     // Alcohol metabolizes slowly; cold lake plunges sober you up much faster!
     if (this.alcohol > 0) {

@@ -30,6 +30,7 @@ import { ventSpot } from './room'
 import type { Drop } from './hands'
 import type { PeeSystem } from './pee'
 import type { VomitSystem } from './vomit'
+import type { FireHotspot } from './firefield'
 const vertexSource = `
 precision highp float;
 attribute vec3 position;
@@ -62,7 +63,40 @@ void main(){
  float d=dot(q,q),k=attr.z,a=attr.w;
  if(d>=1.)discard;
  vec3 c=vec3(1.);
- if(k< -30.5){
+ if(k< -33.5){
+   // Thick billowing cabin fire smoke: dark charcoal curls with warm flickering fire underglow.
+   vec2 p=q*2.6+vec2(sin(time*.5+q.y*2.)*.35,-time*.95);
+   float fog=quality<.5?nz(p*2.):f(p*1.5+vec2(nz(p+time*.3),nz(p-time*.28))*1.2);
+   float edge=pow(1.-d,1.35);
+   float under=smoothstep(.45,-.75,q.y);
+   vec3 soot=mix(vec3(.08,.07,.065),vec3(.24,.21,.19),smoothstep(.2,.85,fog));
+   vec3 bounce=vec3(.95,.28,.04)*under*(.32+.2*sin(time*12.+q.x*6.));
+   c=soot+bounce;
+   a*=edge*smoothstep(.12,.82,fog+.18);
+ }else if(k< -32.5){
+   // Volumetric flickering flame tongue: hot incandescent core -> orange body -> licking crimson tips.
+   float y=q.y*.5+.5;
+   float width=mix(.88,.18,pow(y,1.15));
+   float nx=q.x/max(.12,width);
+   vec2 fp=vec2(nx*2.2+sin(time*3.2+y*4.)*.35,y*3.4-time*4.6);
+   float n=quality<.5?nz(fp*2.2):f(fp*1.6+vec2(nz(fp+time*.8),0.)*1.4);
+   float shape=(1.-nx*nx)*(1.-pow(y,1.35))*smoothstep(0.,.18,y);
+   float flame=shape*(.55+1.15*n);
+   if(flame<.12)discard;
+   vec3 red=vec3(1.15,.16,.01);
+   vec3 orange=vec3(1.95,.62,.05);
+   vec3 core=vec3(2.8,2.1,1.15);
+   c=mix(red,orange,smoothstep(.16,.52,flame));
+   c=mix(c,core,smoothstep(.52,.92,flame)*(1.-y*.55));
+   a*=smoothstep(.12,.55,flame);
+ }else if(k< -31.5){
+   // Pressurized fire-extinguisher CO2 / dry-foam billowing cloud.
+   vec2 p=q*3.1+vec2(sin(time*2.2)*.4,-time*1.3);
+   float puff=quality<.5?nz(p*2.1):f(p*1.6+vec2(nz(p+time*.6),nz(p-time*.5))*1.1);
+   float rim=pow(1.-d,1.15);
+   c=mix(vec3(.84,.90,.96),vec3(.99,.995,1.),smoothstep(.22,.82,puff));
+   a*=rim*smoothstep(.08,.76,puff+.26);
+ }else if(k< -30.5){
    // Blood drop (chopping wound): dark red with a wet highlight. fract(k) carries the light level.
    float L=clamp((k+31.45)/.9,0.,1.);
    float hi=smoothstep(.5,.05,length(q-vec2(-.3,.35)));
@@ -230,6 +264,14 @@ type Spark = {
   size: number
   ash: boolean
 }
+type FoamPuff = {
+  pos: V
+  vel: V
+  age: number
+  life: number
+  size: number
+  grow: number
+}
 export class Effects {
   /** Extra billboard writers (e.g. the steered ladle stream), called every frame. */
   hooks: ((
@@ -242,14 +284,51 @@ export class Effects {
   rings: SmokeRing[] = []
   smokePuffs: SmokePuff[] = []
   sparks: Spark[] = []
+  foamPuffs: FoamPuff[] = []
   emberTip: { pos: V; heat: number } | null = null
   clearSmoke() {
     this.breaths = []
     this.rings = []
     this.smokePuffs = []
     this.sparks = []
+    this.foamPuffs = []
     this.hiss = []
     this.emberTip = null
+  }
+  /** Pressurized fire-extinguisher CO2 / foam cloud puff. */
+  emitFoam(nozzle: V, direction: V) {
+    const dir = direction.clone().normalize()
+    const spread = 0.28
+    const speed = 4.2 + Math.random() * 2.4
+    this.foamPuffs.push({
+      pos: nozzle.clone(),
+      vel: new V(
+        dir.x * speed + (Math.random() - 0.5) * spread * speed,
+        dir.y * speed + (Math.random() - 0.45) * spread * speed,
+        dir.z * speed + (Math.random() - 0.5) * spread * speed,
+      ),
+      age: 0,
+      life: 0.65 + Math.random() * 0.45,
+      size: 0.045 + Math.random() * 0.03,
+      grow: 0.34 + Math.random() * 0.16,
+    })
+    if (this.foamPuffs.length > 180) this.foamPuffs.shift()
+  }
+  /** Soft visible exhale mist for the Breathing QTE minigame. */
+  emitCalmBreath(eye: V, direction: V) {
+    const dir = direction.clone().normalize()
+    const origin = eye.add(new V(0, -0.06, 0)).addInPlace(dir.scale(0.18))
+    for (let i = 0; i < 8; i++) {
+      const spread = 0.22
+      const vel = dir
+        .scale(0.85 + Math.random() * 0.65)
+        .addInPlaceFromFloats(
+          (Math.random() - 0.5) * spread,
+          (Math.random() - 0.3) * spread,
+          (Math.random() - 0.5) * spread,
+        )
+      this.emitSmokePuff(origin, vel, 0.035, 0.24 + Math.random() * 0.1, 1.9 + Math.random() * 0.6, 0.26, 0.18)
+    }
   }
   emitRing(eye: V, direction: V, size = 1, combo = 1) {
     const dir = direction.clone().normalize()
@@ -510,6 +589,7 @@ export class Effects {
     hand = V.Zero(),
     pee?: PeeSystem,
     vomit?: VomitSystem,
+    fireHotspots: FireHotspot[] = [],
   ) {
     let count = 0
     const add = (
@@ -736,6 +816,69 @@ export class Effects {
       const fade = smooth(o.age * 8.5) * Math.pow(1 - u, 1.45) * smooth(distCam / 0.11)
       add(q.x, q.y, q.z, r, r * (1.06 + 0.14 * u), o.tar ? -13 : -8, o.density * fade)
     }
+    // Pressurized fire-extinguisher CO2 / foam clouds.
+    this.foamPuffs = this.foamPuffs.filter((fp) => fp.age < fp.life)
+    for (const fp of this.foamPuffs) {
+      fp.age += dt
+      const u = clamp(fp.age / fp.life)
+      const drag = Math.exp(-dt * 4.4)
+      fp.vel.scaleInPlace(drag)
+      fp.vel.y -= 0.75 * dt
+      fp.pos.addInPlace(fp.vel.scale(dt))
+      const r = fp.size + fp.grow * Math.sqrt(u)
+      const fade = smooth(fp.age * 16) * Math.pow(1 - u, 1.25)
+      add(fp.pos.x, fp.pos.y, fp.pos.z, r, r * 0.96, -32, 0.78 * fade)
+    }
+    // Dynamic spreading cabin fire hotspots: volumetric flame tongues, dark smoke & rising embers!
+    if (fireHotspots.length > 0) {
+      const qualMul = c.steamQuality === 0 ? 1 : c.steamQuality === 1 ? 2 : 3
+      for (let hi = 0; hi < fireHotspots.length; hi++) {
+        const hs = fireHotspots[hi]
+        const flames = Math.max(2, Math.round(qualMul * (1.2 + hs.intensity * 1.4)))
+        for (let fi = 0; fi < flames; fi++) {
+          const ph = (t * (1.9 + 0.35 * (fi % 3)) + hi * 0.37 + fi * 0.29) % 1
+          const ang = hi * 2.3 + fi * 2.1 + Math.sin(t * 2.4 + fi) * 0.4
+          const rad = hs.radius * (0.25 + 0.65 * ((fi * 0.618) % 1))
+          const fx = hs.x + Math.cos(ang) * rad
+          const fz = hs.z + Math.sin(ang) * rad
+          const hScale = (0.24 + 0.48 * hs.intensity) * (0.75 + 0.45 * Math.sin(t * 9 + hi + fi))
+          const fy = hs.y + 0.08 + ph * hScale * 0.65
+          add(
+            fx,
+            fy,
+            fz,
+            0.14 + 0.16 * hs.intensity,
+            hScale,
+            -33,
+            (1 - ph * 0.75) * clamp(0.45 + hs.intensity * 0.65),
+          )
+        }
+        // Dark-amber curling fire smoke rising above each hotspot
+        const sm = (t * 0.55 + hi * 0.43) % 1
+        add(
+          hs.x + 0.14 * Math.sin(t * 1.4 + hi),
+          hs.y + 0.35 + sm * 1.85,
+          hs.z + 0.14 * Math.cos(t * 1.1 + hi),
+          0.22 + sm * 0.48,
+          0.24 + sm * 0.46,
+          -34,
+          (1 - sm) * hs.intensity * 0.68,
+        )
+        // Lively rising glowing ember sparks
+        for (let ei = 0; ei < 2; ei++) {
+          const eu = (t * 0.95 + hi * 0.51 + ei * 0.47) % 1
+          add(
+            hs.x + 0.22 * Math.sin(t * 4.2 + hi * 3 + ei * 7),
+            hs.y + 0.18 + eu * 1.65,
+            hs.z + 0.22 * Math.cos(t * 3.7 + hi * 5 + ei * 4),
+            0.008 * (1 - 0.5 * eu),
+            0.014 * (1 - 0.5 * eu),
+            -9,
+            (1 - eu * eu) * hs.intensity,
+          )
+        }
+      }
+    }
     // Glowing cigarette ember sparks & falling ash flecks.
     this.sparks = this.sparks.filter((sp) => sp.age < sp.life)
     for (const sp of this.sparks) {
@@ -854,15 +997,15 @@ export class Effects {
           -6,
           (1 - u) * s.burn * 0.39,
         )
-      if (s.fire > 0.15) {
+      if (s.fire > 0.15 && fireHotspots.length === 0) {
         const h = u * (s.fire - 0.15)
         add(
           sx + 0.44 * Math.sin(a),
-          0.1 + h,
+          0.16 + h,
           sz - 0.65 + 0.125 * Math.cos(a),
-          0.11,
-          0.22,
-          -7,
+          0.16,
+          0.34,
+          -33,
           (1 - u) * s.fire,
         )
         add(
@@ -871,8 +1014,8 @@ export class Effects {
           sz - 0.64,
           0.31,
           0.41,
-          -6,
-          s.fire * (1 - u) * 0.55,
+          -34,
+          s.fire * (1 - u) * 0.6,
         )
       }
       if ((s.doorOpen || s.doorPuff > 0) && s.ceilingSteam + s.mist > 0.02) {

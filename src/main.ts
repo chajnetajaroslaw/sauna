@@ -791,6 +791,10 @@ function contents(kind: string): [string, string] {
                 setItem(
                   'vomit stains dirt clean scrub towel ladle fade',
                   swh('vomitCleanup', 'Stains need cleaning', 'Scrub with a towel or rinse with a ladle. Off lets stains fade on their own.'),
+                ) +
+                setItem(
+                  'vomit stomach limit empty refill food beer puke',
+                  swh('vomitStomachLimit', 'Stomach limit for puking', 'Puking empties your stomach and stops until it refills over time or with food & beer.'),
                 ),
             ),
           ) +
@@ -827,6 +831,24 @@ function contents(kind: string): [string, string] {
                   title('Window fog regrowth') +
                     choose('fogRegrowth', ['Slow', 'Normal', 'Fast']) +
                     hint('How fast wiped glass fogs over again.'),
+                ) +
+                setItem(
+                  'fire spread char burnt wood extinguisher foam hazard',
+                  swh('fireSpread', 'Dynamic fire spread & burnt wood', 'Cabin fires spread across floor, benches & walls and char wood until put out with the red extinguisher.'),
+                ) +
+                setItem(
+                  'radar sense scan dirt stains items highlight key t',
+                  swh('radarEnabled', 'Radar / Sense mode (T)', 'Press T in Explore to scan and glow dirt stains, active fires & nearby interactive items.'),
+                ) +
+                setItem(
+                  'guide procedure helper exit timing tips ritual',
+                  title('Procedure guide & exit helper') +
+                    choose('guideLevel', ['Off', 'Subtle', 'Full']) +
+                    hint('Shows sauna steps, when you can exit (55%+), safety alerts & Nordic sauna science tips.'),
+                ) +
+                setItem(
+                  'breathing minigame qte breathwork calm cold shock key n',
+                  swh('breathingGame', 'Breathing QTE minigame (N)', 'Press N for rhythmic breathwork to calm cold shock, intense steam & nausea.'),
                 ),
             ),
           ) +
@@ -1193,6 +1215,9 @@ function contents(kind: string): [string, string] {
             ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
             ['Toggle puke (relieves nausea)', 'K'],
             ['Fight down gag warning', 'B'],
+            ['Radar / Sense mode (dirt & items)', 'T'],
+            ['Breathing QTE minigame', 'N · Space'],
+            ['Fire extinguisher (by cabin door)', 'E grab · Hold LMB spray'],
             ['Developer panel (Air Analyzer)', 'F9'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
@@ -2213,6 +2238,11 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.code === 'Escape') {
+    if (view.breathState().active) {
+      view.stopBreathing()
+      toast('Breathing paused')
+      return
+    }
     if (view.hands.placingBeer) return view.hands.cancelPlacement()
     if (current) {
       open()
@@ -2252,6 +2282,17 @@ document.addEventListener('keydown', (e) => {
   view.keys.add(e.code)
   if (e.repeat) return
   if (view.hands.active) {
+    if (view.breathState().active && (e.code === 'Space' || e.code === 'KeyN')) {
+      e.preventDefault()
+      sound.start()
+      if (e.code === 'KeyN') {
+        view.stopBreathing()
+        toast('Breathing session ended')
+      } else {
+        view.breathDown()
+      }
+      return
+    }
     if (
       [
         'KeyE',
@@ -2265,6 +2306,8 @@ document.addEventListener('keydown', (e) => {
         'KeyZ',
         'KeyK',
         'KeyB',
+        'KeyT',
+        'KeyN',
         'KeyP',
         'KeyV',
         'KeyX',
@@ -2330,6 +2373,23 @@ document.addEventListener('keydown', (e) => {
       }
       if (e.code === 'KeyK') toggleManualPuke()
       if (e.code === 'KeyB') view.fightGag()
+      if (e.code === 'KeyT') {
+        if (!c.radarEnabled) {
+          toast('Radar mode is disabled in Settings')
+        } else {
+          const on = view.toggleRadar()
+          toast(on ? 'Radar / Sense ON · scanning dirt & items (T)' : 'Radar / Sense off')
+        }
+      }
+      if (e.code === 'KeyN') {
+        if (!c.breathingGame) {
+          toast('Breathing minigame is disabled in Settings')
+        } else if (view.breathState().active) {
+          view.stopBreathing()
+        } else {
+          view.startBreathing()
+        }
+      }
       if (e.code === 'KeyP') act('pause')
       if (e.code === 'KeyV') view.home()
       if (e.code === 'KeyX') explore(false)
@@ -2357,6 +2417,10 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('keyup', (e) => {
   view.keys.delete(e.code)
+  if (e.code === 'Space' && view.breathState().active) {
+    view.breathUp()
+    return
+  }
   if (e.code === 'KeyG') view.hands.finishPlacement()
   if (e.code === 'KeyE' || e.code === 'Space') view.hands.chop.keyUp(e.code)
   if (e.code === 'Tab') tabHeld = false
@@ -2458,6 +2522,8 @@ function toggleManualPuke() {
         ? 'Whew… stomach feels much better'
         : 'Stopped puking',
     )
+  } else if (res === 'empty') {
+    toast('Stomach empty · wait or eat/drink to refill')
   } else if (res === 'blocked') {
     toast(s.diving ? 'Surface first to puke' : 'Cannot puke right now')
   }
@@ -2693,13 +2759,101 @@ view.run(
         $('vomitHud').classList.toggle('stacked1', stackLevel === 1)
         $('vomitHud').classList.toggle('stacked2', stackLevel >= 2)
         const nPct = Math.round(sk.nausea * 100)
-        $('vomitFill').style.width = nPct + '%'
+        const sPct = Math.round(sk.stomachFill * 100)
+        $('vomitFill').style.width = (c.vomitStomachLimit ? sPct : nPct) + '%'
         set(
           'vomitHint',
-          nPct > 4
-            ? `Puking… · Relieving nausea ${nPct}% · K to stop`
-            : 'Puking… · Stomach cleared · Press K to stop',
+          c.vomitStomachLimit
+            ? `Puking… · Stomach ${sPct}% · Nausea ${nPct}% · K to stop`
+            : nPct > 4
+              ? `Puking… · Relieving nausea ${nPct}% · K to stop`
+              : 'Puking… · Stomach cleared · Press K to stop',
         )
+      }
+      // Fire extinguisher gauge HUD when held
+      const holdingExt = view.hands.holding === 'extinguisher'
+      $('extHud').hidden = !holdingExt
+      if (holdingExt) {
+        const ep = Math.round(s.extinguisherCharge * 100)
+        $('extFill').style.width = ep + '%'
+        $('extHud').classList.toggle('spraying', view.hands.extinguishing)
+        $('extHud').classList.toggle('low', ep <= 20)
+        set(
+          'extHint',
+          ep > 0
+            ? `Fire Extinguisher · ${ep}% · Hold LMB to spray · Q return`
+            : 'Extinguisher EMPTY · Hang on bracket by door to refill',
+        )
+      }
+      // Radar / Sense button & 2D projected pins
+      $('radarBtn').hidden = !c.radarEnabled
+      $('radarBtn').classList.toggle('on', view.radarOn)
+      const radarEl = $('radarLayer')
+      if (view.radarOn && c.radarEnabled) {
+        radarEl.hidden = false
+        const pins = view.radarTargets()
+        const stainPins = pins.filter((p) => p.kind === 'stain').length
+        const firePins = pins.filter((p) => p.kind === 'fire').length
+        let html =
+          `<div class="radarBanner glass">${
+            firePins
+              ? `<b class="rFire">🔥 ${firePins} active fire${firePins > 1 ? 's' : ''}</b> · `
+              : ''
+          }${
+            stainPins
+              ? `<b class="rStain">✦ ${stainPins} stain hotspot${stainPins > 1 ? 's' : ''}</b>`
+              : '<span>✦ Cabin spotless</span>'
+          } <small>· T to toggle</small></div>`
+        for (const p of pins) {
+          const op = Math.max(0.32, Math.min(1, 1.15 - p.dist / 10)).toFixed(2)
+          html += `<div class="radarPin k-${p.kind}${p.urgent ? ' urgent' : ''}" style="left:${p.x.toFixed(1)}%;top:${p.y.toFixed(1)}%;opacity:${op}"><i></i><span>${p.label}</span><small>${p.dist.toFixed(1)}m</small></div>`
+        }
+        radarEl.innerHTML = html
+      } else {
+        radarEl.hidden = true
+      }
+      // Breathing QTE minigame button & animated SVG ring HUD
+      const br = view.breathState()
+      $('breathBtn').hidden = !c.breathingGame || s.diving
+      $('breathBtn').classList.toggle('on', br.active)
+      $('breathBtn').classList.toggle(
+        'urgent',
+        !br.active && (s.body.shock > 0.35 || sk.nausea >= 0.4 || s.bodyHeat > 0.78),
+      )
+      const bHud = $('breathHud')
+      bHud.hidden = !br.active
+      if (br.active) {
+        bHud.dataset.phase = br.phase
+        bHud.dataset.grade = br.gradeAge < 1.05 ? br.lastGrade : ''
+        const rPx = 22 + br.ring * 42
+        $('breathRing').setAttribute('r', rPx.toFixed(1))
+        const [sLo, sHi] = br.sweet
+        const sR = 22 + ((sLo + sHi) * 0.5) * 42
+        const sW = Math.max(5, (sHi - sLo) * 42)
+        const sweetEl = $('breathSweet')
+        sweetEl.setAttribute('r', sR.toFixed(1))
+        sweetEl.setAttribute('stroke-width', sW.toFixed(1))
+        sweetEl.style.opacity = br.phase === 'inhale' ? '0.9' : '0.18'
+        // Orbiting QTE spark & golden target arc during HOLD phase
+        const sparkEl = $('breathSpark')
+        const gateEl = $('breathGate')
+        if (br.phase === 'hold') {
+          const ang = -Math.PI / 2 + br.progress * Math.PI * 2
+          sparkEl.setAttribute('cx', (72 + Math.cos(ang) * 58).toFixed(1))
+          sparkEl.setAttribute('cy', (72 + Math.sin(ang) * 58).toFixed(1))
+          sparkEl.style.opacity = '1'
+          gateEl.style.opacity = '0.95'
+        } else {
+          sparkEl.style.opacity = '0'
+          gateEl.style.opacity = '0'
+        }
+        set('breathPhaseLabel', br.phase === 'done' ? 'FLOW' : br.phase.toUpperCase())
+        set('breathRound', `${br.round}/${br.totalRounds}${br.streak > 1 ? ' · ×' + br.streak : ''}`)
+        set('breathPrompt', br.prompt)
+        set('breathCoach', br.coach)
+        const gEl = $('breathGrade')
+        gEl.hidden = br.gradeAge > 1.05 || !br.lastGradeText
+        if (!gEl.hidden) set('breathGrade', br.lastGradeText)
       }
       $('pukeBtn').hidden =
         !c.manualVomit || s.diving || (!sk.manualVomiting && sk.nausea < 0.25 && sk.gag <= 0)
@@ -2855,6 +3009,53 @@ view.run(
     if (acc > 0.13) {
       acc = 0
       refresh()
+      // Non-invasive cabin scent whisper strip (works in both seated & Explore!)
+      const scents = view.smellHints()
+      const sStrip = $('scentStrip')
+      if (scents.length && !hidden && !s.death) {
+        sStrip.hidden = false
+        sStrip.innerHTML =
+          '<span class="scentLead">Air</span>' +
+          scents
+            .map((a) => {
+              const rgb = `rgb(${Math.round(a.color[0] * 255)},${Math.round(a.color[1] * 255)},${Math.round(a.color[2] * 255)})`
+              const cls = a.valence < -0.15 ? 'foul' : a.valence > 0.15 ? 'fresh' : ''
+              return `<span class="scentChip ${cls}"><i style="background:${rgb}"></i>${a.name}<small>${a.strength}</small></span>`
+            })
+            .join('')
+      } else {
+        sStrip.hidden = true
+      }
+      // Procedure Guide & Exit Timing Advisor (respects toggleable c.guideLevel 0/1/2)
+      const gHud = $('guideHud')
+      const gd = view.guideState()
+      if (gd.level > 0 && !hidden && !s.death && !current) {
+        gHud.hidden = false
+        gHud.className = `glass lvl-${gd.level} exit-${gd.exit.level}${gd.urgent ? ' urgent' : ''}`
+        let gHtml =
+          `<div class="guideTop">` +
+          `<span class="exitPill e-${gd.exit.level}">${gd.exit.badge}</span>` +
+          `<button type="button" class="guideCycle" title="Cycle helper level (Subtle / Full / Off)">${gd.level === 2 ? 'Full' : 'Subtle'}</button>` +
+          `</div>` +
+          `<div class="guideHead">${gd.key ? `<kbd>${gd.key}</kbd>` : ''}<b>${gd.headline}</b></div>` +
+          `<div class="guideSub">${gd.subtext}</div>`
+        if (gd.level === 2 && gd.steps.length) {
+          gHtml +=
+            '<ul class="guideList">' +
+            gd.steps
+              .slice(0, 6)
+              .map(
+                (st) =>
+                  `<li class="${st.done ? 'done' : st.active ? 'active' : ''}${st.urgent ? ' urgent' : ''}"><i>${st.done ? '✓' : st.active ? '▸' : '·'}</i><span>${st.title}</span>${st.key && !st.done ? `<kbd>${st.key}</kbd>` : ''}</li>`,
+              )
+              .join('') +
+            '</ul>' +
+            `<div class="guideTip">${gd.tip}</div>`
+        }
+        gHud.innerHTML = gHtml
+      } else {
+        gHud.hidden = true
+      }
     }
   },
   (target) => {
@@ -2865,13 +3066,16 @@ view.run(
 )
 
 const walkUI = document.createElement('div')
-walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span><button id="walkMusic" title="Music & YouTube (M)">${icon(Music2, 15)}Music · M</button>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
+walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span><button id="radarBtn" title="Toggle Radar / Sense mode (T)">Radar · T</button><button id="breathBtn" title="Breathing QTE minigame (N)">Breathe · N</button><button id="walkMusic" title="Music & YouTube (M)">${icon(Music2, 15)}Music · M</button>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
+<div id="radarLayer" hidden></div>
 <div id="swing" hidden><i></i></div>
 <div id="doorHoldHud" hidden><div class="smokeTrack"><div id="doorHoldFill"></div></div><span>Hold E · Keep door open</span></div>
 <div id="smokeHud" hidden><div class="smokeTrack"><div id="smokeFill"></div></div><span id="smokeHint"></span></div>
 <div id="beerHud" hidden><div class="beerTrack"><div id="beerFill"></div></div><span id="beerHint"></span></div>
 <div id="peeHud" hidden><div class="peeTrack"><div id="peeFill"></div></div><span id="peeHint"></span></div>
 <div id="vomitHud" hidden><div class="vomitTrack"><div id="vomitFill"></div></div><span id="vomitHint"></span></div>
+<div id="extHud" hidden><div class="extTrack"><div id="extFill"></div></div><span id="extHint"></span></div>
+<div id="breathHud" class="glass" hidden><div class="breathVisual"><svg viewBox="0 0 144 144" width="144" height="144"><circle class="bTrack" cx="72" cy="72" r="58"/><circle id="breathSweet" class="bSweet" cx="72" cy="72" r="52" stroke-width="8"/><circle id="breathGate" class="bGate" cx="72" cy="72" r="58" stroke-dasharray="78 286" stroke-dashoffset="-235"/><circle id="breathRing" class="bRing" cx="72" cy="72" r="24"/><circle id="breathSpark" class="bSpark" cx="72" cy="14" r="6"/></svg><div class="breathCenter"><b id="breathPhaseLabel">INHALE</b><small id="breathRound">1/3</small></div><div id="breathGrade" hidden></div></div><div class="breathText"><strong id="breathPrompt">Hold SPACE</strong><span id="breathCoach"></span></div></div>
 <div id="pourHud" class="glass" hidden><div class="pourMeters"><div class="pourMeter"><div class="pourLabel"><span>Ladle</span><b id="pourWater"></b></div><div class="pourTrack"><div id="pourWaterFill"></div></div></div><div class="pourMeter"><div class="pourLabel"><span>Height · Speed</span><b id="pourRate"></b></div><div class="pourTrack"><div id="pourHeightFill"></div></div></div></div><span id="pourHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
@@ -2887,7 +3091,7 @@ walkUI.hidden = true
 document.body.appendChild(walkUI)
 document.body.insertAdjacentHTML(
   'beforeend',
-  '<div id="veil"></div><div id="frost"></div><div id="result" hidden><section class="glass"><h2>You died</h2><p id="cause"></p><button class="wide gold" data-a="reset">New session</button></section></div>',
+  '<div id="scentStrip" class="glass" hidden></div><aside id="guideHud" class="glass" hidden></aside><div id="veil"></div><div id="frost"></div><div id="result" hidden><section class="glass"><h2>You died</h2><p id="cause"></p><button class="wide gold" data-a="reset">New session</button></section></div>',
 )
 view.hands.wire(toast, view.sit, () => view.seat, {
   open: openMusicInExplore,
@@ -2946,11 +3150,41 @@ function explore(on: boolean, interactive = true) {
       toast(exploreHint())
     }
   } else {
+    view.stopBreathing()
+    if (view.radarOn) view.toggleRadar(false)
     pendingLaunchToast = ''
     if (document.pointerLockElement) document.exitPointerLock()
   }
 }
 $('walkMusic').onclick = () => openMusicInExplore()
+$('radarBtn').onclick = () => {
+  if (!c.radarEnabled) return
+  sound.start()
+  const on = view.toggleRadar()
+  toast(on ? 'Radar / Sense ON · scanning dirt & items (T)' : 'Radar / Sense off')
+}
+$('breathBtn').onclick = () => {
+  if (!c.breathingGame) return
+  sound.start()
+  if (view.breathState().active) view.stopBreathing()
+  else view.startBreathing()
+}
+$('breathHud').onpointerdown = (e) => {
+  e.stopPropagation()
+  sound.start()
+  view.breathDown()
+}
+$('breathHud').onpointerup = $('breathHud').onpointercancel = (e) => {
+  e.stopPropagation()
+  view.breathUp()
+}
+$('guideHud').addEventListener('click', (e) => {
+  const el = e.target as HTMLElement
+  if (!el.closest('.guideCycle')) return
+  const next = c.guideLevel === 1 ? 2 : c.guideLevel === 2 ? 0 : 1
+  change('guideLevel', String(next))
+  toast('Procedure guide: ' + ['Off', 'Subtle', 'Full'][next])
+})
 $('kneel').onclick = () => view.kneel()
 $('alternate').onpointerdown = () => {
   if (view.hands.altLabel() !== 'Spill beer') return

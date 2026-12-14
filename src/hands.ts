@@ -29,6 +29,7 @@ import type { Glass } from './glass'
 import { BRUSH } from './glassField'
 import { RMB_REACH } from './intent'
 import type { Stains } from './stains'
+import type { FireMap } from './firemap'
 import { names } from './gear'
 import { yard, ground, waterline } from './levels'
 import type { furnish } from './room'
@@ -227,6 +228,7 @@ export function createHands(
   effects: Effects,
   paintSnow?: (x: number, z: number, power?: number, radius?: number) => void,
   stains?: Stains,
+  fire?: FireMap,
 ) {
   const {
     grip,
@@ -248,7 +250,9 @@ export function createHands(
     towelSoil = 0,
     strokeAt = -1,
     wipeSoundAt = -1,
-    strokePoint: V | undefined
+    strokePoint: V | undefined,
+    extinguishing = false,
+    extFoamAcc = 0
   const dropped: Dropped[] = []
   const chop = createChopGame({
     stains,
@@ -535,6 +539,7 @@ export function createHands(
   }
   function release() {
     towelSoil = 0
+    extinguishing = false
     cancelPlacement()
     pourMode.cancel()
     meal = undefined
@@ -885,48 +890,97 @@ export function createHands(
     const mouth = cam.position.add(new V(0, -0.06, 0)).addInPlace(fwd.scale(0.15))
     effects.emitCough(mouth, fwd, heavy)
   }
-  /** Where the crosshair meets a stain within reach (floor, benches or yard ground). */
+  /** Where the crosshair meets a stain, extinguisher foam, soot or active flame within reach. */
   function stainAim(dir: V) {
-    if (!stains || s.paused || s.incapacitated || dir.y > -0.03) return
+    if ((!stains && !fire) || s.paused || s.incapacitated || dir.y > -0.03) return
     const eye = cam.position
     const { w, rear } = dimensions(c)
     if (!s.outdoors) {
       for (const h of [0.03, 0.397, 0.79]) {
         const k = (h - eye.y) / dir.y
-        if (k <= 0 || k > 2.3) continue
+        if (k <= 0 || k > 2.4) continue
         const x = eye.x + dir.x * k,
           z = eye.z + dir.z * k
         if (Math.abs(x) > w || z < rear || z > 2) continue
-        if (stains.field.at('indoor', x, z, h) > 0.04) return { where: 'indoor' as const, x, z, y: h }
+        const hasStain = !!stains && stains.field.at('indoor', x, z, h) > 0.04
+        const fCell = fire ? fire.field.at(x, z) : { fire: 0, char: 0, foam: 0, heat: 0 }
+        const hasFireOrFoam =
+          (holding === 'water' && fCell.fire > 0.05) ||
+          (holding === 'towel' && (fCell.foam > 0.06 || (fCell.char > 0.08 && fCell.fire < 0.05)))
+        if (hasStain || hasFireOrFoam) {
+          return {
+            where: 'indoor' as const,
+            x,
+            z,
+            y: h,
+            kind: fCell.fire > 0.05 ? ('fire' as const) : hasStain ? ('stain' as const) : ('soot' as const),
+          }
+        }
       }
       return
     }
+    if (!stains) return
     const land = yard(c.level)
     for (let k = 0.3; k < 3.2; k += 0.12) {
       const x = eye.x + dir.x * k,
         y = eye.y + dir.y * k,
         z = eye.z + dir.z * k
       if (y <= ground(land, x, z) + 0.06) {
-        return stains.field.at('yard', x, z) > 0.04 ? { where: 'yard' as const, x, z, y: 0 } : undefined
+        return stains.field.at('yard', x, z) > 0.04
+          ? { where: 'yard' as const, x, z, y: 0, kind: 'stain' as const }
+          : undefined
       }
     }
   }
   const cleanTool = () =>
     holding === 'towel' ? 'towel' : holding === 'water' && s.loaded > 20 ? 'water' : ''
   function canClean(dir: V) {
-    return !!stains && c.vomitCleanup && !!cleanTool() && !!stainAim(dir)
+    const hit = !!cleanTool() ? stainAim(dir) : undefined
+    if (!hit) return false
+    if (hit.kind === 'fire') return holding === 'water'
+    if (hit.kind === 'soot') return holding === 'towel'
+    return !!stains && c.vomitCleanup
   }
-  /** Scrub (towel) or rinse (ladle water) a stain under the crosshair. Call every frame while LMB is held. */
+  /** Scrub (towel) or rinse/douse (ladle water) a stain, soot/foam or flame under the crosshair. */
   function clean(dir: V, dt: number) {
     if (s.paused || s.incapacitated || !dt) return false
     const tool = cleanTool()
-    const hit = tool && stains ? stainAim(dir) : undefined
-    if (!hit || !stains) return false
+    const hit = tool ? stainAim(dir) : undefined
+    if (!hit) return false
+    let removed = 0
+    if (hit.kind === 'fire' && tool === 'water' && fire) {
+      const res = fire.field.extinguish(hit.x, hit.z, 0.34, dt * 2.8, 'water')
+      fire.flush()
+      removed = res.suppressed + res.cooled
+      const used = Math.min(s.loaded - 20, 110 * dt)
+      for (const id in s.loadedMix) s.loadedMix[id] *= 1 - used / Math.max(1, s.loaded)
+      s.loaded -= used
+      if (s.time - wipeSoundAt > 0.14) {
+        wipeSoundAt = s.time
+        sound.hiss(0.45, 130)
+      }
+      return removed > 0
+    }
     const strength = tool === 'water' ? 0.5 : 0.35
-    const removed = stains.field.scrub(hit.where, hit.x, hit.z, tool === 'water' ? 0.2 : 0.17, Math.min(0.5, strength * dt * 6), hit.y)
+    if (stains) {
+      removed += stains.field.scrub(
+        hit.where,
+        hit.x,
+        hit.z,
+        tool === 'water' ? 0.2 : 0.17,
+        Math.min(0.5, strength * dt * 6),
+        hit.y,
+      )
+      s.indoorStain = stains.field.total('indoor', 'vomit')
+      stains.flush()
+    }
+    if (fire && hit.where === 'indoor' && tool === 'towel') {
+      removed += fire.field.scrub(hit.x, hit.z, 0.22, Math.min(0.5, strength * dt * 5))
+      fire.flush()
+    }
     if (tool === 'water') {
       const used = Math.min(s.loaded - 20, 80 * dt)
-      for (const id in s.loadedMix) s.loadedMix[id] *= 1 - used / s.loaded
+      for (const id in s.loadedMix) s.loadedMix[id] *= 1 - used / Math.max(1, s.loaded)
       s.loaded -= used
     } else towelSoil = clamp(towelSoil + removed * 1.5)
     if (s.time - wipeSoundAt > 0.12) {
@@ -934,9 +988,105 @@ export function createHands(
       if (tool === 'water') sound.burst(1500, 0.2, 0.09)
       else sound.wipe(0.6, 0.8)
     }
-    s.indoorStain = stains.field.total('indoor', 'vomit')
-    stains.flush()
     return removed > 0
+  }
+  /** Raycast foam nozzle against indoor cabin floor/benches/walls/stove and suppress fire. */
+  function sprayExtinguisher(dir: V, dt: number) {
+    if (holding !== 'extinguisher' || s.paused || s.incapacitated || dt <= 0) {
+      extinguishing = false
+      return false
+    }
+    if (s.extinguisherCharge <= 0.005) {
+      extinguishing = false
+      return false
+    }
+    extinguishing = true
+    s.extinguisherCharge = Math.max(0, s.extinguisherCharge - dt / 14)
+    const eye = cam.position
+    const fwd = dir.clone().normalize()
+    const right = V.Cross(V.Up(), fwd).normalize()
+    const nozzle = eye
+      .add(fwd.scale(0.52))
+      .addInPlace(right.scale(0.16))
+      .addInPlaceFromFloats(0, -0.14, 0)
+    // Emit pressurized CO2/foam billowing stream!
+    extFoamAcc += dt * 44
+    const puffs = Math.min(6, Math.floor(extFoamAcc))
+    extFoamAcc -= puffs
+    for (let i = 0; i < puffs; i++) {
+      effects.emitFoam(nozzle, fwd)
+    }
+    if (!s.outdoors && fire) {
+      const { w, rear, sx, sz } = dimensions(c)
+      let bestT = 3.8
+      let hitX = eye.x + fwd.x * bestT
+      let hitZ = eye.z + fwd.z * bestT
+      let hitStove = false
+      const toStove = new V(sx - eye.x, 0.65 - eye.y, sz - eye.z)
+      const proj = V.Dot(toStove, fwd)
+      if (proj > 0 && proj < bestT) {
+        const perp = toStove.subtract(fwd.scale(proj)).length()
+        if (perp < 0.62) {
+          hitStove = true
+          bestT = proj
+          hitX = sx
+          hitZ = sz - 0.55
+        }
+      }
+      if (fwd.y < -0.02) {
+        for (const h of [0.79, 0.397, 0.03]) {
+          const t = (h - eye.y) / fwd.y
+          if (t > 0.15 && t < bestT) {
+            const x = eye.x + fwd.x * t
+            const z = eye.z + fwd.z * t
+            if (Math.abs(x) <= w + 0.05 && z >= rear - 0.05 && z <= 2.05) {
+              bestT = t
+              hitX = x
+              hitZ = z
+              break
+            }
+          }
+        }
+      }
+      for (const wallX of [-w, w]) {
+        if (Math.abs(fwd.x) > 0.01) {
+          const t = (wallX - eye.x) / fwd.x
+          if (t > 0.15 && t < bestT) {
+            const z = eye.z + fwd.z * t
+            const y = eye.y + fwd.y * t
+            if (z >= rear && z <= 2 && y >= 0 && y <= 2.65) {
+              bestT = t
+              hitX = wallX
+              hitZ = z
+            }
+          }
+        }
+      }
+      for (const wallZ of [rear, 2]) {
+        if (Math.abs(fwd.z) > 0.01) {
+          const t = (wallZ - eye.z) / fwd.z
+          if (t > 0.15 && t < bestT) {
+            const x = eye.x + fwd.x * t
+            const y = eye.y + fwd.y * t
+            if (Math.abs(x) <= w && y >= 0 && y <= 2.65) {
+              bestT = t
+              hitX = x
+              hitZ = wallZ
+            }
+          }
+        }
+      }
+      const res = fire.field.extinguish(hitX, hitZ, 0.54, dt * 3.8, 'foam')
+      fire.flush()
+      if (res.suppressed > 0.01 || hitStove) {
+        s.fire = Math.max(0, s.fire - dt * (hitStove ? 0.58 : 0.35))
+        if (hitStove && s.lit && s.hatchOpen) {
+          s.burn = Math.max(0, s.burn - dt * 0.55)
+          if (s.burn < 0.05) s.lit = false
+        }
+      }
+    }
+    return true
   }
   function canWipeAt(dir: V) {
     if (!c.rmbWipe) return false
@@ -1034,10 +1184,17 @@ export function createHands(
           if (s.transfer) load(s.transfer)
         },
       )
-    if (c.vomitCleanup && stains && cleanTool() && stainAim(dir))
+    const cleanHit = cleanTool() ? stainAim(dir) : undefined
+    if (cleanHit && canClean(dir))
       return offer(
-        holding === 'towel' ? 'Scrub the stain · hold LMB' : 'Rinse the stain · hold LMB',
-        () => announce('Hold LMB to clean'),
+        cleanHit.kind === 'fire'
+          ? 'Douse flames · hold LMB'
+          : cleanHit.kind === 'soot'
+            ? 'Wipe foam / soot · hold LMB'
+            : holding === 'towel'
+              ? 'Scrub the stain · hold LMB'
+              : 'Rinse the stain · hold LMB',
+        () => announce('Hold LMB to ' + (cleanHit.kind === 'fire' ? 'douse' : 'clean')),
       )
     const panePoint = pane(dir)
     if (panePoint)
@@ -1814,6 +1971,34 @@ export function createHands(
           () => hinge('hatchOpen'),
           2.2,
         )
+    }
+    if (holding === 'extinguisher') {
+      const extItem = props?.gear.items.find((i) => i.key === 'extinguisher')
+      if (extItem && !s.outdoors) {
+        const ep = extItem.home
+        const needsRefill = s.extinguisherCharge < 0.99
+        add(
+          ep.x,
+          ep.y,
+          ep.z,
+          0.34,
+          needsRefill ? 'Hang up & refill extinguisher' : 'Hang up extinguisher',
+          () => {
+            if (needsRefill) s.refillExtinguisher()
+            release()
+            sound.burst(920, 0.16, 0.18)
+            announce(needsRefill ? 'Extinguisher refilled & mounted' : 'Extinguisher mounted')
+          },
+          2.2,
+        )
+      }
+      if (selected) return selected
+      return offer(
+        s.extinguisherCharge > 0.01
+          ? `Fire extinguisher (${Math.round(s.extinguisherCharge * 100)}%) · Hold LMB to spray · Q put back`
+          : 'Extinguisher empty · Mount on wall bracket to refill',
+        () => announce(s.extinguisherCharge > 0.01 ? 'Hold LMB to spray foam' : 'Return to wall bracket by door to refill'),
+      )
     }
     if (c.towels && !holding) {
       add(
@@ -3803,6 +3988,17 @@ export function createHands(
         grip.rotation.x -= (1.58 + extraTilt) * dp + glugBob * 2.2
         grip.rotation.x += (1.75 + extraTilt * 0.6) * sp + pourWobble
         grip.rotation.z += Math.sin(handTime * 1.5) * 0.04 * drunkSway - 0.22 * sp
+      } else if (holding === 'extinguisher') {
+        const jitter = extinguishing ? 1 : 0
+        grip.position.addInPlaceFromFloats(
+          0.035 + (Math.random() - 0.5) * 0.008 * jitter,
+          -0.065 + (Math.random() - 0.5) * 0.008 * jitter,
+          0.11 - 0.025 * jitter,
+        )
+        grip.rotation.x += 0.12 - 0.06 * jitter
+        grip.rotation.z += -0.1
+        const prop = gear()!.mesh
+        prop.rotation.set(0.08, 0.12, -0.05)
       } else {
         const towel = holding === 'towel'
         const spin = gesture === 'spin'
@@ -3992,10 +4188,66 @@ export function createHands(
               ? 'Aim at the round'
               : holding === 'round'
                 ? 'Set it on the chopping block'
+                : holding === 'extinguisher'
+                  ? 'Hold LMB to spray foam · Q return'
               : s.outdoors
                 ? 'Walk to the creek, tub or block'
                 : 'Look at an object')
     )
+  }
+  /** List interactive props & stations for Radar / Sense mode HUD projection. */
+  function radarInteractables() {
+    const { w, rear, door, sx, sz, bx, bz } = dimensions(c)
+    const land = yard(c.level)
+    const out: {
+      x: number
+      y: number
+      z: number
+      label: string
+      kind: 'clean' | 'safety' | 'station' | 'item'
+      urgent?: boolean
+    }[] = []
+    if (!s.outdoors) {
+      out.push({ x: sx, y: 0.95, z: sz, label: s.lit ? 'Stove (lit)' : 'Stove', kind: 'station' })
+      out.push({ x: bx, y: 0.72, z: bz, label: 'Bucket & Ladle', kind: 'clean' })
+      out.push({ x: bx + 0.19, y: 1.23, z: bz + 0.05, label: 'Water Tap', kind: 'clean' })
+      if (c.towels) out.push({ x: -w + 0.4, y: 0.96, z: 0.14, label: 'Towels', kind: 'clean' })
+      const extItem = props?.gear.items.find((i) => i.key === 'extinguisher')
+      if (extItem && holding !== 'extinguisher') {
+        out.push({
+          x: extItem.home.x,
+          y: extItem.home.y,
+          z: extItem.home.z,
+          label: 'Fire Extinguisher',
+          kind: 'safety',
+          urgent: s.fire > 0.12,
+        })
+      }
+      out.push({ x: w - 0.46, y: 0.55, z: rear + 0.55, label: 'Wood Rack', kind: 'station' })
+      out.push({ x: door, y: 1.15, z: rear + 0.06, label: 'Exit Door', kind: 'safety', urgent: s.bodyHeat > 0.88 || s.fire > 0.45 })
+      const sh = shelfSpot(c)
+      out.push({ x: sh.x, y: sh.y + 0.08, z: sh.z, label: 'Aroma Oils', kind: 'item' })
+      if (c.speaker) {
+        const sp = speakerSpot(c)
+        out.push({ x: sp.x, y: sp.y + 0.06, z: sp.z, label: 'Speaker', kind: 'item' })
+      }
+      if (props?.gear.beerIndoor) {
+        const bp = props.gear.beerIndoor
+        out.push({ x: bp.x, y: bp.y, z: bp.z, label: 'Beer', kind: 'item' })
+      }
+      for (const item of props?.gear.items ?? []) {
+        if (['fan', 'whisk', 'hat'].includes(item.key) && holding !== item.key) {
+          out.push({ x: item.home.x, y: item.home.y + 0.12, z: item.home.z, label: names[item.key], kind: 'item' })
+        }
+      }
+    } else {
+      out.push({ x: door, y: 1.15, z: rear - 0.15, label: 'Sauna Door', kind: 'station' })
+      out.push({ x: land.tub.x, y: 0.85, z: land.tub.z, label: 'Hot Tub', kind: 'station' })
+      out.push({ x: land.stump.x, y: 0.65, z: land.stump.z, label: 'Chopping Block', kind: 'station' })
+      out.push({ x: land.table.x, y: 0.96, z: land.table.z, label: 'Food & Drinks', kind: 'item' })
+      out.push({ x: 0, y: waterline + 0.15, z: land.creek + 0.8, label: 'Cold Creek', kind: 'safety' })
+    }
+    return out
   }
   return {
     target,
@@ -4008,6 +4260,14 @@ export function createHands(
     applyCough,
     canClean,
     clean,
+    sprayExtinguisher,
+    setExtinguishing(on: boolean) {
+      extinguishing = on && holding === 'extinguisher' && s.extinguisherCharge > 0.005
+    },
+    get extinguishing() {
+      return extinguishing
+    },
+    radarInteractables,
     get prep() {
       return prep
     },

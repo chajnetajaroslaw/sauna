@@ -4,8 +4,8 @@ varying vec2 st;
 varying vec4 id;
 uniform vec3 eye,lampRGB;
 uniform vec4 perfume,site,experience,weatherFX,aeroAbsorb,aeroOpts;
-uniform sampler2D tracks,clearGlass,stainsYard,stainsRoom;
-uniform vec4 detail,beerData;
+uniform sampler2D tracks,clearGlass,stainsYard,stainsRoom,fireRoom;
+uniform vec4 detail,beerData,fireFX,scanFX;
 uniform sampler2D stoneState;
 uniform vec4 plume,ladleAim;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
@@ -27,12 +27,21 @@ float fbm(vec2 p){return .52*noise(p)+.275*noise(p*2.08)+.14*noise(p*4.32)+.065*
 // Integrate extinction and scattered light along the indoor part of a ray.
 // The noise moves in room coordinates so the cloud stays put as you turn.
 // Vomit (G) and blood (R) from the stain maps: pastel cartoon sick, dark red blood.
+// In Radar/Sense mode (scanFX.x), stains light up with a crisp UV-thermal highlight.
 vec3 stainTint(vec4 st,vec3 base,float f){
  float v=smoothstep(.05,.5,st.g),b=smoothstep(.05,.5,st.r);
  vec3 sick=mix(vec3(.60,.55,.31),vec3(.76,.66,.30),f)*(.8+.3*st.b);
  vec3 blood=mix(vec3(.28,.015,.015),vec3(.46,.03,.025),f);
  base=mix(base,sick,v*.88);
- return mix(base,blood,b*.9);
+ base=mix(base,blood,b*.9);
+ if(scanFX.x>.01){
+   float pulse=.72+.28*sin(T*6.5+f*8.);
+   float vEdge=smoothstep(.02,.28,st.g);
+   float bEdge=smoothstep(.02,.28,st.r);
+   base=mix(base,vec3(.78,1.15,.18)*pulse,vEdge*scanFX.x*.85);
+   base=mix(base,vec3(1.25,.14,.32)*pulse,bEdge*scanFX.x*.85);
+ }
+ return base;
 }
 vec3 saunaAir(vec3 surface){
  float upper=min(steamLayers.x,5.),mixed=min(steamLayers.y,5.);
@@ -519,6 +528,11 @@ vec3 shade(){
  if(min(side,end)<.04)ao*=.49+.51*smoothstep(.0,.31,abs(p.y-.765));
  vec3 ambient=vec3(.135,.112,.12)+(.09+.16*lampRGB)*LAMP+vec3(.13,.135,.17)*DAY;
  vec3 light=ambient*(.84+.27*n.y)+LAMP*(lights+strip)*lampRGB+stove*vec3(1.,.32,.052)+window*vec3(.78,.89,1.);
+ if(fireFX.z>.01&&!outside){
+   float ff=.84+.16*sin(T*17.3+p.x*3.)+.09*cos(T*29.1-p.z*4.);
+   float cabinFire=lamp(p,n,vec3(fireFX.x,.48,fireFX.y))*.42*fireFX.z*ff;
+   light+=cabinFire*vec3(1.25,.38,.06);
+ }
  light*=ao;
  light+=experience.x*vec3(.53,.63,.77)*(.19+.81*DAY)*exp(-1.3*length(p.xz-vec2(site.x,R)));
  if(outside){light=yardLight(p,n);window=0.;}
@@ -681,18 +695,73 @@ vec3 shade(){
  }else if(k==0){
    vec3 wood=texture2D(cedar,st).rgb;
    wood=mix(vec3(dot(wood,vec3(.3,.57,.13))),wood,.69)*vec3(.94,.78,.655);
+   vec3 fireEmit=vec3(0.);
+   float charRough=0.;
    {
-     // Stains on the cabin floor and benches (height channel keeps the two apart).
+     // Stains and dynamic fire/char/foam on cabin floor, benches and lower walls.
      vec2 su=(P.xz-vec2(-3.4,-4.2))/vec2(6.8,6.4);
-     if(n.y>.6&&su.x>0.&&su.x<1.&&su.y>0.&&su.y<1.){
-       vec4 sr=texture2D(stainsRoom,su);
-       if(sr.r+sr.g>.01&&abs(P.y-sr.a*1.275)<.11)wood=stainTint(sr,wood,.5+.5*gr);
+     if(su.x>0.&&su.x<1.&&su.y>0.&&su.y<1.){
+       if(n.y>.6){
+         vec4 sr=texture2D(stainsRoom,su);
+         if(sr.r+sr.g>.01&&abs(P.y-sr.a*1.275)<.11){
+           wood=stainTint(sr,wood,.5+.5*gr);
+           if(scanFX.x>.01){
+             float sp=.75+.25*sin(T*6.5);
+             fireEmit+=vec3(.65,1.05,.16)*smoothstep(.03,.25,sr.g)*scanFX.x*sp*.55;
+             fireEmit+=vec3(1.05,.12,.28)*smoothstep(.03,.25,sr.r)*scanFX.x*sp*.55;
+           }
+         }
+       }
+       vec4 fr=texture2D(fireRoom,su);
+       float wallClimb=n.y>.6?1.:exp(-max(0.,P.y-.16)*1.05);
+       float actFire=fr.r*wallClimb;
+       float charAmt=fr.g*wallClimb;
+       float foamAmt=fr.b*wallClimb;
+       float embHeat=fr.a*wallClimb;
+       if(charAmt>.01||actFire>.01||embHeat>.01||foamAmt>.01){
+         // Cracked alligator-char pattern with brown scorch halo & glowing ember veins
+         float warp=fbm(uv*7.5+vec2(1.7,3.2));
+         float cracks=fbm(uv*26.+warp*1.9);
+         float blister=noise(uv*155.);
+         float scorchHalo=smoothstep(.03,.34,charAmt+actFire*.4);
+         float deepChar=smoothstep(.24,.84,charAmt);
+         vec3 scorchCol=wood*vec3(.34,.22,.14);
+         vec3 charcoal=mix(vec3(.032,.028,.026),vec3(.13,.12,.115),smoothstep(.45,.88,cracks)*.6+blister*.35);
+         wood=mix(wood,scorchCol,scorchHalo*.82);
+         wood=mix(wood,charcoal,deepChar*.94);
+         charRough=deepChar;
+         // Glowing incandescent cracks inside heated/charred wood
+         float fissure=smoothstep(.46,.72,cracks)*smoothstep(.05,.45,charAmt+actFire);
+         float pulse=.78+.22*sin(T*7.5+uv.x*14.+uv.y*11.);
+         float glowMask=fissure*smoothstep(.06,.75,max(embHeat,actFire))*pulse;
+         vec3 emberCol=mix(vec3(.95,.14,.015),vec3(2.3,.78,.12),smoothstep(.25,.85,max(embHeat,actFire)));
+         fireEmit+=emberCol*glowMask*(.85+1.1*actFire);
+         // Surface flame tongues licking along active burning cells
+         if(actFire>.04){
+           float fNoise=fbm(vec2(uv.x*11.+T*.4,uv.y*9.-T*3.8));
+           float tongue=smoothstep(.28,.82,fNoise+actFire*.55)*actFire;
+           fireEmit+=mix(vec3(1.5,.34,.02),vec3(2.5,1.35,.28),smoothstep(.35,.9,tongue))*tongue*.9;
+         }
+         // Frothy matte white fire-extinguisher foam blanket
+         if(foamAmt>.02){
+           float bubbles=fbm(uv*42.)*.65+blister*.35;
+           float fMask=smoothstep(.03,.38,foamAmt*(.75+.45*bubbles));
+           vec3 foamCol=vec3(.92,.95,.98)*(.84+.2*bubbles);
+           wood=mix(wood,foamCol,fMask*.92);
+           fireEmit*=1.-fMask*.85;
+         }
+         // Radar thermal glow on active fire & hot coals
+         if(scanFX.x>.01&&(actFire>.04||embHeat>.15)){
+           float tp=.7+.3*sin(T*9.);
+           fireEmit+=vec3(1.35,.38,.05)*max(actFire,embHeat*.5)*scanFX.x*tp*.7;
+         }
+       }
      }
    }
    if(options.y>.5)wood=options.y>1.5?wood*vec3(.48,.47,.54):wood*vec3(1.12,1.28,1.51);
-   col=wood*id.y*light;
-   col+=vec3(.07,.058,.044)*pow(sat(dot(normalize(nearLamp-p),refl)),17.)*LAMP;
-   col+=vec3(.17,.17,.21)*fres*window;
+   col=wood*id.y*light+fireEmit;
+   col+=vec3(.07,.058,.044)*pow(sat(dot(normalize(nearLamp-p),refl)),17.)*LAMP*(1.-charRough*.85);
+   col+=vec3(.17,.17,.21)*fres*window*(1.-charRough*.85);
    col*=.94+.11*gr;
  }else if(k==1||k==11){
    float band=pow(abs(refl.x*.76+refl.z*.65),11.);
@@ -764,6 +833,15 @@ vec3 shade(){
    if(dot(q,vec2(cos(hand),sin(hand)))>0.&&abs(dot(q,vec2(-sin(hand),cos(hand))))<.014||length(q)<.052)col=vec3(.55,.09,.036);
  }else col=vec3(.026,.022,.018)*light;
  if(outside&&k!=9)col=atmosphere(col);
+ // Radar / Sense mode expanding sonar scan ring & subtle spatial contour shimmer.
+ if((scanFX.x>.005||scanFX.w>.005)&&k!=9){
+   float dist=length(P-eye);
+   float ring=exp(-pow((dist-scanFX.y)/.24,2.))*scanFX.w;
+   float trail=smoothstep(scanFX.y-1.6,scanFX.y,dist)*step(dist,scanFX.y+.18)*scanFX.w*.18;
+   float contour=smoothstep(.92,.995,abs(sin(P.y*12.56)))*scanFX.x*.055*exp(-dist*.18);
+   vec3 scanCol=mix(vec3(.24,.88,.95),vec3(.98,.78,.28),.35);
+   col+=scanCol*(ring*.58+trail+contour);
+ }
  return col;
 }
 void main(){
