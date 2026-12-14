@@ -781,6 +781,10 @@ export function furnish(c: Config, m: Material) {
   heap.oval(0, 0, 0, 0.117, 0.127, 0.117, S.Fabric, 1.5, 0.18)
   const snow = heap.build('snow reserve', m)
   snow.position.set(x + 0.27, 1.18, z + 0.14)
+  const melt = new Batch()
+  melt.cyl(0, 0, 0, 0.122, 0.005, S.Water)
+  const potWater = melt.build('melting pot water', m)
+  potWater.position.set(x + 0.27, 1.15, z + 0.14)
   const room = g.build('sauna', m)
   const exterior = lakeside(c, m)
   const gear = equipment(c, m, yard(c.level))
@@ -793,6 +797,7 @@ export function furnish(c: Config, m: Material) {
     firebox,
     pot,
     snow,
+    potWater,
     flap,
     vent: louvres.node,
     louvres,

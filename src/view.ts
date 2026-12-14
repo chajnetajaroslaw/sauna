@@ -323,6 +323,7 @@ export function createView(
     props.entry.dispose()
     props.pot.dispose()
     props.snow.dispose()
+    props.potWater.dispose()
     props.gear.dispose()
     props.speaker.dispose()
     props.exterior.dispose()
@@ -1651,6 +1652,10 @@ export function createView(
       props.pot.setEnabled(rules(c).gatherWater)
       props.snow.setEnabled(rules(c).gatherWater && s.snow > 0)
       props.snow.scaling.y = Math.max(0.08, s.snow / 2000)
+      props.potWater.setEnabled(rules(c).gatherWater && s.melted > 0)
+      const meltFrac = clamp(s.melted / 2000)
+      props.potWater.position.y = 1.124 + 0.116 * meltFrac
+      props.potWater.scaling.x = props.potWater.scaling.z = 0.91 + 0.13 * meltFrac
       m.setTexture('land', panoramas[c.season])
         .setVector3('eye', cam.position)
         .setVector4('room', new Vector4(w, rear, c.layout, +c.greenery))

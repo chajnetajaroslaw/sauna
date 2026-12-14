@@ -335,15 +335,20 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
   }
   if (inp.holding === 'pot') {
     const collect = s.outdoors && !s.pot.full && !s.pot.water
+    if (!s.outdoors && s.pot.water >= 1) {
+      return { level, exit, steps, tip, urgent: false, key: 'E',
+        headline: 'Pour melted water into the water bucket',
+        subtext: 'Press E at the wooden water bucket to pour it in for ladling, or E at the stove to keep it simmering.' }
+    }
     if (!collect && s.pot.snow) {
       return { level, exit, steps, tip, urgent: false, key: s.outdoors ? 'E' : 'Q',
         headline: s.outdoors ? 'Bring the snow inside' : 'Set snow beside the water bucket',
-        subtext: 'Add oil, then press E with empty hands to pack a snowball. For a gentle simmer, set the whole bucket on the stove with E.' }
+        subtext: 'Add oil, then press E with empty hands to pack a snowball. For a gentle simmer or meltwater, set the bucket on the stove with E.' }
     }
     return { level, exit, steps, tip, urgent: false, key: collect ? 'LMB' : 'E',
       headline: collect ? 'Scoop snow beyond the porch' : 'Set the bucket on the stove',
       subtext: collect ? 'Look down and sweep across the snow, or tap E to scoop.'
-        : 'Add drops of oil or a splash of beer. Leave it to simmer, or press R at the pot for a ladleful.' }
+        : 'Add drops of oil or a splash of beer. Leave it to simmer, pour melted water into the water bucket, or press R at the pot for a ladleful.' }
   }
   if (inp.holding === 'snowball') {
     return { level, exit, steps, tip, urgent: false, key: 'E',

@@ -1605,12 +1605,53 @@ export function createHands(
           sound.burst(580, 0.18, 0.22)
           announce(pot.volume ? 'Simmer · add oil or beer to the pot' : 'Empty bucket on stove')
         }, 2.25)
+        if (pot.water >= 1) {
+          const roomMl = Math.max(0, 2000 - s.water)
+          const pourMl = Math.round(Math.min(pot.water, roomMl))
+          const scent = describe(pot.mix)
+          add(
+            bx,
+            0.716,
+            bz,
+            0.36,
+            roomMl >= 1
+              ? 'Pour melted water into bucket · ' + pourMl + ' ml' + (scent ? ' · ' + scent : '')
+              : 'Water bucket full',
+            () => {
+              const n = s.pourPotToBucket()
+              if (!n) return announce('Water bucket full · pour on stones first')
+              sound.cue('refill', s)
+              const blend = describe(s.bucketMix)
+              announce(
+                'Poured ' + Math.round(n) + ' ml into water bucket' + (blend ? ' · ' + blend : ''),
+              )
+            },
+            2.15,
+          )
+        } else if (pot.snow > 0) {
+          add(
+            bx,
+            0.716,
+            bz,
+            0.36,
+            'Melt snow on stove first',
+            () => announce('Set bucket on stove to melt snow into water'),
+            2.15,
+          )
+        }
       } else {
         const p = cover >= 0.15 && carrier.snowTarget()
         if (p) return offer('Scoop · hold LMB and sweep or tap E · ' + pct(pot.volume / pot.capacity),
           () => carrier.scoop(p, 150))
       }
-      if (!s.outdoors) return selected ?? offer(contents + ' · Q for floor · E at stove to simmer', () => {})
+      if (!s.outdoors)
+        return selected ?? offer(
+          contents +
+            (pot.water >= 1
+              ? ' · E at bucket to pour · E at stove to simmer · Q for floor'
+              : ' · Q for floor · E at stove to simmer'),
+          () => {},
+        )
       return selected ?? offer(pot.water || pot.full ? contents + ' · take inside'
         : cover < 0.15 ? 'No snow cover · Q to return' : 'Look down at snow beyond the porch', () => {})
     }
@@ -1904,26 +1945,33 @@ export function createHands(
           },
           2.38,
         )
-      if (rules(c).stockedRack && (!holding || holding === 'log') && s.carried < 4)
-        add(
-          stack.x,
-          0.62,
-          stack.z,
-          0.62,
-          'Carry logs from the woodpile',
-          () => {
-            const n = s.carryFromPile(c)
-            if (!n) return
-            if (!holding) {
-              age = 0
-              holding = 'log'
-            }
-            sound.burst(540, 0.29, 0.26)
-            announce('Carrying ' + s.carried + ' logs · stock the rack')
-          },
-          2.1,
-        )
       chop.offers(add)
+      if (rules(c).stockedRack && s.carried < 4) {
+        const carrySplit = () => {
+          const n = s.carryFromPile(c)
+          if (!n) return
+          if (!holding) {
+            age = 0
+            holding = 'log'
+          }
+          sound.burst(540, 0.29, 0.26)
+          announce('Carrying ' + s.carried + ' logs · stock the rack')
+        }
+        if (holding === 'log') {
+          add(
+            stack.x,
+            0.62,
+            stack.z + 0.36,
+            0.75,
+            'Carry split logs from woodpile',
+            carrySplit,
+            2.05,
+          )
+        } else if (!holding && selected?.text.startsWith('Take a round')) {
+          selected.alt = 'Carry 4 split logs'
+          selected.other = carrySplit
+        }
+      }
       if (!holding || s.carried || hasMatches()) {
         const needsMatch = c.requireMatches && !hasMatches()
         add(
@@ -2271,6 +2319,37 @@ export function createHands(
       add(bx + 0.186, 1.23, bz + 0.051, 0.246, 'Refill bucket', () =>
         command('refill'),
       )
+      if (rules(c).gatherWater) {
+        const meltMl = Math.floor(s.melted)
+        const snowMl = Math.ceil(s.snow)
+        const roomMl = Math.max(0, 2000 - s.water)
+        const canPour = meltMl >= 1 && roomMl >= 1
+        const stovePotLabel =
+          canPour
+            ? 'Pour melted water into bucket · ' + Math.floor(Math.min(s.melted, roomMl)) + ' ml'
+            : meltMl >= 1
+              ? 'Snow melting pot · ' + meltMl + ' ml melted (bucket full)'
+              : snowMl > 0
+                ? 'Snow melting pot · ' + snowMl + ' ml snow' + (s.stones > 46 ? ' · melting…' : ' · heat stove to melt')
+                : 'Snow melting pot · empty · gather snow on porch'
+        const stovePotAction = () => {
+          if (canPour) return command('refill')
+          if (meltMl >= 1) return announce('Water bucket full · press R to ladle directly or pour on stones')
+          if (snowMl > 0)
+            return announce(s.stones > 46 ? 'Snow melting into water · wait a moment' : 'Heat the stove above 46°C to melt the snow')
+          announce('Gather snow or fresh water on the porch')
+        }
+        add(sx + 0.27, 1.184, sz + 0.14, 0.24, stovePotLabel, stovePotAction, 2.25)
+        if (selected?.go === stovePotAction && meltMl >= 1) {
+          selected.alt = 'Ladle ' + Math.round(Math.min(c.dose, s.melted)) + ' ml'
+          selected.other = () => {
+            if (s.scoopMelted(c)) {
+              pickup('water')
+              sound.burst(1120, 0.36, 0.18)
+            }
+          }
+        }
+      }
       for (const sign of [-1, 1])
         for (const z of [1.46, rear + 0.5])
           add(sign * (w - 0.2), 1.75, z, 0.38, 'Toggle lighting', () => {

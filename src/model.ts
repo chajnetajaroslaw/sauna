@@ -516,6 +516,28 @@ export class Sauna {
     this.loadedMix = mix
     return amount
   }
+  /** Pour melted water (and its proportional blend) from the snow bucket into the sauna water bucket. */
+  pourPotToBucket() {
+    if (this.paused || this.refillAge < 1.5 || this.pot.water < 1) return 0
+    const room = Math.max(0, 2000 - this.water)
+    if (room < 1) return 0
+    const { amount, mix } = this.pot.draw(room)
+    if (amount <= 0) return 0
+    this.water = Math.min(2000, this.water + amount)
+    addMix(this.bucketMix, mix)
+    this.ripple = 1
+    return amount
+  }
+  /** Ladle melted water directly from the stove snow-melting pot (Gather & melt mode). */
+  scoopMelted(c: Config) {
+    if (this.paused || this.loaded || !rules(c).gatherWater || this.melted < 1) return 0
+    this.potLadle = false
+    const amount = Math.min(c.dose, this.melted)
+    this.melted -= amount
+    this.loaded = amount
+    this.loadedMix = this.splash({}, c)
+    return amount
+  }
   get rack() { return this.rackPieces.length }
   set rack(n: number) {
     const old = this.rack

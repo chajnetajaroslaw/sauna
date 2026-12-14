@@ -110,6 +110,50 @@ test('Simmering cannot re-burn the previous ladle mix, returning a scoop preserv
   assert.equal(s.pot.volume, 0)
 })
 
+test('Melted water from the snow bucket pours into the sauna water bucket with its blend, and stove meltwater can be ladled', () => {
+  const c = readConfig({ waterSupply: 1 })
+  const s = new Sauna()
+  s.start(c)
+  assert.equal(s.water, 0)
+
+  // Unmelted snow cannot be poured into the wooden water bucket.
+  Object.assign(s.pot, { location: 'held', snow: 300, water: 0, mix: { pine: 3 } })
+  assert.equal(s.pourPotToBucket(), 0)
+  assert.equal(s.water, 0)
+
+  // Partially melted snow pours only the liquid water and its proportional share of oils.
+  Object.assign(s.pot, { location: 'held', snow: 300, water: 300, temp: 40, mix: { pine: 6 } })
+  assert.equal(s.pourPotToBucket(), 300)
+  assert.equal(s.water, 300)
+  assert.equal(s.pot.water, 0)
+  assert.equal(s.pot.snow, 300)
+  assert.ok(Math.abs(s.bucketMix.pine - 3) < 1e-9)
+  assert.ok(Math.abs(s.pot.mix.pine - 3) < 1e-9)
+
+  // Can now scoop from the wooden water bucket and pour on hot stones.
+  s.stones = 220
+  assert.equal(s.scoop(c), 200)
+  assert.equal(s.water, 100)
+  assert.match(s.act('pour', c), /Pine.*200 ml/)
+
+  // Respects the 2000 ml bucket cap and leaves overflow in the snow bucket.
+  s.water = 1900
+  Object.assign(s.pot, { location: 'held', snow: 0, water: 400, temp: 65, mix: { birch: 4 } })
+  assert.equal(s.pourPotToBucket(), 100)
+  assert.equal(s.water, 2000)
+  assert.equal(s.pot.water, 300)
+  assert.ok(Math.abs(s.bucketMix.birch - 1) < 1e-9)
+  assert.ok(Math.abs(s.pot.mix.birch - 3) < 1e-9)
+
+  // Gather & melt stove pot meltwater can be ladled directly too.
+  s.melted = 350
+  assert.equal(s.scoopMelted(c), 200)
+  assert.equal(s.melted, 150)
+  assert.equal(s.loaded, 200)
+  s.unscoop()
+  assert.equal(s.scoopMelted(readConfig({ waterSupply: 0 })), 0)
+})
+
 test('Packing, returning and melting snow conserves partial scoops and their own blends', () => {
   const pot = new SnowPot()
   pot.location = 'held'

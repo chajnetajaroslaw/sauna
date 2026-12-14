@@ -91,6 +91,16 @@ test('Experience presets configure Pure Relax and Mad Sandbox cleanly', () => {
   assert.equal(mad.fatalRisk, true)
   assert.equal(mad.saunaBeer, true)
   assert.equal(mad.saunaCigarettes, true)
+  assert.equal(mad.saunaGrate, false)
+
+  const fun = { ...defaults, saunaGrate: true }
+  applyExperience(fun, 'fun')
+  assert.equal(matchExperience(fun), 'fun')
+  assert.equal(fun.saunaGrate, false)
+
+  const fromGrate = { ...defaults, saunaGrate: true }
+  applyExperience(fromGrate, 'sandbox')
+  assert.equal(fromGrate.saunaGrate, false)
 })
 
 test('Stocked rack: starts at 23, every log counts, restock from the woodpile', () => {

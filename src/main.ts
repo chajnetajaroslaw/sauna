@@ -490,6 +490,8 @@ const rangeh = (
 const openGroups = new Set<string>(['sickness', 'custom'])
 let settingsTab = 'all'
 let settingsQuery = ''
+let designTab = 'all'
+let designQuery = ''
 const group = (id: string, label: string, ico: IconNode, html: string) =>
   `<details class="group" data-g="${id}"${openGroups.has(id) ? ' open' : ''}><summary>${icon(ico, 17)}<span>${label}</span>${icon(ChevronDown, 15)}</summary><div class="groupBody">${html}</div></details>`
 const setItem = (tags: string, html: string) =>
@@ -645,6 +647,31 @@ function filterSettings() {
     note.textContent = q ? `${shown} matching section${shown === 1 ? '' : 's'} across all categories` : ''
   }
   const empty = $('setEmpty')
+  if (empty) empty.hidden = shown > 0
+}
+function filterDesign() {
+  if (current !== 'design') return
+  const q = designQuery.trim().toLowerCase()
+  const words = q ? q.split(/\s+/).filter(Boolean) : []
+  let shown = 0
+  for (const sec of panel.querySelectorAll<HTMLElement>('.cfgSection')) {
+    const cat = sec.dataset.cat || ''
+    const inTab = words.length > 0 || designTab === 'all' || designTab === cat
+    const hay = ((sec.textContent || '') + ' ' + (sec.dataset.tags || '')).toLowerCase()
+    const ok = inTab && (!words.length || words.every((w) => hay.includes(w)))
+    sec.hidden = !ok
+    if (ok) shown++
+  }
+  const clearBtn = $('clearDesignSearch')
+  if (clearBtn) clearBtn.hidden = !q
+  const note = $('designMatchNote')
+  if (note) {
+    note.hidden = !q
+    note.textContent = q
+      ? `${shown} matching section${shown === 1 ? '' : 's'} across all tabs`
+      : ''
+  }
+  const empty = $('designEmpty')
   if (empty) empty.hidden = shown > 0
 }
 function contents(kind: string): [string, string] {
@@ -1063,6 +1090,17 @@ function contents(kind: string): [string, string] {
           ),
       ]
     case 'design': {
+      const fittingKeys: Key[] = [
+        'speaker',
+        'saunaGrate',
+        'saunaCigarettes',
+        'saunaBeer',
+        'window',
+        'towels',
+        'greenery',
+        'requireMatches',
+      ]
+      const activeFittings = fittingKeys.filter((k) => Boolean(c[k])).length
       const fitting = (
         key: Key,
         label: string,
@@ -1082,80 +1120,161 @@ function contents(kind: string): [string, string] {
         ['Forest', 0x61e5b3],
       ]
       const hex = (n: number) => '#' + n.toString(16).padStart(6, '0')
+      const designTabs: [string, string][] = [
+        ['all', 'All'],
+        ['gear', 'Gear'],
+        ['layout', 'Layout'],
+        ['style', 'Style'],
+        ['supplies', 'Supplies'],
+      ]
+      const cfgSection = (
+        cat: string,
+        tags: string,
+        heading: string,
+        badge: string,
+        body: string,
+      ) =>
+        `<section class="cfgSection" data-cat="${cat}" data-tags="${tags.toLowerCase()}">` +
+        `<div class="cfgHead"><h3>${heading}</h3>${badge ? `<span class="cfgBadge">${badge}</span>` : ''}</div>` +
+        body +
+        `</section>`
+      const activeSpeakerFinish = speakerFinishes[c.speakerColor]?.name.split(' ').pop() ?? ''
+      const benchName = ['Straight', 'L-shape', 'U-shape'][c.layout] ?? ''
+      const woodName = ['Cedar', 'Aspen', 'Walnut'][c.wood] ?? ''
       return [
         'Sauna configurator',
         '<div class="designPanel">' +
-          title('Fittings & gear') +
-          '<div class="fittingsGrid">' +
-          fitting('speaker', 'JBL Speaker', 'Lower bench', Speaker) +
-          fitting('saunaGrate', 'Oven Grate', 'Stove grill', UtensilsCrossed) +
-          fitting('saunaCigarettes', 'Cigarettes', 'Rack shelf', Wind) +
-          fitting('saunaBeer', 'Beer Inside', 'Indoor rack shelf', Beer) +
-          fitting('window', 'Panorama', 'Lakeside glass', Square) +
-          fitting('towels', 'Towels', 'Bench & porch linen', LayoutGrid) +
-          fitting('greenery', 'Birch', 'Fresh branches', TreePine) +
-          fitting('requireMatches', 'Matches', 'Needed for fire', Sparkles) +
-          '</div>' +
+          `<div class="setTop designTop">` +
+          `<div class="setSearchWrap">${icon(Search, 15)}<input id="designSearch" type="search" placeholder="Search configurator… (speaker, grate, cedar, light)" aria-label="Search configurator" value="${designQuery.replace(/"/g, '&quot;')}"><button type="button" id="clearDesignSearch" title="Clear search"${designQuery ? '' : ' hidden'}>${icon(X, 14)}</button></div>` +
+          `<div class="setTabs" role="tablist">` +
+          designTabs
+            .map(
+              ([id, label]) =>
+                `<button type="button" role="tab" data-a="designtab-${id}" class="${designTab === id ? 'selected' : ''}">${label}</button>`,
+            )
+            .join('') +
+          `</div>` +
+          `<div id="designMatchNote" class="setMatchNote" hidden></div>` +
+          `</div>` +
+          cfgSection(
+            'gear',
+            'fittings gear jbl speaker oven grate ruszt grill cigarettes beer panorama window towels linen birch greenery branches matches',
+            'Fittings & gear',
+            `${activeFittings} / ${fittingKeys.length} on`,
+            '<div class="fittingsGrid">' +
+              fitting('speaker', 'JBL Speaker', 'Lower bench', Speaker) +
+              fitting('saunaGrate', 'Oven Grate', 'Stove grill', UtensilsCrossed) +
+              fitting('saunaCigarettes', 'Cigarettes', 'Rack shelf', Wind) +
+              fitting('saunaBeer', 'Beer Inside', 'Indoor rack shelf', Beer) +
+              fitting('window', 'Panorama', 'Lakeside glass', Square) +
+              fitting('towels', 'Towels', 'Bench & porch linen', LayoutGrid) +
+              fitting('greenery', 'Birch', 'Fresh branches', TreePine) +
+              fitting('requireMatches', 'Matches', 'Needed for fire', Sparkles) +
+              '</div>',
+          ) +
           (c.speaker
-            ? title('Speaker finish') +
-              '<div class="choices compact" style="--cols:4">' +
-              speakerFinishes
-                .map((f, i) =>
+            ? cfgSection(
+                'gear',
+                'speaker finish color jbl obsidian teal red sand',
+                'Speaker finish',
+                activeSpeakerFinish,
+                '<div class="choices swatchChoices" style="--cols:4">' +
+                  speakerFinishes
+                    .map((f, i) =>
+                      btn(
+                        'pick-speakerColor-' + i,
+                        `<span class="swatchDot" style="background:${f.swatch};border-color:${f.accent}"></span><span class="swatchLabel">${f.name.split(' ').pop()}</span>`,
+                        'swatchTile' + (c.speakerColor === i ? ' selected' : ''),
+                        f.name,
+                      ),
+                    )
+                    .join('') +
+                  '</div>',
+              )
+            : '') +
+          cfgSection(
+            'layout',
+            'location floor plan lake inari pine lodge width depth size room dimensions seats',
+            'Location & floor plan',
+            `${c.width.toFixed(1)} × ${c.depth.toFixed(1)} m`,
+            choose(
+              'level',
+              levels.map((l) => l.name),
+            ) +
+              '<div id="floor">' +
+              plan() +
+              '</div>' +
+              chooseSize() +
+              '<div class="pairRow">' +
+              range('width', 'Width', 3.4, 6.4, 0.1, ' m', 1) +
+              range('depth', 'Depth', 3.6, 6, 0.1, ' m', 1) +
+              '</div>',
+          ) +
+          cfgSection(
+            'layout',
+            'benches layout straight l-shape u-shape seating',
+            'Benches',
+            benchName,
+            choose('layout', ['Straight', 'L-shape', 'U-shape']),
+          ) +
+          cfgSection(
+            'style',
+            'timber wood cedar aspen walnut finish walls',
+            'Timber finish',
+            woodName,
+            '<div class="choices woodChoices" style="--cols:3">' +
+              ['Cedar', 'Aspen', 'Walnut']
+                .map((wName, i) =>
                   btn(
-                    'pick-speakerColor-' + i,
-                    `<span class="swatchDot" style="background:${f.swatch};border-color:${f.accent}"></span>${f.name.split(' ').pop()}`,
-                    c.speakerColor === i ? 'selected' : '',
+                    'pick-wood-' + i,
+                    `<span class="sample s${i}"></span><span class="swatchLabel">${wName}</span>`,
+                    'woodTile' + (c.wood === i ? ' selected' : ''),
                   ),
                 )
                 .join('') +
-              '</div>'
-            : '') +
-          title('Location & floor plan') +
-          choose(
-            'level',
-            levels.map((l) => l.name),
+              '</div>',
           ) +
-          '<div id="floor">' +
-          plan() +
-          '</div>' +
-          chooseSize() +
-          '<div class="pairRow">' +
-          range('width', 'Width', 3.4, 6.4, 0.1, ' m', 1) +
-          range('depth', 'Depth', 3.6, 6, 0.1, ' m', 1) +
-          '</div>' +
-          title('Benches & timber') +
-          choose('layout', ['Straight', 'L-shape', 'U-shape']) +
-          choose(
-            'wood',
-            ['Cedar', 'Aspen', 'Walnut'].map(
-              (w, i) => `<span class="sample s${i}"></span>${w}`,
+          cfgSection(
+            'style',
+            'indoor lights lamp power brightness color amber rose glacier forest custom',
+            'Indoor lights',
+            `${Math.round(c.lamps * 100)}%`,
+            range('lamps', 'Power', 0, 2, 0.01) +
+              '<div class="lightRow">' +
+              lampPresets
+                .map(([name, v]) =>
+                  btn(
+                    'pick-lampColor-' + v,
+                    `<span class="lampSwatch" style="background:${hex(v)}"></span><span class="lampLabel">${name}</span>`,
+                    'lampChip' + (c.lampColor === v ? ' selected' : ''),
+                    name,
+                  ),
+                )
+                .join('') +
+              `<label class="lampCustom" title="Custom light color"><input aria-label="Custom light color" type="color" data-key="lampColor" value="${hex(c.lampColor)}"><span class="lampLabel">Custom</span></label>` +
+              '</div>',
+          ) +
+          cfgSection(
+            'supplies',
+            'beer brand mocny full loyly lager drinks bottle',
+            'Beer brand',
+            beerBrands[c.beerBrand]?.name ?? '',
+            choose(
+              'beerBrand',
+              beerBrands.map((b) => b.name),
             ),
           ) +
-          title('Indoor lights') +
-          range('lamps', 'Power', 0, 2, 0.01) +
-          '<div class="lightRow">' +
-          lampPresets
-            .map(([name, v]) =>
-              btn(
-                'pick-lampColor-' + v,
-                `<span class="lampSwatch" style="background:${hex(v)}"></span>`,
-                'lampChip' + (c.lampColor === v ? ' selected' : ''),
-                name,
-              ),
-            )
-            .join('') +
-          `<label class="lampCustom" title="Custom light color"><input aria-label="Custom light color" type="color" data-key="lampColor" value="${hex(c.lampColor)}"></label>` +
-          '</div>' +
-          title('Beer brand') +
-          choose(
-            'beerBrand',
-            beerBrands.map((b) => b.name),
+          cfgSection(
+            'supplies',
+            'cigarette brand klubowe karelia smoking pack',
+            'Cigarette brand',
+            cigaretteBrands[c.cigaretteBrand]?.name ?? '',
+            choose(
+              'cigaretteBrand',
+              cigaretteBrands.map((b) => b.name),
+            ),
           ) +
-          title('Cigarette brand') +
-          choose(
-            'cigaretteBrand',
-            cigaretteBrands.map((b) => b.name),
-          ) +
+          `<div id="designEmpty" class="setEmpty" hidden>No configurator options match that search.</div>` +
           '<div class="designFooter">' +
           action('undo', 'Discard', RotateCcw) +
           action('done', 'Save design', Check, true) +
@@ -1386,6 +1505,27 @@ function renderPanel(keep = false) {
       }
     }
     filterSettings()
+  }
+  if (current === 'design') {
+    const inp = panel.querySelector<HTMLInputElement>('#designSearch')
+    if (inp) {
+      inp.oninput = () => {
+        designQuery = inp.value
+        filterDesign()
+      }
+    }
+    const clr = panel.querySelector<HTMLButtonElement>('#clearDesignSearch')
+    if (clr) {
+      clr.onclick = () => {
+        designQuery = ''
+        if (inp) {
+          inp.value = ''
+          inp.focus()
+        }
+        filterDesign()
+      }
+    }
+    filterDesign()
   }
   refresh()
 }
@@ -2007,6 +2147,14 @@ function handle(a: string) {
       }
     }
     filterSettings()
+    return
+  }
+  if (op === 'designtab') {
+    designTab = key || 'all'
+    for (const b of panel.querySelectorAll<HTMLButtonElement>('.setTabs button')) {
+      b.classList.toggle('selected', b.dataset.a === 'designtab-' + designTab)
+    }
+    filterDesign()
     return
   }
   if (op === 'exp') {
