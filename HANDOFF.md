@@ -17,7 +17,7 @@
 
 
 
-Branch: `feature/sauna-ideas` (based on `feature/sauna-outdoors`, which holds the design spec commit `5bbc2f9`).
+Branch: `main` (the `feature/sauna-ideas` work was merged into it).
 Spec: `IDEAS.md`. Its top section "Implementation status" says what shipped; the rest is the full design, kept as the reference for the remaining work.
 
 ## What is on the branch
