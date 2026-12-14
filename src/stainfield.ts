@@ -43,7 +43,11 @@ function makeMap(where: StainWhere): Map {
 export class StainField {
   yard = makeMap('yard')
   indoor = makeMap('indoor')
-  private age = { vomitIndoor: 0 }
+  // Keep exact byte totals as pixels change, without scanning 128² pixels per impact.
+  private roomTotals = [0, 0, 0]
+  get hasIndoorStains() {
+    return this.roomTotals[0] + this.roomTotals[1] + this.roomTotals[2] > 0
+  }
   private tick = 0
   map(where: StainWhere) {
     return where === 'yard' ? this.yard : this.indoor
@@ -76,20 +80,35 @@ export class StainField {
       z1 = Math.min(m.size - 1, Math.ceil(cz + rz))
     const ch = CH[kind]
     const h = Math.min(255, Math.round((y / HEIGHT_SCALE) * 255))
+    let changed = false
     for (let j = z0; j <= z1; j++)
       for (let i = x0; i <= x1; i++) {
         const d = ((i - cx) / rx) ** 2 + ((j - cz) / rz) ** 2
         if (d >= 1) continue
         const k = (j * m.size + i) * 4
         const v = Math.round(255 * amount * (1 - d) ** 1.4)
-        if (v > m.data[k + ch]) m.data[k + ch] = v
-        if (where === 'yard') m.data[k + 2] = Math.max(m.data[k + 2], Math.min(255, v + 40))
-        if (where === 'indoor') m.data[k + 3] = h
+        const delta = v - m.data[k + ch]
+        if (delta > 0) {
+          m.data[k + ch] = v
+          if (where === 'indoor') this.roomTotals[ch] += delta
+          changed = true
+        }
+        if (where === 'yard') {
+          const wet = Math.min(255, v + 40)
+          if (wet > m.data[k + 2]) {
+            m.data[k + 2] = wet
+            changed = true
+          }
+        } else if (v && m.data[k + 3] !== h) {
+          m.data[k + 3] = h
+          changed = true
+        }
       }
-    this.mark(m, x0, z0, x1, z1)
+    if (changed) this.mark(m, x0, z0, x1, z1)
   }
   /** Amount within reach of the pad, even when the centre is already clean. */
   patch(where: StainWhere, x: number, z: number, radius: number, y: number) {
+    if (where === 'indoor' && !this.hasIndoorStains) return 0
     const m = this.map(where)
     const [cx, cz] = m.toPx(x, z)
     const rx = radius * m.pxPerM[0], rz = radius * m.pxPerM[1]
@@ -129,6 +148,7 @@ export class StainField {
           const left = v - Math.round(f * (90 + v * 0.65))
           const nv = left <= 12 ? 0 : left
           removed += v - nv
+          if (where === 'indoor') this.roomTotals[ch] -= v - nv
           m.data[k + ch] = nv
           if (nv < v && where === 'yard') m.data[k + 2] = 170
         }
@@ -143,6 +163,7 @@ export class StainField {
   }
   /** Stain amount in the map, in "full-strength 10 cm blobs". */
   total(where: StainWhere, kind: StainKind) {
+    if (where === 'indoor') return this.roomTotals[CH[kind]] / (255 * this.unit(where))
     const m = this.map(where),
       ch = CH[kind]
     let sum = 0
@@ -171,8 +192,8 @@ export class StainField {
     const step = this.acc
     this.acc = 0
     this.fadeMap(this.yard, 0.001 * step)
-    this.fadeMap(this.indoor, opts.cleanup ? 0 : step / 90)
-    return !opts.cleanup
+    if (opts.cleanup || !this.hasIndoorStains) return false
+    return this.fadeMap(this.indoor, step / 90)
   }
   private acc = 0
   private fadeMap(m: Map, fraction: number) {
@@ -195,15 +216,18 @@ export class StainField {
         const r = (Math.imul(i + 1, 0x9e3779b1) ^ Math.imul(this.tick, 0x85ebca6b)) >>> 0
         const n = Math.floor(v * fraction + r / 4294967296)
         if (n > 0) {
-          m.data[i + ch] = Math.max(0, v - n)
+          m.data[i + ch] = v - n
+          if (m === this.indoor) this.roomTotals[ch] -= n
           any = true
         }
       }
       if (m === this.yard && !m.data[i] && !m.data[i + 1]) m.data[i + 2] = 0
     }
     if (any) this.mark(m, 0, 0, m.size - 1, m.size - 1)
+    return any
   }
   clear() {
+    this.roomTotals.fill(0)
     for (const m of [this.yard, this.indoor]) {
       m.data.fill(0)
       this.mark(m, 0, 0, m.size - 1, m.size - 1)
@@ -214,6 +238,7 @@ export class StainField {
    * Returns centroids sorted by strength, with dominant stain kind.
    */
   clusters(where: StainWhere, max = 8) {
+    if (where === 'indoor' && !this.hasIndoorStains) return []
     const m = this.map(where)
     const block = where === 'indoor' ? 8 : 16
     const cells = Math.floor(m.size / block)

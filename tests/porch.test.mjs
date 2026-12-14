@@ -186,6 +186,40 @@ test('Indoor floor impacts show on Radar and fully scrub away without a ghost st
   assert.equal(field.clusters('indoor').length, 0)
 })
 
+test('Indoor totals match the texture and unchanged impacts skip uploads', () => {
+  const field = new StainField()
+  function check() {
+    const { data, pxPerM } = field.indoor
+    const unit = 255 * Math.PI * pxPerM[0] * pxPerM[1] * 0.01 * 0.4
+    let active = false
+    for (const [ch, kind] of ['blood', 'vomit', 'pee'].entries()) {
+      let sum = 0
+      for (let i = ch; i < data.length; i += 4) sum += data[i]
+      assert.ok(Math.abs(field.total('indoor', kind) - sum / unit) < 1e-9)
+      active ||= sum > 0
+    }
+    assert.equal(field.hasIndoorStains, active)
+  }
+  for (const kind of ['blood', 'vomit', 'pee']) {
+    const hit = () => field.paint(kind, 'indoor', 0, 0, 0.13, 0.78, 0.03)
+    hit()
+    assert.ok(field.takeDirty('indoor'))
+    hit()
+    assert.equal(field.takeDirty('indoor'), null)
+    check()
+  }
+  field.scrub('indoor', 0, 0, 0.1, 0.25, 0.03)
+  check()
+  field.fade(20, { cleanup: false })
+  check()
+  field.fade(100, { cleanup: false })
+  check()
+  assert.equal(field.hasIndoorStains, false)
+  field.paint('pee', 'indoor', 0, 0, 0.13, 1)
+  field.clear()
+  check()
+})
+
 test('Hot stone steam scales with remaining beer, empty and cold impacts do not steam', () => {
   const c = readConfig({})
   const smash = (amount, temp) => {

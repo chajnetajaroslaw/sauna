@@ -704,7 +704,7 @@ vec3 shade(){
      // Stains and dynamic fire/char/foam on cabin floor, benches and lower walls.
      vec2 su=(P.xz-vec2(-3.4,-4.2))/vec2(6.8,6.4);
      if(su.x>0.&&su.x<1.&&su.y>0.&&su.y<1.){
-       if(n.y>.6){
+       if(scanFX.z>.5&&n.y>.6){
          vec4 sr=texture2D(stainsRoom,su);
          if(sr.r+sr.g+sr.b>.01&&abs(P.y-sr.a*1.275)<.11){
            wood=stainTint(sr,wood,.5+.5*gr);

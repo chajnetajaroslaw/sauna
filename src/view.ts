@@ -1602,7 +1602,7 @@ export function createView(
         ),
       ).setVector4(
         'scanFX',
-        new Vector4(radarBlend, scanRadius, scanClock, scanWaveAlpha),
+        new Vector4(radarBlend, scanRadius, +stainMap.field.hasIndoorStains, scanWaveAlpha),
       )
       m.setVector3('lampRGB', new V(...lampRGB(c)))
         .setVector4('perfume', perfume)
