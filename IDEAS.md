@@ -1,6 +1,15 @@
 # Sauna: ideas and design specs
 
-Status: **design only, nothing implemented yet.** Line refs point at the `feature/sauna-outdoors` working tree as of 2026-12-14, including its uncommitted edits. Re-grep anchors before editing.
+The controls and status below describe the playable build. The later design sections preserve the original proposals and historical line references.
+
+## Current controls and graphics
+
+- Aim at the bucket with an empty hand. Scroll to select **100, 200 or 350 ml**. The prompt shows the available amount and the choice persists. Press **E** to scoop.
+- Aim at the stones. **Click, E or Space** pours the remaining water automatically. Within 1.55 m, **hold left mouse for 180 ms** to steer. Release to stop, then resume or click to finish. Scroll during the hold to change height. A standard 200 ml scoop lasts about 3.4 seconds at full tilt. Settings → Löyly turns steering off or adjusts sensitivity.
+- At the cabin door, **E** passes through and **Q** opens or closes it. A closed door shuts behind you. An open door stays open. Away from the door Q keeps its item action. Touch players can still hold the interaction button to prop the door open.
+- **Tap G** to set down a beer. **Hold G** and aim to see a translucent bottle. Release on a clear spot to place it. Red indicates a blocked location. Escape cancels the preview.
+- Hold **LMB, E or Space** to wind up a chop and release to strike. Hold E for 0.4 seconds when setting a round to steady it. With the axe held, take a half back to the block for kindling. Hold RMB while wiggling a stuck axe.
+- **Auto quality** starts enabled on new profiles. It adjusts resolution, outdoor detail and steam from sustained frame times. Existing graphics choices stay manual. Enable Auto under Settings → Performance presets or select Eco, Balanced or High to lock a preset.
 
 How this file is organised:
 
@@ -13,26 +22,26 @@ How this file is organised:
 
 The prototype scripts behind the heat and cooling tables in Part A are in `docs/ideas-prototypes/`: `body2.mjs` is the proposed two-node body model, and `probe.mjs` probes the current room model. Run them with `node <file>`.
 
-## Implementation status (2026-12-15, branch `feature/sauna-ideas`)
+## Implementation status (branch `feature/sauna-ideas`)
 
 | Section | Status | Notes |
 |---|---|---|
-| 0 Visual guardrails | Followed | `saunaAir()` raymarch untouched; only fog colour terms changed. `aromaRealism=false` restores the old tint |
+| 0 Visual guardrails | Followed | Original mist sampling loop preserved. Local steam and lamp scatter run after it. Camera effects wait for shader readiness with CSS during warmup |
 | 0b Toggles + body UI | Done | Every feature has Config keys; presets write keys; comfort sliders `fx*`; HUD rows with trend arrows, chips, toasts, `hudBody` levels |
 | A1 Heat accumulation | Done | `src/body.ts` two-node model; legacy behind `bodyModel:false` |
 | A2 Cooling, afterdrop, glow | Done | Cold shock, afterdrop and rebound; dive block and slips not browser-verified |
 | A3 Adaptation + progression | Done | localStorage `sauna-progress-v1`, milestone toasts, progress card with Reset |
-| A4 Drunkenness | Done | Delayed absorption → `Sauna.impair`/`impairControl`; post-process with CSS fallback; double vision is a smear, not frame history |
+| A4 Drunkenness | Done | High uses previous-frame ghosting, Balanced uses directional blur and Eco uses CSS |
 | A5 Difficulty | Done | Relaxed/Normal/Realistic/Hardcore/Custom, consumable wood with restock, save migration |
-| A6 Extensibility | **Not started** | Definitions, environments (real places), barrel/smoke saunas, systems registry, custom assets |
-| A6d Sauna editor | **Not started** | Deliberately last, separate commit: see "Next session: sauna editor" at the end |
-| A7 Ladle steering | Done | Pour mode, stream pool, 7×5 stone grid, hiss audio; `plume` uniform and wet-stone texture not done |
+| A6 Extensibility | Partial | Shared room volume, stove coordinates and resource rules. New environments, cabin types, registry and custom assets remain future work |
+| A6d Sauna editor | Deferred | No editor changes in this pass |
+| A7 Ladle steering | Done | Click or hold, pooled stream, 7×5 heat grid shared by both modes, local hiss and plume, wet-stone texture and aim ring |
 | A8 Keys + HUD | Done | |
 | B0 Shared plumbing | Done | `surfaces.ts`, `stains.ts`/`stainfield.ts` |
 | B1 RMB window wipe | Done | Input arbitration; wipe screenshot not reviewed |
-| B2 Aromas | Mostly done | Missing: menthol/juniper oils, lamp forward-scatter, towel tint, glass drips, wood memory |
+| B2 Aromas | Done | Menthol and juniper bottles, lamp-lit steam, Full-detail glass drips, optional oil retention in timber within the session |
 | B3 Cough / vomit | Done | `sicknessMode` (default cough only), cleanup with ladle or towel |
-| B4 Chopping | Mostly done | Missing: kindling re-split, hinged half, ground blood stains, green-wood smoke, RMB leverage, steady-on-place. Alcohol affects aim, band, power, topple and injury |
+| B4 Chopping | Done | Two-handed carry, steady placement, ragged follow-up on Skilled/Master, kindling, RMB leverage, blood stains, green-wood smoke and fuel tracking. Round supply follows wood settings |
 
 The details, follow-ups and architecture notes are in `HANDOFF.md`. The sections below are the original design, kept as the reference for the remaining work.
 
@@ -2156,7 +2165,7 @@ Notes:
 - The real-place coordinates in A6b (for example Lake Inari) are placeholders; verify them before use.
 
 
-# Next session: sauna editor
+# Deferred proposal: sauna editor
 
 Status: not started. It's the last feature and gets a separate commit; ask the owner before starting. The design is in **A6d** (placement grid, snapping, prop catalog, undo, save/export/import) and **A6e** (custom picture frames). This adds what was learned while building everything else.
 

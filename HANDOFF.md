@@ -23,19 +23,15 @@ Spec: `IDEAS.md`. Its top section "Implementation status" says what shipped; the
 - **One impairment value.** `Sauna.impair` and `Sauna.impairControl` (0 when drunk features are off) are the only inputs other features should read for drunkenness (ladle wobble, chopping, look lag).
 - **Config.** Every feature is toggleable: keys live in `defaults` plus the `readConfig` clamp and enum tables in `model.ts`. Difficulty presets (`difficulty.ts`) only *write* keys; any manual edit turns the difficulty to Custom (4). Old saves migrate: stored keys are kept and `realistic` is derived.
 - **Billboards.** All particles go through one mesh in `Effects`. Extra writers register on `effects.hooks`. Type codes in use: `>=0` cloud, -1…-11 legacy, -12…-25 aromas and sickness, -30 chip, -31 blood. The fragment shader is an if/else chain, so new types must be placed before any branch that catches their range.
-- **Stone heat.** `Sauna.grid` (a 7×5 `StoneGrid`) is the source of stone temperature when `ladleSteer` is on. The quick pour spreads onto the hottest cells, and `steamX/steamZ` move the steam plume. `stoneTempAt()` from the aroma work should read `grid.cellTemp` (verify).
-- **Visual guardrail (IDEAS §0).** The `saunaAir()` raymarch in `surface.frag` is untouched apart from colour terms after the loop. Keep it that way.
+- **Stone heat.** `Sauna.grid` (a 7×5 `StoneGrid`) is the source of stone temperature for both pour modes. The quick pour spreads onto the hottest cells, and `steamX/steamZ` move the steam plume. `stoneTempAt()` from the aroma work reads `grid.cellTemp`.
+- **Visual guardrail (IDEAS §0).** The `saunaAir()` raymarch in `surface.frag` is unchanged inside its loop. The local plume and lamp scatter are applied after it.
 
-## Known gaps and follow-ups (by priority)
-1. **Playtest and tune.** None of the new systems has had a human feel pass (springs, flow rates, body time scale K=5, chop bands, nausea thresholds).
-2. **Unverified in a browser:** cold-shock dive block, drunk slips, the Tab detail HUD view, RMB wipe screenshot, floor vomit stain visibility, blood vignette, chip particles, the two-handed round-carry pose (only the right hand moves), the raised carry pose after the last fix.
-3. **Body/drunk:** the true frame-history double-vision ghost is approximated by a smear; the drunk look lag has its own spring (could reuse `critStep` from `ladle.ts`).
-4. **Aromas:** menthol and juniper oils (need shelf props), lamp forward-scatter glow, lamp-colour billboard factor, towel dirty tint, glass drips, wood memory. After-shots were taken at oil chroma 0.30, the code uses 0.36; re-shoot, and compare `aromaRealism=false` against the old look.
-5. **Chopping:** the woodpile round supply still keys off the derived `c.realistic` and isn't tied to the A5 `woodSupply` rules; re-splitting halves into kindling, the hinged half on Ragged, blood stains on the ground, green-wood smoke, RMB leverage when stuck, hold-E steady when placing. Stamina lives in `chopgame.ts`, not on `Sauna`.
-6. **Ladle:** the `plume` uniform (localised density bump in `saunaAir`, A7.3) and the wet/hot stone texture (A7.5) were not done; the aim glow is a billboard.
-7. **Extensibility (A6), not started:** layered `EnvironmentDefinition` / `LevelDefinition` / `SaunaDefinition`, real-place environments, barrel and smoke saunas, the systems registry, custom picture frames. Do the A6 refactors R1-R13 in the listed order; R1-R3 (room volume, `rules(c)`, config schema) are partly covered (`rules(c)` exists in `difficulty.ts`).
-8. **Sauna editor (A6d), not started:** see IDEAS.md "Next session: sauna editor". Agreed as the last feature, in a separate commit. Ask the owner before starting.
+## Playable build update
 
-## Housekeeping
-- Agent worktrees in `.claude/worktrees/` and patches in `.claude/patches/` were removed after merging.
-- Commit per feature; keep the branch linear (cherry-pick or rebase).
+See the top of IDEAS.md for current controls. The original implementation table above lists the earlier commits. The gameplay refinements are in the working tree.
+
+- The first heat wave used to bind an uncompiled camera effect. Keep the readiness gate in postfx.ts. The ladle browser test samples each frame during the first wave and checks mouse and keyboard interaction. Run with QUALITY=0 and QUALITY=2.
+- Steering is an input option. Both paths use the grid. A click pours the remainder. Hold for 180 ms to steer. Wheel over the bucket changes the saved dose.
+- New controls include G placement preview and E/Q door actions. Chopping now includes kindling, steady placement, leverage, stains, green fuel and split-only supply. Menthol and juniper are on the tray.
+- Auto quality is on for fresh profiles. Existing manual choices are preserved. Verify subjective feel and performance on more hardware. The separate smoking browser scenario still has its older unlit-cigarette test setup.
+- A6 environment and cabin expansion remains future work. The editor is deferred.

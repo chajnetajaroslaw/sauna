@@ -7,6 +7,8 @@ export type Outcome = 'perfect' | 'clean' | 'ragged' | 'stuck' | 'glance' | 'mis
 export type Rng = () => number
 
 export type Billet = {
+  /** A split half may be worked once more, into two smaller sticks. */
+  half?: boolean
   /** 0.11..0.17 m */
   radius: number
   /** 0.32..0.42 m */
@@ -28,6 +30,30 @@ export type Billet = {
   /** Earlier bites crack the round: lowers the energy a split needs. */
   damage: number
   species: 'Spruce' | 'Birch' | 'Pine' | 'Oak'
+}
+
+export type Firewood = {
+  grade: number
+  moisture: number
+  kindling?: boolean
+  /** Original billet data retained for the optional second split. */
+  half?: Billet
+}
+
+export const stockLog: Firewood = { grade: 0.6, moisture: 0 }
+export const fuelValue = (piece: Firewood) => piece.kindling ? 0.55 : 1
+
+export function splitPiece(b: Billet, grade: number): Firewood {
+  if (b.half) return { grade, moisture: b.moisture, kindling: true }
+  const radius = b.radius * 0.7
+  const half: Billet = {
+    ...b, half: true, radius, damage: 0,
+    sweet: { x: 0, z: 0 },
+    crackAngle: (b.crackAngle + Math.PI / 2) % Math.PI,
+    spots: b.spots.filter(k => Math.hypot(k.x, k.z) + k.r < radius),
+  }
+  half.knots = half.spots.length
+  return { grade, moisture: b.moisture, half }
 }
 
 const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n))
@@ -191,6 +217,7 @@ export function strikeScore(
 /** Energy the billet needs to split (Q_split). */
 export function splitNeed(b: Billet) {
   return (
+    (b.half ? 0.5 : 1) *
     (0.3 + 0.05 * b.knots) *
     b.hard *
     (1 + 0.35 * b.moisture) *

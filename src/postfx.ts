@@ -13,8 +13,9 @@ const fragment = /* glsl */ `
 precision highp float;
 varying vec2 vUV;
 uniform sampler2D textureSampler;
+uniform sampler2D previousFrame;
 uniform vec4 fxA;    // blur px, double-vision uv, ghost, chroma uv
-uniform vec4 fxB;    // vignette, saturation, brightness, aspect
+uniform vec4 fxB;    // vignette, saturation, brightness, history available
 uniform vec4 tint;   // rgb, amount
 uniform vec4 motion; // smear direction (uv), texel size
 
@@ -48,8 +49,10 @@ void main(void) {
     col.r = mix(col.r, texture2D(textureSampler, uv + d).r, 0.7);
     col.b = mix(col.b, texture2D(textureSampler, uv - d).b, 0.7);
   }
-  // Ghost trails: the image smears behind fast turns.
-  if (fxA.z > 0.01 && dot(motion.xy, motion.xy) > 1e-8) {
+  // High keeps the last unfiltered frame. Balanced uses a short directional smear.
+  if (fxA.z > 0.01 && fxB.w > .5) {
+    col = mix(col, texture2D(previousFrame, uv - motion.xy * .35).rgb, fxA.z);
+  } else if (fxA.z > 0.01 && dot(motion.xy, motion.xy) > 1e-8) {
     vec3 g = texture2D(textureSampler, uv - motion.xy * 0.35).rgb
       + texture2D(textureSampler, uv - motion.xy * 0.7).rgb
       + texture2D(textureSampler, uv - motion.xy).rgb;
@@ -75,7 +78,8 @@ export function createScreenFx(cam: Camera, engine: AbstractEngine) {
   let failed = false
   let ch: ScreenChannels | null = null
   let motion = { x: 0, y: 0 }
-  function ensure() {
+  let historyValid = false
+  function ensure(history: boolean) {
     if (pp || failed) return pp
     try {
       Effect.ShadersStore['saunaImpairFragmentShader'] = fragment
@@ -83,26 +87,37 @@ export function createScreenFx(cam: Camera, engine: AbstractEngine) {
         'impairment',
         'saunaImpair',
         ['fxA', 'fxB', 'tint', 'motion'],
-        null,
+        ['previousFrame'],
         1,
         null,
         Texture.BILINEAR_SAMPLINGMODE,
         engine,
-        false,
+        history,
       )
-      // Keep edges as smooth as the multisampled default framebuffer.
-      if (engine.getCaps().maxMSAASamples > 1) pp.samples = 4
+      // Reusable post-process targets alternate on activation. Capture the
+      // current input before Babylon advances its index to the previous one.
+      // Only a visible High-quality ghost needs two targets, with no CPU copy.
+      const pass = pp
+      let current: PostProcess['inputTexture'] | undefined
+      pass.onActivate = () => { current = pass.inputTexture }
+      pass.onSizeChangedObservable.add(() => { historyValid = false })
+      if (engine.getCaps().maxMSAASamples > 1)
+        pp.samples = Math.min(history ? 2 : 4, engine.getCaps().maxMSAASamples)
       pp.onApply = (e) => {
         const c = ch
-        if (!c) return
+        if (!c || !current) return
+        const previous = history && historyValid ? pass.inputTexture : current
+        e._bindTexture('textureSampler', current.texture)
+        e._bindTexture('previousFrame', previous.texture)
         e.setFloat4('fxA', c.blur, c.doubleVision, c.ghost, c.chroma)
         e.setFloat4(
           'fxB',
           c.vignette,
           c.saturation,
           c.brightness,
-          engine.getRenderWidth() / Math.max(1, engine.getRenderHeight()),
+          Number(history && historyValid),
         )
+        historyValid = history
         e.setFloat4('tint', c.tint[0], c.tint[1], c.tint[2], c.tint[3])
         e.setFloat4(
           'motion',
@@ -130,20 +145,29 @@ export function createScreenFx(cam: Camera, engine: AbstractEngine) {
      * Show `channels` (null or sober: detach). `turn` is the per-frame camera
      * turn in uv units, for ghost trails.
      */
-    apply(channels: ScreenChannels | null, turn = { x: 0, y: 0 }) {
+    apply(channels: ScreenChannels | null, turn = { x: 0, y: 0 }, high = false) {
       const on = !!channels && channelsActive(channels)
+      const history = high && on && channels.ghost > .01
+      if (pp && pp.isReusable() !== history) {
+        if (attached) cam.detachPostProcess(pp)
+        attached = historyValid = false
+        pp.dispose()
+        pp = null
+      }
       ch = channels
       motion = turn
-      if (on && !attached) {
-        const p = ensure()
-        if (p) {
-          cam.attachPostProcess(p)
-          attached = true
-        }
-      } else if (!on && attached && pp) {
+      // Babylon redirects the scene to an offscreen target immediately on
+      // attach, but skips the final blit while the shader is still compiling.
+      // Keep rendering directly (with the CSS fallback) until it can draw.
+      const p = on ? ensure(history) : null
+      if (p?.isReady()) {
+        if (!attached) cam.attachPostProcess(p)
+        attached = true
+      } else if (attached && pp) {
         cam.detachPostProcess(pp)
-        attached = false
+        attached = historyValid = false
       }
+      return attached
     },
   }
 }

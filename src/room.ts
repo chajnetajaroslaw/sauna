@@ -21,7 +21,7 @@ export function shelfSpot(c: Config) {
 }
 function bottles(c: Config, m: Material, g: Batch): Bottle[] {
   const { x, y, z } = shelfSpot(c)
-  // Sleek wooden tray sized neatly to the five oil bottles, leaving the front
+  // Keep the dropper bottles within the tray, leaving the front
   // half of the log rack top clear for matches and an optional cigarette pack.
   g.box(x, y - 0.01, z, 0.13, 0.02, 0.68, S.Wood, 1.1, 0.004)
   g.box(x - 0.057, y + 0.012, z, 0.016, 0.045, 0.68, S.Wood, 1.2, 0.004)
@@ -58,7 +58,7 @@ function bottles(c: Config, m: Material, g: Batch): Bottle[] {
     b.cyl(0, 0.096, 0, 0.0142, 0.02, S.Black, 1, 0.013, true, 16)
     b.cyl(0, 0.111, 0, 0.004, 0.012, S.Black, 1, 0.002, true, 8)
     const mesh = b.build('oil ' + item.id, m)
-    const home = new V(x, y + 0.065, z + (i - (n - 1) / 2) * 0.13)
+    const home = new V(x, y + 0.065, z + (i - (n - 1) / 2) * (0.54 / (n - 1)))
     mesh.position.copyFrom(home)
     const tip = new TransformNode('dropper ' + item.id, m.getScene())
     tip.parent = mesh

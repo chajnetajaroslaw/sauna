@@ -91,6 +91,8 @@ export const ingredients: Ingredient[] = [
   oil({ id: 'citrus', name: 'Citrus', color: hex('#ff8a1c'), steam: hex('#ffc57e'), potency: 0.9 }, 'fruity', 0.8, 0.05, 1.8, 1.5, 0.8, 0.5, 0.6, 'sparkle'),
   oil({ id: 'lavender', name: 'Lavender', color: hex('#8a5ad8'), steam: hex('#dbc4ff'), potency: 1 }, 'floral', 0.7, 0, 1.7, 0.7, 0.4, 0.2, 0.3, 'wisp'),
   oil({ id: 'pine', name: 'Pine', color: hex('#3f7f34'), steam: hex('#c6dfbd'), potency: 1.1 }, 'resinous', 0.6, 0.1, 1.6, 0.9, 0.3, 0.3, 0.7, 'ember'),
+  oil({ id: 'menthol', name: 'Menthol', color: hex('#63dcd9'), steam: hex('#cff6fa'), potency: 1.25 }, 'herbal', 0.5, 0.4, 0.9, 0.8, 0.9, 0.2, 0.8, 'sparkle'),
+  oil({ id: 'juniper', name: 'Juniper', color: hex('#4864a3'), steam: hex('#c3cfea'), potency: 1 }, 'resinous', 0.5, 0.1, 1.8, 0.9, 0.5, 0.3, 0.5, 'mote'),
 ]
 export const pureSteam = hex('#fff0dd')
 const air = (
@@ -308,6 +310,7 @@ export type Recipe = {
   clash?: boolean
 }
 export const mixRecipes: Recipe[] = [
+  { id: 'menthol-storm', name: 'Menthol Storm', needs: { eucalyptus: 0.25, menthol: 0.25 }, buff: 0 },
   { id: 'taiga', name: 'Taiga', needs: { pine: 0.15, birch: 0.15, eucalyptus: 0.15 }, buff: 0.1 },
   { id: 'orchard', name: 'Orchard Dusk', needs: { citrus: 0.25, lavender: 0.25 }, buff: 0.05 },
   { id: 'burnt-orange', name: 'Burnt Orange', needs: { citrus: 0.25, smoke: 0.25 }, buff: 0, clash: true },

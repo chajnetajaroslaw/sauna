@@ -49,7 +49,7 @@ varying vec4 attr;
 varying vec2 q;
 uniform sampler2D grain;
 uniform float time,quality;
-uniform vec3 tint,drop,lampColor;
+uniform vec3 tint,drop,lampColor,steamLight;
 uniform vec3 aromaPalette[6];
 vec3 pal(float slot){
  vec3 r=aromaPalette[0];
@@ -91,6 +91,7 @@ void main(){
    a*=smoothstep(.0,.82,1.-d)*smoothstep(.21,.76,fog);
    c=mix(vec3(.84,.875,.91),tint,.29+fog*.4);
    if(slotCode>.5)c=mix(vec3(.84,.875,.91),pal(slotCode-1.),.2+fog*.3);
+   c*=steamLight;
  }else if(k< -11.5){
    if(k< -19.5){
      // Palette vapour: like the plain vapour sprite but coloured by ingredient and shimmering.
@@ -470,6 +471,7 @@ export class Effects {
           'tint',
           'drop',
           'lampColor',
+          'steamLight',
           'quality',
           'aromaPalette',
         ],
@@ -536,11 +538,11 @@ export class Effects {
       count++
     }
     this.aromaRealism = c.aromaRealism
-    this.aromaFx = c.aromaFx
+    this.aromaFx = c.autoQuality ? Math.min(c.aromaFx, c.quality) : c.aromaFx
     this.aromaMix = s.aromas
     this.pourMixRef = s.pourMix
     this.palette =
-      c.aromaRealism && c.aromaFx > 0 ? paletteMix(s.pourMix, s.aromas) : []
+      c.aromaRealism && this.aromaFx > 0 ? paletteMix(s.pourMix, s.aromas) : []
     {
       const d = this.paletteData
       d.fill(1)
@@ -655,7 +657,10 @@ export class Effects {
       )
       this.material.setVector3('drop', new V(...d.color))
     }
-    this.material.setVector3('lampColor', new V(...lampRGB(c)))
+    const lamp = new V(...lampRGB(c))
+    this.material.setVector3('lampColor', lamp)
+    const scatter = c.aromaRealism ? .24 * clamp(c.lamps) : 0
+    this.material.setVector3('steamLight', V.Lerp(V.One(), lamp, scatter))
     const land = yard(c.level)
     const { stove, tub } = land
     // Volumetric toroidal smoke rings — drift, expand, swirl and leapfrog in world space.
@@ -1051,7 +1056,7 @@ export class Effects {
       this.cloud.push({
         // Steam rises where the water actually boils (stone grid centroid).
         pos:
-          c.ladleSteer && s.grid.boilRate > 0.5
+          s.grid.boilRate > 0.5
             ? new V(s.steamX + r() * 0.24 - 0.12, 1.1, s.steamZ + r() * 0.2 - 0.1)
             : new V(sx + r() * 0.4 - 0.2, 1.09, sz - 0.15 + r() * 0.28 - 0.14),
         vel: new V((r() - 0.59) * 0.64, 0.52 + r() * 0.63, -r() * 0.41),
@@ -1135,7 +1140,7 @@ export class Effects {
     }
     // ---- Aroma effects: hiss burst, motes, tar wisps, ceiling layering (quality gated) ----
     {
-      const caps = aromaCaps(c.aromaFx)
+      const caps = aromaCaps(this.aromaFx)
       const visible = !(s.outdoors && !s.doorOpen)
       const behind = (x: number, y: number, z: number) =>
         (x - eye.x) * forward.x + (y - eye.y) * forward.y + (z - eye.z) * forward.z < 0.05

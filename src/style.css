@@ -2179,6 +2179,17 @@ iframe {
 .explore #bodyToasts {
   top: 86px;
 }
+@media (min-width: 681px) and (max-width: 980px) {
+  .explore #bodyToasts {
+    top: 126px;
+  }
+}
+@media (min-width: 681px) and (max-height: 680px) {
+  .explore #stoveInfo {
+    top: auto;
+    bottom: 116px;
+  }
+}
 @media (max-width: 680px), (pointer: coarse) {
   #bodyToasts {
     top: auto;

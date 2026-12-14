@@ -1,7 +1,7 @@
 // Browser check for the steered ladle. Start `npx vite --port 5173` first.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-const out = process.argv[2] || 'C:/Users/user/AppData/Local/Temp/claude/s/361421059667/scratchpad/shots'
+const out = process.argv[2] || 'checks/ladle'
 const browser = await chromium.launch({ args: ['--use-angle=d3d11'] })
 const page = await browser.newPage({ viewport: { width: 960, height: 620 } })
 const errors = []
@@ -13,7 +13,8 @@ page.on('console', (m) => {
   if (m.type() === 'error') console.log('console.error', m.text().slice(-400))
 })
 try {
-  await page.addInitScript(() => localStorage.setItem('loyly-design-v1', '{"quality":2,"steamQuality":2}'))
+  await page.routeWebSocket('**/*', () => {})
+  await page.addInitScript(quality => localStorage.setItem("loyly-design-v1", JSON.stringify({quality})), Number(process.env.QUALITY ?? 2))
   await page.route('**/src/main.ts*', async (route) => {
     const response = await route.fetch()
     const code = (await response.text()) + '\nwindow.qa={c,s,view,sound};'
@@ -44,46 +45,110 @@ try {
       cam.getViewMatrix(true)
       return qa.view.hands.prompt()
     }, [from, to])
-  // Scoop from the bucket.
-  console.log(await aim([d.bx - 0.9, 1.44, d.bz], [d.bx, 0.72, d.bz]))
-  await page.keyboard.press('KeyE')
-  await page.waitForTimeout(300)
-  assert.equal(await page.evaluate(() => qa.view.hands.holding), 'water')
-  // Stand in front of the stove, look at the stones.
-  const eye = [d.sx - 1.05, 1.5, d.sz - 0.35]
-  console.log(await aim(eye, [d.sx, 1.1, d.sz - 0.1]))
-  await page.waitForTimeout(600)
-  const active = await page.evaluate(() => qa.view.hands.pourMode.active)
-  console.log('pour mode active', active)
-  assert.ok(active)
-  await capture('ladle-hover')
-  const before = await page.evaluate(() => ({ loaded: qa.s.loaded, vapour: qa.s.vapour }))
-  await page.evaluate(() => qa.view.hands.pourMode.pour(true))
-  for (let i = 0; i < 6; i++) {
-    await page.evaluate((i) => { for (let k = 0; k < 6; k++) qa.view.hands.pourMode.look(i % 2 ? -14 : 14, 3, 1) }, i)
-    await page.waitForTimeout(140)
-    if (i === 2) await capture('ladle-pour')
+  // Force the very first heat flash. A screenshot taken after shader compilation
+  // misses the blank frames, so sample the back buffer on each render instead.
+  const flash = await page.evaluate(() => new Promise(resolve => {
+    const scene = cam.getScene(), gl = scene.getEngine()._gl
+    const px = new Uint8Array(4)
+    let frames = 0, blank = 0, active = 0
+    const observer = scene.onAfterRenderObservable.add(() => {
+      const colors = new Set()
+      for (let x = 1; x < 10; x += 2) {
+        gl.readPixels(x * gl.drawingBufferWidth / 10, gl.drawingBufferHeight / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+        colors.add(px.slice(0, 3).join())
+      }
+      if (colors.size < 2) blank++
+      if (qa.view.screenFx.active) active++
+      if (++frames < 26) qa.s.events.push({kind:'wave',value:8})
+      else {
+        scene.onAfterRenderObservable.remove(observer)
+        resolve({blank, active, quality: qa.c.quality})
+      }
+    })
+  }))
+  console.log('first heat flash', flash)
+  assert.equal(flash.blank, 0)
+  assert.equal(flash.active > 0, flash.quality !== 0)
+  if (flash.quality === 2) {
+    // History requires a different target layout. Check first activation and
+    // switch back while the heat tint is still enabled.
+    await page.evaluate(() => { qa.s.alcohol = .9 })
+    await page.waitForFunction(() => cam._postProcesses.some(p => p?.isReusable() && p.isReady()))
+    await frames(5)
+    await capture('history')
+    assert.equal(await page.evaluate(() => cam.getScene().getEngine()._gl.getError()), 0)
+    await page.evaluate(() => {
+      qa.s.alcohol = 0
+      qa.s.events.push({kind:'wave', value:8})
+    })
+    await page.waitForFunction(() => !cam._postProcesses.some(p => p?.isReusable()))
   }
-  await capture('ladle-pour2')
-  await page.waitForTimeout(1500)
-  await page.evaluate(() => qa.view.hands.pourMode.pour(false))
+  const bucket = () => aim([d.bx - 0.9, 1.44, d.bz], [d.bx, 0.72, d.bz])
+  const stones = () => aim([d.sx - 1.05, 1.5, d.sz - 0.35], [d.sx, 1.1, d.sz - 0.1])
+  const use = () => page.keyboard.press('KeyE')
+  const loaded = () => page.evaluate(() => qa.s.loaded)
+  await page.mouse.move(480, 300)
+  assert.match(await bucket(), /Scoop 200/)
+  await page.mouse.wheel(0,-100)
+  await page.waitForFunction(() => qa.c.dose === 350)
+  await page.waitForTimeout(120)
+  await page.mouse.wheel(0,100)
+  await page.waitForFunction(() => qa.c.dose === 200)
+  await use()
+  assert.equal(await loaded(),200)
+  console.log(await stones())
+  await frames(6)
+  assert.equal(await page.evaluate(() => qa.view.hands.pourMode.active), false)
+  await page.mouse.down()
+  await page.waitForFunction(() => qa.s.loaded < 185, null, {timeout: 5000})
+  await page.mouse.move(550, 313, {steps: 6})
+  await capture('ladle-pour')
+  await page.mouse.up()
+  const remaining = await loaded()
+  assert.ok(remaining > 40 && remaining < 185)
+  await page.waitForTimeout(600)
+  assert.equal(await loaded(), remaining)
+  assert.ok(await page.evaluate(() => qa.s.vapour > 7 && Math.max(...qa.s.grid.deficit) > 0))
+  await stones()
+  await page.mouse.click(480,300)
+  assert.equal(await loaded(),0)
+  assert.equal(await page.evaluate(() => qa.s.amount),remaining)
+  await page.waitForFunction(() => qa.s.pourAge > 1.5)
   await capture('ladle-steam')
-  const after = await page.evaluate(() => ({ loaded: qa.s.loaded, vapour: qa.s.vapour, holding: qa.view.hands.holding, boil: qa.s.grid.boilRate, maxDef: Math.max(...qa.s.grid.deficit) }))
-  console.log('before', before, 'after', after)
-  assert.ok(after.loaded < before.loaded)
-  assert.ok(after.vapour > before.vapour)
-  await page.waitForTimeout(2500)
-  console.log('holding after empty:', await page.evaluate(() => qa.view.hands.holding))
-  // Cost of the pour mode step + draw, measured in page.
-  const cost = await page.evaluate(() => {
-    const pm = qa.view.hands.pourMode
-    const t0 = performance.now()
-    for (let i = 0; i < 200; i++) pm.step(1 / 60, true, true)
-    return (performance.now() - t0) / 200
-  })
-  console.log('pourMode.step ms/frame', cost.toFixed(4))
+  await page.waitForFunction(() => qa.s.pourAge > 2.3)
+  await bucket()
+  await use()
+  await stones()
+  await page.evaluate(() => { qa.c.ladleSteer = false })
+  await page.mouse.down()
+  await page.waitForTimeout(500)
+  assert.equal(await loaded(), 200)
+  await page.mouse.up()
+  assert.equal(await loaded(),0)
+  await page.waitForFunction(() => qa.s.pourAge > 2.3)
+  await bucket()
+  await use()
+  await page.evaluate(() => { qa.c.ladleSteer = true })
+  await stones()
+  await page.mouse.down()
+  await page.waitForFunction(() => qa.s.loaded === 0, null, {timeout: 15000})
+  await page.mouse.up()
+  await page.waitForFunction(() => !qa.view.hands.holding)
+  assert.ok(await page.evaluate(() => qa.s.pourAge > 3 && qa.s.water === 1400))
+  // Mouse cancellation preserves the scoop for keyboard quick-pour.
+  await bucket()
+  await use()
+  await stones()
+  await page.mouse.down()
+  await page.evaluate(() => document.getElementById('room').dispatchEvent(new PointerEvent('pointercancel')))
+  await page.waitForTimeout(300)
+  assert.equal(await loaded(), 200)
+  await page.mouse.up()
+  assert.equal(await loaded(), 200)
+  await page.keyboard.press('Space')
+  assert.equal(await loaded(), 0)
   assert.equal(errors.length, 0)
-  console.log('Ladle passed')
+  console.log('Ladle passed, saved', remaining.toFixed(1), 'ml on release')
 } finally {
   await browser.close()
 }

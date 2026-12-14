@@ -11,6 +11,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { Batch, V, Surface as S } from './geometry'
 import {
   dimensions,
+  scoopSizes,
   clamp,
   smooth,
   MAX_BENCH_TOWELS,
@@ -21,7 +22,7 @@ import {
 import type { Sound } from './audio'
 import { ventSpot, shelfSpot } from './room'
 import { speakerSpot } from './speaker'
-import { getBeerBrand } from './beers'
+import { bottlePreview, getBeerBrand } from './beers'
 import { ingredient, describe, type RGB } from './infusions'
 import type { Glass } from './glass'
 import { BRUSH } from './glassField'
@@ -32,7 +33,7 @@ import { yard, ground, waterline } from './levels'
 import type { furnish } from './room'
 import { DROPS } from './model'
 import { createChopGame } from './chopgame'
-import type { Billet } from './chopping'
+import { stockLog, type Billet, type Firewood } from './chopping'
 import { createPourMode } from './pourmode'
 import { rules } from './difficulty'
 import { aimJitter } from './impairment'
@@ -202,8 +203,7 @@ type Dropped = {
   /** Liquid left in a thrown bottle (0..1) — spills as stains, steam or aroma when it shatters. */
   beerLevel?: number
   debris?: number
-  /** Split quality of a loose log (0..1). */
-  grade?: number
+  wood?: Firewood
   /** A whole round that toppled or was dropped. */
   round?: Billet
   cigarette?: {
@@ -244,11 +244,13 @@ export function createHands(
   const pourMode = createPourMode({ cam, s, c, sound, effects, grip, head, surface })
   effects.hooks.push(pourMode.draw)
   let wipe: V | undefined,
+    towelSoil = 0,
     strokeAt = -1,
     wipeSoundAt = -1,
     strokePoint: V | undefined
   const dropped: Dropped[] = []
   const chop = createChopGame({
+    stains,
     cam,
     m,
     s,
@@ -268,7 +270,7 @@ export function createHands(
       },
       pickAxe: () => pickup('axe'),
       say: (msg) => announce(msg),
-      loose: (pos, vel, spin, yaw, grade) => loose(pos, vel, spin, yaw, grade),
+      loose,
       dropRound(mesh, velocity, spin, round) {
         const rounds = dropped.filter((b) => b.round)
         if (rounds.length >= 6) {
@@ -531,6 +533,9 @@ export function createHands(
     leftGrip.setEnabled(false)
   }
   function release() {
+    towelSoil = 0
+    cancelPlacement()
+    pourMode.cancel()
     meal = undefined
     prep = undefined
     displayFood()
@@ -585,6 +590,7 @@ export function createHands(
     if (s.carried) holding = 'log'
   }
   function setMode(on: boolean) {
+    cancelPlacement()
     active = on
     lastYaw = cam.rotation.y
     if (
@@ -738,7 +744,7 @@ export function createHands(
     return true
   }
   function quickDoor() {
-    if (s.paused || s.incapacitated || s.doorOpen || doorPass) return false
+    if (s.paused || s.incapacitated || doorPass) return false
     const { door, rear } = dimensions(c)
     if (getSeat() >= 0) sit(-1)
     s.kneeling = false
@@ -759,6 +765,16 @@ export function createHands(
   function openDoor() {
     if (s.paused || s.incapacitated || doorPass) return
     if (!s.doorOpen) hinge('doorOpen')
+  }
+  function closeDoor() {
+    if (s.doorOpen && !doorPass) hinge('doorOpen')
+  }
+  function toggleAimedDoor() {
+    if (doorPass) return true
+    const go = target()?.go
+    if (go !== quickDoor && go !== closeDoor) return false
+    if (!s.paused && !s.incapacitated) hinge('doorOpen')
+    return true
   }
   function hinge(which: 'doorOpen' | 'hatchOpen' | 'tubOpen') {
     const { door, rear } = dimensions(c)
@@ -821,9 +837,11 @@ export function createHands(
       )
     }
   }
-  function loose(position: V, velocity: V, spin: number, yaw: number, grade?: number) {
+  function loose(position: V, velocity: V, spin: number, yaw: number, wood: Firewood) {
     const mesh = log.clone('loose wood', null)
     mesh.parent = null
+    const scale = wood.kindling ? 0.7 : 1
+    mesh.scaling.set(scale, scale, 1)
     mesh.setEnabled(true)
     mesh.position.copyFrom(position)
     mesh.rotation.set(0.26, yaw, 0)
@@ -834,7 +852,7 @@ export function createHands(
       logs[0].mesh.dispose()
       dropped.splice(dropped.indexOf(logs[0]), 1)
     }
-    dropped.push({ mesh, velocity, spin, rest: false, grade })
+    dropped.push({ mesh, velocity, spin, rest: false, wood })
   }
   function leaveTub() {
     if (!s.bathing) return
@@ -899,18 +917,23 @@ export function createHands(
   }
   /** Scrub (towel) or rinse (ladle water) a stain under the crosshair. Call every frame while LMB is held. */
   function clean(dir: V, dt: number) {
+    if (s.paused || s.incapacitated || !dt) return false
     const tool = cleanTool()
     const hit = tool && stains ? stainAim(dir) : undefined
     if (!hit || !stains) return false
     const strength = tool === 'water' ? 0.5 : 0.35
     const removed = stains.field.scrub(hit.where, hit.x, hit.z, tool === 'water' ? 0.2 : 0.17, Math.min(0.5, strength * dt * 6), hit.y)
-    if (tool === 'water') s.loaded = Math.max(20, s.loaded - 80 * dt)
+    if (tool === 'water') {
+      const used = Math.min(s.loaded - 20, 80 * dt)
+      for (const id in s.loadedMix) s.loadedMix[id] *= 1 - used / s.loaded
+      s.loaded -= used
+    } else towelSoil = clamp(towelSoil + removed * 1.5)
     if (s.time - wipeSoundAt > 0.12) {
       wipeSoundAt = s.time
       if (tool === 'water') sound.burst(1500, 0.2, 0.09)
       else sound.wipe(0.6, 0.8)
     }
-    s.indoorStain = stains.field.total('indoor', 'vomit') + stains.field.total('indoor', 'blood')
+    s.indoorStain = stains.field.total('indoor', 'vomit')
     stains.flush()
     return removed > 0
   }
@@ -1305,7 +1328,7 @@ export function createHands(
             z,
             0.57,
             'Close cabin door',
-            () => hinge('doorOpen'),
+            closeDoor,
             2.55,
           )
         add(
@@ -1313,8 +1336,8 @@ export function createHands(
           1.22,
           rear,
           0.54,
-          'Close cabin door',
-          () => hinge('doorOpen'),
+          s.outdoors ? 'Quick enter' : 'Quick exit',
+          quickDoor,
           2.35,
         )
       } else {
@@ -1324,22 +1347,18 @@ export function createHands(
             y,
             rear,
             0.597,
-            s.outdoors
-              ? 'Quick enter · Hold E to open cabin door'
-              : 'Quick exit · Hold E to open cabin door',
-            () => {
-              quickDoor()
-            },
+            s.outdoors ? 'Quick enter' : 'Quick exit',
+            quickDoor,
             2.4,
           )
       }
     }
     if (!holding || holding === 'axe')
       for (const body of dropped) {
-        const r = body.round
+        const r = body.round ?? (holding === 'axe' && !chop.billet && s.outdoors ? body.wood?.half : undefined)
         if (!r || !body.rest) continue
         const p = body.mesh.position
-        add(p.x, p.y, p.z, 0.3, 'Pick up round', () => {
+        add(p.x, p.y, p.z, 0.3, r.half ? 'Take half for kindling' : 'Pick up round', () => {
           body.mesh.dispose()
           dropped.splice(dropped.indexOf(body), 1)
           chop.pickRound(r)
@@ -1368,7 +1387,7 @@ export function createHands(
             ? 'Pick up ' + body.meal.kind
             : s.carried >= 4
               ? 'Arms full'
-              : 'Pick up split wood',
+              : body.wood?.kindling ? 'Pick up kindling' : 'Pick up split wood',
           () => {
             if (s.carried >= 4) return
             body.mesh.dispose()
@@ -1376,7 +1395,7 @@ export function createHands(
             if (body.meal) takeFood(body.meal)
             else {
               pickup('log')
-              if (body.grade !== undefined) s.carryGrade(body.grade)
+              if (body.wood) s.carryGrade(body.wood)
             }
           },
           2.24,
@@ -1806,7 +1825,13 @@ export function createHands(
     }
     if (!match && (!holding || portable)) checkSpeaker(2.45)
     const bottle = oil()
-    if (bottle) {
+    if (holding === 'towel' && towelSoil > 0) {
+      add(bx + .186, 1.23, bz + .051, .32, 'Rinse towel under tap', () => {
+        towelSoil = 0
+        sound.burst(1250, .45, .2)
+        announce('Towel rinsed')
+      })
+    } else if (bottle) {
       const name = ingredient(bottle)?.name ?? bottle
       add(
         bx,
@@ -1825,12 +1850,14 @@ export function createHands(
       )
       controls()
     } else if (holding === 'water') {
+      if (!s.loaded) return offer('Ladle empty', () => {})
       add(
         sx,
         1.09,
         sz,
         0.59,
-        'Pour ' + s.loaded + ' ml',
+        'Pour ' + Math.round(s.loaded) + ' ml' +
+          (c.hints && pourMode.canSteer() ? ' · Click to pour all · Hold to steer' : ''),
         () => command('pour'),
         2.1,
       )
@@ -1855,8 +1882,10 @@ export function createHands(
         0.354,
         s.water
           ? 'Scoop ' +
-              Math.min(c.dose, s.water) +
+              Math.round(Math.min(c.dose, s.water)) +
               ' ml' +
+              (s.water < c.dose ? ' (' + c.dose + ' ml selected)' : '') +
+              (c.hints ? ' · Scroll for size' : '') +
               (describe(s.bucketMix) ? ' · ' + describe(s.bucketMix) : '')
           : 'Fill bucket',
         () => {
@@ -1875,6 +1904,8 @@ export function createHands(
               760 + i * 86,
             )
         },
+        1.95,
+        s.water > 0 ? adjustScoop : undefined,
       )
       add(bx + 0.186, 1.23, bz + 0.051, 0.246, 'Refill bucket', () =>
         command('refill'),
@@ -2003,7 +2034,7 @@ export function createHands(
     } else if (holding === 'towel' || holding === 'fan') activity('spin')
     else hinge(s.outdoors ? 'tubOpen' : 'hatchOpen')
   }
-  function use() {
+  function use(key?: string) {
     if (
       !active ||
       s.paused ||
@@ -2013,6 +2044,7 @@ export function createHands(
     )
       return
     const hit = target()
+    if (hit && key && chop.keyDown(key, hit.go)) return
     if (hit) hit.go()
     else
       announce(
@@ -2024,6 +2056,17 @@ export function createHands(
               ? 'Aim at the bucket'
               : 'Look at the stove, vent, oils, bucket or bench',
       )
+  }
+  let lastScoopTick = -Infinity
+  function adjustScoop(sign: number) {
+    // Ignore closely spaced trackpad inertia. A wheel notch changes one size.
+    const now = performance.now()
+    if (now - lastScoopTick < 75) return
+    const i = clamp(scoopSizes.indexOf(c.dose) + sign, 0, scoopSizes.length - 1)
+    if (c.dose === scoopSizes[i]) return
+    c.dose = scoopSizes[i]
+    lastScoopTick = now
+    sound.tone(550 + 165 * i, 0.065, 0.032, 0, false, 0.003, 440 + 115 * i)
   }
   function adjust(sign: number) {
     if (!active || s.paused || s.incapacitated || !sign) return false
@@ -2354,11 +2397,7 @@ export function createHands(
       return { y: 0.397, outside: false, kind: 'step' }
     return { y: 0, outside: false, kind: 'floor' }
   }
-  function putBeerDown(side?: 'right' | 'left') {
-    if (!active || s.paused || s.incapacitated || !hasBeer()) return
-    const hand: 'right' | 'left' =
-      side && beerHandOf(side) ? side : offhand === 'beer' ? 'left' : 'right'
-    const placing = beerOf(hand)
+  function beerSpot(aimed: boolean) {
     const { seats } = dimensions(c)
     const { tub } = yard(c.level)
     const eye = cam.position
@@ -2377,7 +2416,7 @@ export function createHands(
       pz = tub.z + flat.z * 1.01
       py = 1.02
       isOutside = true
-    } else if (seat >= 0 && seats[seat]) {
+    } else if (!aimed && seat >= 0 && seats[seat]) {
       // Set neatly on the bench beside you.
       const q = seats[seat]
       const right = new V(Math.cos(q.yaw), 0, -Math.sin(q.yaw))
@@ -2428,19 +2467,60 @@ export function createHands(
         isOutside = surf.outside
       }
     }
+    return { x: px, y: py + 0.095, z: pz, yaw: cam.rotation.y, outdoors: isOutside }
+  }
+  type Spot = ReturnType<typeof beerSpot>
+  function clearSpot(p: Spot) {
+    const { w, rear, sx, sz, bx, bz } = dimensions(c)
+    if (p.outdoors !== s.outdoors || surfaceAt(p.x, p.z).kind === 'lake') return false
+    if (!p.outdoors && (Math.abs(p.x) > w - 0.07 || p.z < rear + 0.07 || p.z > 1.93 ||
+        (Math.abs(p.x - sx) < .57 && Math.abs(p.z - sz) < .56) ||
+        Math.hypot(p.x - bx, p.z - bz) < .29)) return false
+    return !s.placedBeers.some(b => Math.abs(b.y - p.y) < .3 && Math.hypot(b.x - p.x, b.z - p.z) < .09)
+  }
+  let preview: ReturnType<typeof bottlePreview> | undefined
+  let placement: { hand: 'left' | 'right'; start: number; spot?: Spot; valid: boolean } | undefined
+  function beginPlacement() {
+    if (!active || !hasBeer() || s.paused || s.incapacitated) return
+    placement = { hand: offhand === 'beer' ? 'left' : 'right', start: performance.now(), valid: false }
+  }
+  function cancelPlacement() {
+    placement = undefined
+    preview?.mesh.setEnabled(false)
+  }
+  function updatePlacement() {
+    if (!placement) return
+    if (!active || s.paused || s.incapacitated || !beerHandOf(placement.hand)) return cancelPlacement()
+    if (performance.now() - placement.start < 180) return
+    preview ??= bottlePreview(m.getScene())
+    const p = placement.spot = beerSpot(true)
+    placement.valid = clearSpot(p)
+    preview.mat.setVector3('eye', cam.position).setFloat('valid', Number(placement.valid))
+    preview.mesh.position.set(p.x, p.y, p.z)
+    preview.mesh.rotation.y = p.yaw
+    preview.mesh.setEnabled(true)
+  }
+  function finishPlacement() {
+    if (!placement) return
+    const { spot, hand, valid } = placement
+    cancelPlacement()
+    if (!beerHandOf(hand) || (spot && !valid)) return
+    putBeerDown(hand, spot)
+  }
+  function putBeerDown(side?: 'right' | 'left', spot?: Spot) {
+    cancelPlacement()
+    if (!active || s.paused || s.incapacitated || !hasBeer()) return
+    const hand = side && beerHandOf(side) ? side : offhand === 'beer' ? 'left' : 'right'
+    const placing = beerOf(hand)
     beerDrinkHeld = false
     beerQuickSip = 0
     beerPose = 0
     beerPullAmount = 0
     if (hand === 'right') beerSpilling = false
     const placed = s.placeBeer({
-      x: px,
-      y: py + 0.095,
-      z: pz,
-      yaw: cam.rotation.y,
+      ...(spot ?? beerSpot(false)),
       opened: placing.opened,
       level: placing.level,
-      outdoors: isOutside,
     })
     if (hand === 'left') clearOffhandOnly()
     else clearRightOnly()
@@ -2592,8 +2672,7 @@ export function createHands(
   function aimingClosedDoor() {
     if (!active || s.paused || s.incapacitated || s.doorOpen || doorPass)
       return false
-    const hit = target()
-    return !!hit && (hit.text.startsWith('Quick exit') || hit.text.startsWith('Quick enter'))
+    return target()?.go === quickDoor
   }
   function smokeState() {
     return {
@@ -2688,6 +2767,7 @@ export function createHands(
       dir.scale(3.35).addInPlaceFromFloats(0, 1, 0),
       7,
       cam.rotation.y,
+      s.carriedPiece(),
     )
     consumeLog()
     sound.burst(430, 0.163, 0.16)
@@ -2847,11 +2927,10 @@ export function createHands(
       ) {
         body.mesh.dispose()
         dropped.splice(dropped.indexOf(body), 1)
-        s.fuel++
-        s.record('load')
+        s.loadFuel(body.wood ?? stockLog)
         sound.cue('wood', s)
         s.woodAge = 1.04
-        announce('Perfect toss · +1 log')
+        announce(body.wood?.kindling ? 'Perfect toss · kindling' : 'Perfect toss · +1 log')
         continue
       }
       const outside = p.z < rear || p.z > 2 || Math.abs(p.x) > w
@@ -2933,7 +3012,7 @@ export function createHands(
             ? 0.005
             : body.beer
               ? 0.079
-              : 0.056
+              : body.wood?.kindling ? 0.04 : 0.056
       if (body.cigarette && collision && body.cigarette.lit) {
         const speed = v.length()
         if (speed > 1.1) {
@@ -3050,6 +3129,7 @@ export function createHands(
   let props: Props | undefined
   function update(dt: number, moving: boolean, current: Props) {
     props = current
+    updatePlacement()
     if (s.paused) dt = 0
     // Steered ladle: physics first, the cup is posed after the hand below.
     if (pourMode.step(dt, holding === 'water', active) && holding === 'water' && !s.loaded)
@@ -3519,7 +3599,7 @@ export function createHands(
     const paddling = s.swimming && !holding && moving
     const snapFollow = smoking.throwSnapAnim > 0.01 && !holding
     const enabled = !!holding || match || touching || paddling || snapFollow
-    const leftEnabled = !!offhand
+    const leftEnabled = !!offhand || holding === 'round'
     armSleeve.setEnabled(enabled)
     grip.setEnabled(enabled)
     leftSleeve.setEnabled(leftEnabled)
@@ -3527,9 +3607,11 @@ export function createHands(
     if (!enabled && !leftEnabled) return
     bowl.setEnabled(water)
     surface.setEnabled(water)
-    bundle.forEach((piece, i) =>
-      piece.setEnabled(holding === 'log' && i < s.carried),
-    )
+    bundle.forEach((piece, i) => {
+      piece.setEnabled(holding === 'log' && i < s.carried)
+      const scale = s.carriedPiece(i).kindling ? 0.7 : 1
+      piece.scaling.set(scale, scale, 1)
+    })
     stick.setEnabled(match)
     const yaw = cam.rotation.y,
       delta = clamp(yaw - lastYaw, -0.25, 0.25)
@@ -3601,8 +3683,8 @@ export function createHands(
       grip.rotation.x += 0.43 - 1.25 * lift + 1.18 * hit
       grip.rotation.z += shake * 2
     } else if (holding === 'round') {
-      grip.position.addInPlaceFromFloats(0.05, -0.16, 0.08)
-      grip.rotation.z += 0.7
+      grip.position.set((chop.inHand?.length ?? 0.4) / 2, -0.29, 0.54)
+      grip.rotation.set(0.08, -0.35, -0.62)
     } else if (meal && holding === meal.kind) {
       grip.position.addInPlaceFromFloats(
         0.079 + (0.049 * meal.bites - 0.239) * pulse,
@@ -3779,7 +3861,10 @@ export function createHands(
         0.437,
       )
       leftGrip.rotation.set(0.085 + bob * 2, 0.05, -tilt * 0.46)
-      if (meal && offhand === meal.kind) {
+      if (holding === 'round') {
+        leftGrip.position.set(-grip.position.x, -0.31, 0.54)
+        leftGrip.rotation.set(0.08, 0.35, 0.62)
+      } else if (meal && offhand === meal.kind) {
         leftGrip.position.addInPlaceFromFloats(
           -0.079 - (0.049 * meal.bites - 0.239) * leftPulse,
           0.085 + 0.071 * leftPulse,
@@ -3856,10 +3941,18 @@ export function createHands(
     }
     surface.position.set(-0.165, 0.111 + (0.009 * s.loaded) / 350, 0.392)
     surface.rotation.set(-0.34 + bob * 2.7, 0, clamp(tilt * 1.4, -0.17, 0.17))
-    if (water) pourMode.pose(handTime, dt)
+    if (water) {
+      pourMode.pose(handTime, dt)
+      anchorSleeve()
+    }
   }
+  let atDoor = false
   function prompt() {
+    atDoor = false
     if (s.paused) return 'Paused'
+    if (placement?.spot) return placement.valid
+      ? 'Aim to place · Release G to set down · Esc cancels'
+      : 'Choose a clear spot · Esc cancels'
     if (s.incapacitated) return 'Recovering…'
     if (dosing >= 0) return 'Dripping ' + ingredient(oil())?.name + ' oil'
     if ((recent() && !s.transfer) || match) return ''
@@ -3868,9 +3961,11 @@ export function createHands(
         ? 'Ladle empty'
         : pourMode.flowing
         ? 'Pouring · ' + Math.round(s.loaded) + ' ml left'
-        : 'Quick pour · or hold LMB and steer · wheel sets height'
+        : 'Move to steer · Scroll for height · Release to stop'
+    const hit = target()
+    atDoor = hit?.go === quickDoor || hit?.go === closeDoor
     return (
-      target()?.text ||
+      hit?.text ||
       (holding === 'log'
         ? 'Aim at the firebox'
         : holding === 'water'
@@ -3913,9 +4008,9 @@ export function createHands(
       if (!active) return false
       return chop.hold(down)
     },
-    chopWiggle(dx: number, dy = 0) {
+    chopWiggle(dx: number, dy = 0, leverage = false) {
       chop.noteLook(dx, dy)
-      chop.feedWiggle(dx)
+      chop.feedWiggle(dx, leverage)
     },
     chopLook() {
       return chop.lookScale()
@@ -3925,6 +4020,10 @@ export function createHands(
     },
     toss,
     putBeerDown,
+    beginPlacement,
+    finishPlacement,
+    cancelPlacement,
+    get placingBeer() { return !!placement },
     beerDrink,
     beerQuickDrink,
     offhandLabel,
@@ -3938,6 +4037,9 @@ export function createHands(
     smokeFlickAsh,
     aimingWorld,
     aimingClosedDoor,
+    toggleAimedDoor,
+    get atDoor() { return atDoor },
+    get towelSoil() { return towelSoil },
     quickDoor,
     openDoor,
     get doorPass() {

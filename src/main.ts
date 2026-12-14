@@ -1,6 +1,7 @@
 import '@fontsource-variable/manrope'
 import '@fontsource-variable/newsreader'
 import './style.css'
+import { AdaptiveQuality, graphicsPreset } from './quality'
 import {
   createElement,
   HeartPulse,
@@ -59,6 +60,7 @@ import {
 } from 'lucide'
 import {
   defaults,
+  scoopSizes,
   readConfig,
   dimensions,
   sky,
@@ -137,7 +139,8 @@ const save = () => {
     localStorage.setItem(store, JSON.stringify(c))
   } catch {}
 }
-const view = createView($<HTMLCanvasElement>('room'), c, s, sound)
+const view = createView($<HTMLCanvasElement>('room'), c, s, sound, save)
+const graphics = new AdaptiveQuality()
 // Adaptation progress lives in its own key so resetting it never touches config.
 let progress = (() => {
   try {
@@ -434,6 +437,8 @@ function plan() {
 }
 const live = (id: string) => '<span id="' + id + '"></span>'
 const recipes = [
+  { name: 'Menthol Storm', oils: ['eucalyptus', 'menthol', 'menthol'] },
+  { name: 'Juniper grove', oils: ['juniper', 'juniper', 'birch'] },
   { name: 'Forest rain', oils: ['pine', 'pine', 'eucalyptus'] },
   { name: 'Midnight sun', oils: ['citrus', 'citrus', 'birch'] },
   { name: 'Dusk', oils: ['lavender', 'lavender', 'pine'] },
@@ -624,7 +629,7 @@ function contents(kind: string): [string, string] {
         meter('waterlevel', 'Bucket') +
           action('refill', 'Refill bucket', GlassWater) +
           title('Ladle size') +
-          choose('dose', ['100 ml', '200 ml', '350 ml'], [100, 200, 350]) +
+          choose('dose', scoopSizes.map(ml => ml + ' ml'), scoopSizes) +
           line('Stones', live('stones')) +
           line('Humidity', live('moisture')) +
           action('pour', 'Pour water', Waves, true) +
@@ -642,7 +647,7 @@ function contents(kind: string): [string, string] {
             'aroma',
             scents.map(
               (t, i) =>
-                `<em style="background:${['#c8dbed', '#8dc5b2', '#c9d991', '#ffac54', '#c0abf3', '#6f996c'][i]}">${icon([Droplet, Wind, Leaf, Sun, Flower2, TreePine][i])}</em>${t}`,
+                `<em style="background:${['#c8dbed', '#8dc5b2', '#c9d991', '#ffac54', '#c0abf3', '#6f996c', '#7bdcd9', '#92a8de'][i]}">${icon([Droplet, Wind, Leaf, Sun, Flower2, TreePine, Wind, Leaf][i])}</em>${t}`,
             ),
             undefined,
             2,
@@ -707,12 +712,14 @@ function contents(kind: string): [string, string] {
           sw('speaker', 'JBL-inspired sauna speaker') +
           sw('requireMatches', 'Require matches in hand to light ovens') +
           title('Löyly') +
-          sw('ladleSteer', 'Steer the ladle over the stones') +
+          sw('ladleSteer', 'Hold left mouse to steer the ladle') +
           (c.ladleSteer
             ? range('ladleSens', 'Ladle steering speed', 0.5, 2, 0.05)
             : '') +
           desc(
-            'Near the stove, move the mouse to aim the ladle and hold LMB to pour. Hot stones flash water to steam; cooled ones only hiss. E still pours in one go.',
+            c.ladleSteer
+              ? 'Click, E or Space pours in one go. Near the stones, hold left mouse and move to pour slowly. Scroll to adjust height. Release to save the rest.'
+              : 'Click, E or Space pours in one go. Mouse movement always controls your view.',
           ) +
           title('Beer brand') +
           choose(
@@ -725,6 +732,7 @@ function contents(kind: string): [string, string] {
           desc('Aroma particles: sparkles, tinted steam bursts and tar wisps.') +
           sw('aromaRealism', 'Realistic fog colour') +
           desc('Oils tint the haze only subtly. Off brings back the old bold tint.') +
+          sw('woodMemory', 'Let oil scents linger in the timber') +
           sw('aromaHeatResponse', 'Oils scorch on hot stones') +
           desc('Pour on stones above 170 °C and oils turn into harsh tar.') +
           choose('sicknessMode', ['Off', 'Cough', 'Cough + vomit']) +
@@ -746,16 +754,21 @@ function contents(kind: string): [string, string] {
           ) +
           choose('chopInjury', ['No cuts', 'Cuts', 'Hazardous']) +
           desc(
-            'Cuts: a bad swing can nick you, bandage at the outdoor table. Hazardous allows deep cuts; death needs realistic fatal risk.',
+            'A bad swing can nick you. Bandage at the outdoor table. Hazardous allows deep cuts. Fatal outcomes require fatal risk.',
           ) +
           sw('chopFx', 'Axe hit-stop & camera kick') +
           title('Performance presets') +
+          sw('autoQuality', 'Auto quality · adapt to frame rate') +
+          (c.autoQuality
+            ? desc('Currently ' + ['Eco', 'Balanced', 'High'][c.quality] + ' at ' +
+                Math.round(c.renderScale * 100) + '%. Choose a preset to switch to manual settings.')
+            : '') +
           choose('quality', ['Eco', 'Balanced', 'High']) +
-          range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
+          (c.autoQuality ? '' : range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
           title('Steam detail') +
           choose('steamQuality', ['Light', 'Standard', 'Full']) +
           title('Forest, water & weather') +
-          choose('outsideQuality', ['Light', 'Standard', 'Full']) +
+          choose('outsideQuality', ['Light', 'Standard', 'Full'])) +
           sw('showFPS', 'Show frame rate') +
           desc(
             'Eco cuts resolution and effects detail. Steam still builds just as thickly. High uses full particles and device resolution up to 175%.',
@@ -944,19 +957,19 @@ function contents(kind: string): [string, string] {
       return [
         'Controls',
         desc(
-          'Explore with E. Turn around and open the cabin door. Outside, aim at the chopping round to take the axe. Raise it and strike in the gold zone. Use Q to put it back and gather up to four pieces.',
+          'Outside, press E at the block to take the axe. Hold LMB, E or Space and release in the gold zone. With the axe out, pick up a split half to make kindling. Press Q to put the axe away and gather up to four pieces.',
         ) +
           [
             ['Look around', 'Drag or arrows'],
             ['Zoom in / look closer', 'Hold RMB'],
             ['Walk', 'W A S D'],
             ['Explore / interact', 'E'],
-            ['Quick exit / prop door open', 'Tap E / Hold E'],
+            ['Pass through / open or close door', 'E / Q'],
             ['JBL speaker music (Explore)', 'E on speaker or M'],
             ['Light cigarette / stove', 'Matches or lit stove'],
             ['Smoke inhale / exhale', 'Hold LMB / RMB'],
             ['Drink beer (sip / chug)', 'Tap or hold LMB / E'],
-            ['Set beer on rim / bench', 'G'],
+            ['Set beer down / aim placement', 'Tap / hold G'],
             ['Unzip / zip up to pee', 'Z · LMB pee · RMB further'],
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
@@ -983,7 +996,7 @@ function contents(kind: string): [string, string] {
             'Food is on the outside table: tenderize & season steak with the wooden mallet, or score diagonal cuts on sausage (R takes it straight away). Toss onto either stove grate and flip with E. Pick up a cigarette and light it using matches (on the table or indoor log rack) or a lit stove before smoking.',
           ) +
           desc(
-            'Tap E on the closed cabin door for a quick pass-through that shuts behind you without losing all the steam; hold E to prop the door open. Aim at the JBL speaker on the lower bench and press E to set up music or YouTube right from Explore mode.',
+            'E takes you through the cabin door. Q opens or closes it while you aim at it. Scroll over the bucket to choose a scoop size. At the stones, click to pour all or hold to steer.',
           ) +
           detail(
             'timer',
@@ -1399,10 +1412,11 @@ function change(key: Key, value: string | boolean) {
   }
   if (buildKeys.includes(key)) view.rebuild()
   if (key === 'quality') {
-    c.renderScale = [0.65, 0.85, 1][c.quality]
-    c.steamQuality = c.outsideQuality = c.quality
+    c.autoQuality = false
+    Object.assign(c, graphicsPreset(c.quality))
   }
-  if (key === 'quality' || key === 'renderScale') view.resize()
+  if (key === 'autoQuality' && c.autoQuality) Object.assign(c, graphicsPreset(1))
+  if (key === 'quality' || key === 'renderScale' || key === 'autoQuality') view.resize()
   // Any manual edit of a preset key turns the header to Custom (or back).
   if ((presetKeys as readonly string[]).includes(key)) {
     c.difficulty = matchPreset(c)
@@ -1804,6 +1818,7 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.code === 'Escape') {
+    if (view.hands.placingBeer) return view.hands.cancelPlacement()
     if (current) {
       open()
       return
@@ -1860,7 +1875,7 @@ document.addEventListener('keydown', (e) => {
       }
       if (e.code === 'KeyE' || e.code === 'Space') {
         if (view.hands.aimingClosedDoor()) {
-          startDoorHold()
+          view.hands.quickDoor()
         } else if (
           view.hands.holding === 'cigarette' &&
           !view.hands.aimingWorld()
@@ -1875,7 +1890,7 @@ document.addEventListener('keydown', (e) => {
           beerKeyDown = true
           beerKeyAt = performance.now()
           view.hands.beerDrink(true, 'right')
-        } else view.hands.use()
+        } else view.hands.use(e.code)
       }
       if (e.code === 'KeyC') view.kneel()
       if (e.code === 'KeyR') {
@@ -1885,7 +1900,7 @@ document.addEventListener('keydown', (e) => {
         } else view.hands.alternate()
       }
       if (e.code === 'KeyO') view.hands.smokeRing()
-      if (e.code === 'KeyG' && view.hands.hasBeer()) view.hands.putBeerDown()
+      if (e.code === 'KeyG') view.hands.beginPlacement()
       if (e.code === 'KeyF') {
         if (view.hands.offhand === 'beer') {
           beerOffKeyDown = true
@@ -1899,9 +1914,7 @@ document.addEventListener('keydown', (e) => {
         if (view.peeState().unzipped) {
           view.setUnzipped(false)
           toast('Zipped up')
-        } else {
-          view.hands.startThrow()
-        }
+        } else if (!view.hands.toggleAimedDoor()) view.hands.startThrow()
       }
       if (e.code === 'KeyZ' && c.peeEnabled) {
         const res = view.toggleUnzip()
@@ -1939,11 +1952,9 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('keyup', (e) => {
   view.keys.delete(e.code)
+  if (e.code === 'KeyG') view.hands.finishPlacement()
+  if (e.code === 'KeyE' || e.code === 'Space') view.hands.chop.keyUp(e.code)
   if (e.code === 'Tab') tabHeld = false
-  if ((e.code === 'KeyE' || e.code === 'Space') && doorHoldDown) {
-    releaseDoorHold()
-    return
-  }
   if ((e.code === 'KeyE' || e.code === 'Space') && smokeKeyDown) {
     smokeKeyDown = false
     view.hands.smokeInhale(false)
@@ -2008,6 +2019,13 @@ let acc = 0,
 refresh()
 view.run(
   (dt) => {
+    if (c.autoQuality && !current && !s.paused && !$('loading')) {
+      const tier = graphics.sample(dt, c.quality, c.renderScale)
+      if (tier !== undefined) {
+        Object.assign(c, graphicsPreset(tier))
+        view.resize()
+      }
+    }
     if (view.hands.active) {
       set('hint', view.hands.prompt() || '…')
       $('kneel').hidden = s.swimming
@@ -2055,7 +2073,7 @@ view.run(
         )
         $('doorHoldFill').style.width = pctHold + '%'
       }
-      $('walkDrop').hidden = !view.hands.holding && !prep
+      $('walkDrop').hidden = !view.hands.holding && !prep && !view.hands.atDoor
       const st = view.hands.smokeState()
       const showSmokeBar =
         st.active &&
@@ -2206,7 +2224,7 @@ view.run(
       const offLabel = view.hands.offhandLabel()
       const canPlaceBeer = view.hands.hasBeer()
       $('putBeerBtn').hidden = !canPlaceBeer
-      set('putBeerLabel', s.bathing ? 'Set beer on rim' : 'Set beer down')
+      set('putBeerLabel', view.hands.placingBeer ? 'Release to place' : 'Set down · Hold to aim')
       $('ashBtn').hidden = !offLabel && !(st.active && st.ashReady)
       set(
         'ashKey',
@@ -2215,7 +2233,7 @@ view.run(
       set('ashLabel', offLabel || 'Flick ash')
       set(
         'throwLabel',
-        prep
+        view.hands.atDoor ? (s.doorOpen ? 'Close door' : 'Open door') : prep
           ? 'Cancel'
           : view.hands.holding === 'cigarette'
             ? 'Snap cig (hold)'
@@ -2277,8 +2295,7 @@ view.run(
           c,
         )
       : soberChannels()
-    const usePost = c.quality > 0 && view.screenFx.supported && !dark
-    view.screenFx.apply(usePost ? ch : null, view.turn)
+    const usePost = view.screenFx.apply(c.quality > 0 && !dark ? ch : null, view.turn, c.quality === 2)
     const css = cssScreen(ch)
     const cssOn = !usePost && (ch.blur > 0.04 || ch.vignette > 0.01 || Math.abs(ch.saturation - 1) > 0.01)
     $('room').style.filter = dark
@@ -2407,7 +2424,7 @@ function explore(on: boolean) {
     toast(
       rules(c).gatherWater || rules(c).mustSplit
         ? 'Turn around · gather water on the porch and split wood outside'
-        : 'E to interact · tap door for quick exit, hold to keep open',
+        : 'E to interact · At the door, E passes through and Q opens or closes',
     )
   } else if (document.pointerLockElement) document.exitPointerLock()
 }
@@ -2511,7 +2528,9 @@ $('peeBtn').onclick = () => {
   else if (res === 'empty') toast('Bladder empty · Drink a beer first')
   else if (res === 'blocked' && s.diving) toast('Surface first to unzip')
 }
-$('walkDrop').onclick = () => view.hands.toss()
+$('walkDrop').onclick = () => {
+  if (!view.hands.toggleAimedDoor()) view.hands.toss()
+}
 $('leave').onclick = () => explore(false)
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement) {

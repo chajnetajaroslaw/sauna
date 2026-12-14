@@ -14,7 +14,7 @@ import {
   describe,
   type Mix,
 } from './infusions.ts'
-import { impairOf, bleedFromSeverity } from './chopping.ts'
+import { impairOf, bleedFromSeverity, fuelValue, stockLog, type Firewood } from './chopping.ts'
 import { scenarios, type Activity } from './scenarios.ts'
 import { levels, yard, yardClear } from './levels.ts'
 import { StoneGrid, HIT_STONE, HIT_STEEL, HIT_BUCKET } from './ladle.ts'
@@ -39,6 +39,7 @@ import { newTracker, updateTracker, type RoundResult } from './progress.ts'
 import { impairmentOf } from './impairment.ts'
 export const seasons = ['Winter', 'Spring', 'Summer', 'Autumn']
 export const scents = ['Pure water', ...ingredients.map((i) => i.name)]
+export const scoopSizes = [100, 200, 350]
 /** Drops per bottle tip. */
 export const DROPS = 3
 /** Maximum simultaneous towels placed on sauna benches before the oldest repositions. */
@@ -95,6 +96,7 @@ export const defaults = {
   annual: false,
   fahrenheit: false,
   quality: 1,
+  autoQuality: true,
   renderScale: 1,
   steamQuality: 1,
   outsideQuality: 1,
@@ -166,6 +168,7 @@ export const defaults = {
   // Air
   /** Aroma particles: 0 off, 1 light, 2 full (defaults to the steam detail setting). */
   aromaFx: 1,
+  woodMemory: false,
   /** Physically plausible fog colour. Off keeps the old saturated tint. */
   aromaRealism: true,
   /** Oils scorch into tar on overheated stones. */
@@ -236,7 +239,7 @@ export function readConfig(data: any): Config {
     sicknessSens: [0, 1, 2, 3],
     speakerColor: [0, 1, 2, 3],
     beerBrand: [0, 1],
-    dose: [100, 200, 350],
+    dose: scoopSizes,
     speed: [0, 1, 4, 12],
     bodyRate: [0.8, 1, 1.25],
     progressRate: [0.5, 1, 2],
@@ -252,6 +255,8 @@ export function readConfig(data: any): Config {
       Object.assign(c, { [key]: defaults[key] })
   }
   // Migrate old single-quality preferences without losing user overrides.
+  if (data?.autoQuality === undefined && ['quality', 'renderScale', 'steamQuality', 'outsideQuality']
+    .some(key => data?.[key] !== undefined)) c.autoQuality = false
   if (data?.renderScale === undefined) c.renderScale = [0.65, 1, 1][c.quality]
   if (data?.steamQuality === undefined) c.steamQuality = c.quality
   if (data?.outsideQuality === undefined) c.outsideQuality = c.quality
@@ -269,7 +274,7 @@ export function readConfig(data: any): Config {
     c.difficulty = matchPreset(c)
   }
   c.realistic = legacyRealistic(c) // derived, kept only for old readers
-  if (data?.aromaFx === undefined) c.aromaFx = c.steamQuality
+  if (data?.aromaFx === undefined) c.aromaFx = c.autoQuality ? 2 : c.steamQuality
   return c
 }
 export const clamp = (n: number, min = 0, max = 1) =>
@@ -285,13 +290,18 @@ export type Seat = {
   yaw: number
   id: string
 }
-export function dimensions(c: Config) {
+export const roomVolume = (c: Config) => c.width * c.depth * 2.65
+export function stoveLayout(c: Config) {
   const w = c.width / 2,
     rear = 2 - c.depth,
     sx = w - 1.11,
     sz = 0.76,
     bx = sx + 0.47,
     bz = -0.35
+  return { w, rear, sx, sz, bx, bz }
+}
+export function dimensions(c: Config) {
+  const { w, rear, sx, sz, bx, bz } = stoveLayout(c)
   const door = Math.min(0.25, w - 1.6)
   const southLength = w + door - 1.43
   const seats: Seat[] = []
@@ -339,7 +349,7 @@ export function dimensions(c: Config) {
     bx,
     bz,
     seats,
-    volume: c.width * c.depth * 2.65,
+    volume: roomVolume(c),
   }
 }
 export type FloorPoint = { x: number; z: number }
@@ -439,8 +449,24 @@ export function splitImpact(seconds: number, offset: number) {
 }
 export class Sauna {
   // Finite resources belong to the session. Free play keeps the rack stocked.
-  rack = 0
-  carried = 0
+  // Keep the individual sticks intact when stacking, throwing and loading.
+  private rackPieces: Firewood[] = []
+  private armful: Firewood[] = []
+  get rack() { return this.rackPieces.length }
+  set rack(n: number) {
+    const old = this.rack
+    this.rackPieces.length = n
+    if (n > old) this.rackPieces.fill(stockLog, old)
+  }
+  get carried() { return this.armful.length }
+  set carried(n: number) {
+    const old = this.carried
+    this.armful.length = n
+    if (n > old) this.armful.fill(stockLog, old)
+  }
+  carriedPiece(index = this.carried - 1) {
+    return this.armful[index] ?? stockLog
+  }
   queued = 0
   transfer: '' | 'sauna' | 'tub' = ''
   transferAge = 1
@@ -468,18 +494,30 @@ export class Sauna {
   // Firewood supply and split quality (B4.6). Grades are weighted means 0..1.
   rounds = 99
   roundClock = 0
-  rackGrade = 0.6
-  carriedGrade = 0.6
+  stamina = 1
+  get rackGrade() {
+    return this.rack ? this.rackPieces.reduce((sum, p) => sum + p.grade, 0) / this.rack : 0.6
+  }
+  get carriedGrade() {
+    return this.carried ? this.armful.reduce((sum, p) => sum + p.grade, 0) / this.carried : 0.6
+  }
   fuelGrade = 0.6
+  fuelGreen = 0
+  private woodSmoke = 0
+  private loadingFuel = 1
   start(c: Config) {
     // Adaptation belongs to the player, not the session.
     const adapt = this.adapt
     Object.assign(this, new Sauna())
+    // Private fields are not replaced by Object.assign.
+    this.grid.reset()
+    const { sx, sz } = stoveLayout(c)
+    this.grid.setCentre(sx, sz)
     this.adapt = adapt
     this.scenario = c.scenario
     this.water = rules(c).gatherWater ? 0 : 2000
     if (rules(c).stockedRack) this.rack = 23
-    this.rounds = c.realistic ? 10 : 99
+    this.rounds = rules(c).mustSplit ? 10 : 99
   }
   /** Open (or worsen) a wound from the axe. */
   wound(sev: number, site: 'shin' | 'hand') {
@@ -499,24 +537,24 @@ export class Sauna {
   /** Chopping took a round from the woodpile. */
   takeRound() {
     if (this.paused || this.rounds <= 0) return false
-    this.rounds--
+    if (this.rounds < 99) this.rounds--
     return true
   }
-  /** Picked up a split piece of this grade into the carried stack. */
-  carryGrade(grade: number) {
-    const n = Math.max(1, this.carried)
-    this.carriedGrade += (grade - this.carriedGrade) / n
+  /** Attach the loose piece's properties to the latest carried slot. */
+  carryGrade(piece: Firewood | number) {
+    if (this.carried)
+      this.armful[this.carried - 1] = typeof piece === 'number' ? { ...stockLog, grade: piece } : piece
+  }
+  loadFuel(piece: Firewood) {
+    this.loadingFuel = fuelValue(piece)
+    this.fuel += this.loadingFuel
+    const fraction = this.loadingFuel / this.fuel
+    this.fuelGrade += (piece.grade - this.fuelGrade) * fraction
+    this.fuelGreen += (Number(piece.moisture >= 0.5) - this.fuelGreen) * fraction
+    this.record('load')
   }
   private stepBlood(dt: number, c: Config) {
-    const fatal = c.realistic && c.fatalRisk
-    if (this.rounds < 99 && c.realistic) {
-      // A neighbour drops off a round now and then.
-      this.roundClock += dt
-      if (this.roundClock >= 240) {
-        this.roundClock = 0
-        this.rounds = Math.min(10, this.rounds + 1)
-      }
-    }
+    const fatal = c.fatalRisk
     this.faintCooldown = Math.max(0, this.faintCooldown - dt)
     if (this.bleed > 0) {
       const hot = 1 + 0.8 * clamp(this.bodyHeat - 0.5) + (this.outdoors ? 0 : 0.4 * clamp((this.air - 60) / 40))
@@ -574,9 +612,7 @@ export class Sauna {
   takeWood(c: Config) {
     if (this.paused || this.carried >= 4 || this.transfer) return false
     if (rules(c).finiteWood && !this.rack) return false
-    if (this.rack) this.rack--
-    this.carried++
-    this.carriedGrade += (this.rackGrade - this.carriedGrade) / this.carried
+    this.armful.push(this.rackPieces.pop() ?? stockLog)
     return true
   }
   /** Stocked-rack mode: carry ready logs from the outdoor woodpile (up to 4). */
@@ -589,10 +625,7 @@ export class Sauna {
   returnWood() {
     if (this.paused || this.transfer) return 0
     const n = Math.min(23 - this.rack, this.carried)
-    if (n > 0)
-      this.rackGrade += ((this.carriedGrade - this.rackGrade) * n) / (this.rack + n)
-    this.rack += n
-    this.carried -= n
+    this.rackPieces.push(...this.armful.splice(this.carried - n, n))
     return n
   }
   queueWood(dest: 'sauna' | 'tub') {
@@ -622,17 +655,14 @@ export class Sauna {
       return
     }
     this.queued--
-    this.carried--
+    const piece = this.armful.pop()!
     this.transfer = dest
     this.transferAge = 0
     this.transferId++
     if (dest === 'sauna') {
       this.woodAge = 0
-      const load = Math.max(0, this.fuel)
-      this.fuelGrade += (this.carriedGrade - this.fuelGrade) / (load + 1)
-      this.fuel++
-      this.record('load')
-    } else this.tubFuel++
+      this.loadFuel(piece)
+    } else this.tubFuel += fuelValue(piece)
   }
   scenario = 0
   progress = 0
@@ -898,7 +928,7 @@ export class Sauna {
   peeOnStones(amount: number, c: Config) {
     if (this.paused || amount <= 0) return 0
     const hot = clamp((this.stones - 78) / 85, 0, 1.35)
-    const vol = c.width * c.depth * 2.65
+    const vol = roomVolume(c)
     const scale = 46 / vol
     this.wet = clamp(this.wet + amount * 0.7)
     this.stones = Math.max(20, this.stones - amount * hot * 12)
@@ -937,7 +967,7 @@ export class Sauna {
   /** Peeing on the indoor sauna floor or benches leaves a faint unmistakable whiff. */
   peeIndoors(amount: number, c: Config) {
     if (this.paused || this.outdoors || amount <= 0) return
-    const scale = 46 / (c.width * c.depth * 2.65)
+    const scale = 46 / (roomVolume(c))
     this.aromas.pee = Math.min(
       0.85,
       (this.aromas.pee || 0) + amount * 0.14 * scale,
@@ -948,7 +978,7 @@ export class Sauna {
   spillBeerOnStones(amount: number, c: Config) {
     if (this.paused || amount <= 0) return 0
     const hot = clamp((this.stones - 78) / 85, 0, 1.35)
-    const vol = c.width * c.depth * 2.65
+    const vol = roomVolume(c)
     const scale = 46 / vol
     this.wet = clamp(this.wet + amount * 0.72)
     this.stones = Math.max(20, this.stones - amount * hot * 11)
@@ -986,7 +1016,7 @@ export class Sauna {
   /** Spilling beer indoors releases warm malty beer aroma and light haze. */
   spillBeerIndoors(amount: number, c: Config) {
     if (this.paused || this.outdoors || amount <= 0) return
-    const scale = 46 / (c.width * c.depth * 2.65)
+    const scale = 46 / (roomVolume(c))
     this.ceilingSteam = Math.min(5, this.ceilingSteam + amount * 0.14 * scale)
     this.mist = Math.min(5, this.mist + amount * 0.12 * scale)
     this.aromas.beer = Math.min(
@@ -1083,7 +1113,7 @@ export class Sauna {
   vomitOnStones(amount: number, c: Config) {
     if (this.paused || amount <= 0) return 0
     const hot = clamp((this.stones - 82) / 85, 0, 1.35)
-    const vol = c.width * c.depth * 2.65
+    const vol = roomVolume(c)
     const scale = 46 / vol
     this.wet = clamp(this.wet + amount * 3)
     this.stones = Math.max(20, this.stones - amount * hot * 30)
@@ -1113,7 +1143,7 @@ export class Sauna {
     if (this.paused || this.outdoors || amount <= 0) return
     this.aromas.vomit = Math.min(
       0.85,
-      (this.aromas.vomit || 0) + amount * 0.5 * (46 / (c.width * c.depth * 2.65)) * 2,
+      (this.aromas.vomit || 0) + amount * 0.5 * (46 / (roomVolume(c))) * 2,
     )
     this.scent = clamp(total(this.aromas))
   }
@@ -1152,7 +1182,7 @@ export class Sauna {
   /** Cigarette smoke fills an enclosed sauna with hazy fog and tobacco aroma. */
   addSmoke(amount: number, c: Config) {
     if (this.paused || this.outdoors || amount <= 0) return
-    const scale = 46 / (c.width * c.depth * 2.65)
+    const scale = 46 / (roomVolume(c))
     this.ceilingSteam = Math.min(5, this.ceilingSteam + amount * 0.44 * scale)
     this.mist = Math.min(5, this.mist + amount * 0.34 * scale)
     this.aromas.smoke = Math.min(
@@ -1287,6 +1317,13 @@ export class Sauna {
     } else {
       this.hiccupTimer = Math.max(this.hiccupTimer, 8)
     }
+    if (this.rounds < 10) {
+      this.roundClock += dt
+      if (this.roundClock >= 240) {
+        this.roundClock -= 240
+        this.rounds++
+      }
+    }
     this.stepBlood(dt, c)
     const core = this.body.core
     const drowning =
@@ -1296,7 +1333,7 @@ export class Sauna {
       this.body.shock > 0.3 &&
       this.impair > 0.6
     const danger =
-      this.blood <= 0.05 && c.realistic && c.fatalRisk
+      this.blood <= 0.05 && c.fatalRisk
         ? 'Blood loss'
         : this.cold > 0.96
         ? 'Exposure'
@@ -1439,21 +1476,26 @@ export class Sauna {
   air = 21
   wall = 21
   stones = 22
-  /**
-   * Temperature of the oven stone at a floor-plan position. For now a single
-   * global stone temperature; a per-stone heat grid can back this later.
-   */
-  stoneTempAt(_x: number, _z: number) {
-    return this.stones
+  stoneTempAt(x: number, z: number) {
+    const cell = this.grid.cellAt(x, z)
+    return cell < 0 ? this.stones : this.grid.cellTemp(cell, this.stones)
   }
   /** Pending water-on-stone event for the renderer, cleared by whoever consumes it. */
-  hiss: { power: number; evaporated: number; temp: number } | null = null
+  hiss: { power: number; evaporated: number; temp: number; cell?: number } | null = null
   /** Aroma concentration of each ingredient as smelled with the head at `headY`. */
   smellAt(headY: number) {
     return exposureOf(this.aromas, headY)
   }
   vapour = 7
-  film = 0
+  get film() {
+    return this.grid.sleeping ? 0 : this.grid.totalFilm
+  }
+  /** Whole-pile callers can seed a film without knowing individual cells. */
+  set film(ml: number) {
+    const g = this.grid
+    g.film.fill(0)
+    if (ml > 0) g.spread(g.cx, g.cz, ml, 12, this.stones)
+  }
   steam = 0
   ceilingSteam = 0
   condensation = 0
@@ -1469,6 +1511,8 @@ export class Sauna {
   loadedMix: Mix = {}
   pourMix: Mix = {}
   aromas: Mix = {}
+  woodScent: Mix = {}
+  private scentInterval = 0
   /** Colour swirl in the bucket after an additive lands, 0..1 */
   swirl = 0
   pourAge = 10
@@ -1510,7 +1554,7 @@ export class Sauna {
     return this.hasBurned ? 'Fire out' : 'Empty'
   }
   get fireboxLoad() {
-    return Math.max(0, this.fuel - (this.woodAge < 0.82 ? 1 : 0))
+    return Math.max(0, this.fuel - (this.woodAge < 0.82 ? this.loadingFuel : 0))
   }
   private burnRate(fuel: number, draft: number) {
     return (
@@ -1571,13 +1615,11 @@ export class Sauna {
           return rules(c).stockedRack
             ? 'Rack empty · fetch logs from the woodpile'
             : 'Split wood outside and stock the rack'
-        this.rack--
       }
-      this.fuelGrade += (this.rackGrade - this.fuelGrade) / (Math.max(0, this.fuel) + 1)
-      this.fuel += 1
-      this.record('load')
+      const piece = this.rackPieces.pop() ?? stockLog
+      this.loadFuel(piece)
       this.woodAge = 0
-      return 'Birch log added'
+      return piece.kindling ? 'Kindling added' : 'Birch log added'
     }
     if (a === 'refill') {
       if (this.pourAge < 2.1) return 'Wait for the ladle'
@@ -1619,7 +1661,7 @@ export class Sauna {
       ? 'Stones still warming'
       : (this.strength(this.pourMix) > 1.8 ? 'Strong · ' : '') +
           (blend ? blend + ' · ' : '') +
-          this.amount +
+          Math.round(this.amount) +
           ' ml'
   }
   /** The Aroma panel adds a standard splash of its scent to every ladle. */
@@ -1660,14 +1702,16 @@ export class Sauna {
     if (!this.steering) {
       // First water out of this ladle: it perfumes the air like a scripted pour.
       this.steering = true
-      this.pourMix = this.loadedMix
+      this.pourMix = { ...this.loadedMix }
       this.infusion = dominant(this.pourMix)
       this.amount = this.loaded
       this.ripple = 1
     }
     const out = Math.min(ml, this.loaded)
+    const fraction = 1 - out / this.loaded
+    for (const id in this.loadedMix) this.loadedMix[id] *= fraction
     this.loaded -= out
-    if (this.loaded < 0.5) this.finishSteer()
+    if (!this.loaded) this.finishSteer()
     return out
   }
   /** The steered ladle is empty (or put back): close the pour. */
@@ -1686,7 +1730,7 @@ export class Sauna {
       const T = this.grid.cellTemp(cell, this.stones)
       if (T > 100 && this.time - this.hissAt > 0.15) {
         this.hissAt = this.time
-        this.hiss = { power: clamp((T - 98) / 90) * 0.45, evaporated: ml * 12, temp: T }
+        this.hiss = { power: clamp((T - 98) / 90) * 0.45, evaporated: ml * 12, temp: T, cell }
       }
     } else if (kind === HIT_STEEL) {
       const hot = clamp((this.stones * 0.6 - 100) / 120)
@@ -1713,7 +1757,7 @@ export class Sauna {
   }
   /** The felt löyly wave: steam reaches the head 0.8 s + 0.6 s/m later. */
   private pushWave(boiled: number, vol: number, c: Config) {
-    const { sx, sz } = dimensions(c)
+    const { sx, sz } = stoveLayout(c)
     const h = this.head
     const dist = Math.hypot(h.x - sx, h.y - 1.1, h.z - sz)
     const at = this.time + 0.8 + 0.6 * dist
@@ -1748,7 +1792,7 @@ export class Sauna {
       this.ripple = 1
     }
     const { outdoor } = sky(c),
-      vol = c.width * c.depth * 2.65
+      vol = roomVolume(c)
     this.surroundings(dt, c, outdoor)
     if (this.death) return
     const vent = this.doorOpen ? 1 : c.vent
@@ -1762,10 +1806,18 @@ export class Sauna {
       this.fuel = 0
       this.lit = false
     }
+    // Green fuel gives off a quarter dose of smoke per log burned.
+    this.woodSmoke += 0.25 * this.fuelGreen * rate * dt / 83
+    // Emit in puffs above the aroma decay cutoff, independent of frame rate.
+    if (this.woodSmoke >= 0.002 || (this.woodSmoke && !this.lit)) {
+      this.addSmoke(this.woodSmoke, c)
+      this.woodSmoke = 0
+    }
+    const heat = 1 - 0.15 * this.fuelGreen + 0.03 * clamp((this.fuelGrade - 0.6) / 0.4) * (1 - this.fuelGreen)
     const transfer = (this.stones - this.air) * 0.019
     this.stones +=
       dt *
-      (this.burn * 11 - transfer * 1.85 - (this.stones - this.wall) * 0.006)
+      (this.burn * 11 * heat - transfer * 1.85 - (this.stones - this.wall) * 0.006)
     this.wall +=
       dt * ((this.air - this.wall) * 0.027 - (this.wall - outdoor) * 0.003)
     const losses =
@@ -1791,17 +1843,17 @@ export class Sauna {
         evaporated: this.amount,
         temp: this.stones,
       }
-    if (c.ladleSteer) {
+    {
+      // Input preferences never change the heat simulation or orphan in-flight parcels.
       // Per-stone heat grid: the scripted pour lands near the front of the pile,
       // the steered stream wherever it hits. Each stone boils by its own heat.
-      const { sx, sz } = dimensions(c)
+      const { sx, sz } = stoveLayout(c)
       this.grid.setCentre(sx, sz)
       if (add > 0) this.grid.spread(sx + 0.06, sz - 0.1, add, 12, this.stones)
       add += this.hitAdd
       this.hitAdd = 0
-      boiled = this.grid.step(dt, this.stones, this.lit) + this.steelBoil
+      boiled = (this.grid.sleeping ? 0 : this.grid.step(dt, this.stones, this.lit)) + this.steelBoil
       this.steelBoil = 0
-      this.film = this.grid.totalFilm
       if (this.grid.boilRate > 0.5) {
         this.steamX = this.grid.steamX
         this.steamZ = this.grid.steamZ
@@ -1809,10 +1861,6 @@ export class Sauna {
         this.steamX += (sx - this.steamX) * (1 - Math.exp(-dt * 0.5))
         this.steamZ += (sz - 0.15 - this.steamZ) * (1 - Math.exp(-dt * 0.5))
       }
-    } else {
-      this.film += add
-      boiled = Math.min(this.film, Math.max(0, this.stones - 98) * 2.65 * dt)
-      this.film = Math.max(0, (this.film - boiled) * Math.exp(-dt * 0.44))
     }
     this.stones -= boiled * 0.147 + add * 0.012 * clamp((this.stones - 20) / 80)
     this.vapour +=
@@ -1858,6 +1906,21 @@ export class Sauna {
         addMix(this.aromas, out)
         if (tar > 0) this.aromas.tar = Math.min(1.4, (this.aromas.tar || 0) + tar)
       } else addMix(this.aromas, this.pourMix, gain / carried)
+    }
+    if (c.woodMemory && (this.scentInterval += dt) >= 1) {
+      // Only oils linger in the timber. Keep smoke and sickness independent.
+      // Exchange once a second so faint re-emissions survive decayMix's cutoff.
+      const step = this.scentInterval
+      this.scentInterval = 0
+      for (const { id } of ingredients) {
+        const air = this.aromas[id] || 0
+        const wood = this.woodScent[id] || 0
+        if (!air && !wood) continue
+        const absorbed = air * (1 - Math.exp(-.03 * step))
+        const released = wood * (1 - Math.exp(-.002 * step))
+        this.woodScent[id] = wood + absorbed - released
+        this.aromas[id] = air - absorbed + released
+      }
     }
     if (c.aromaRealism)
       decayMix(this.aromas, dt, { vent, door: this.doorOpen })

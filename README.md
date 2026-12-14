@@ -13,9 +13,9 @@ A single-player, first-person wood-fired sauna in Babylon.js. Run **Start Sauna.
 
 ## Explore on foot
 
-Press **E**, turn around and open the rear door. Walk straight through to the porch. Both sides of the door are part of the same live scene. An open door cools and ventilates the room, releasing steam and fragrance.
+Press **E** to explore. At the cabin door, **E** passes through and **Q** opens or closes the door. An open door cools and ventilates the room.
 
-1. Find the chopping block in front of the covered woodpile. Aim at the round and press **E** to take the axe. Press again to raise it, then strike near the centre while the marker is in the gold zone. Interact with the block to set another round.
+1. At the chopping block, hold **LMB**, **E** or **Space** with the axe to wind up. Aim near the centre and release in the marked band. With the axe held you can take a split half back to the block for kindling. Hold **E** while placing to steady it.
 2. **Q** returns the axe. Aim at loose wood and press **E** per piece. Carry up to four logs. At the indoor rack **R** stores the armful and **E** takes one piece.
 3. At either stove, **E** opens the firebox. Click once per log in quick succession to queue loading. With empty hands, use **E** inside the loaded firebox to strike a match. **R** closes the hatch. The sauna holds five pieces and the outdoor tub holds three.
 4. Wade into the creek to swim. **E** dives and resurfaces. Aim at the wooden tub to enter and use **E** to step out. The nearby table holds a drink and cigarettes. Use **E** to take one, aim away and interact again to use it.
@@ -33,7 +33,7 @@ Press **E**, turn around and open the rear door. Walk straight through to the po
 
 1. Start with **Add wood**, then choose **Light stove** once the log is inside. Hover over the stove or aim at it in Explore for live status.
 2. Watch the room and stone temperatures under **Stove**. Higher draft burns fuel faster. Ventilation clears steam and releases heat.
-3. Choose a scent in **Aroma** and a dose in **Water**. In Explore, point at the bucket to scoop, then at the stones to pour. Refill under the tap.
+3. Scroll over the bucket for 100, 200 or 350 ml and press **E** to scoop. Aim at the stones and click for an automatic pour. Hold left mouse nearby to steer a slower pour, scroll to change height and release to stop. Disable manual steering under **Settings → Löyly**.
 4. For the session challenge, land three pours while the simulated air is 65–95 °C and the stones are at least 130 °C. These are game scoring values.
 5. The wood rack is on the wall beside the entrance. Carry a log to the firebox or try tossing it into the open hatch. A missed throw can be recovered from the floor.
 6. Essential oils stand on a tray on top of the wood rack. In Explore, take a bottle, aim at the bucket and interact: your hand reaches over the water and drips three drops that fall, land and swirl their colour in. Put it back with Q, take another and mix. Every ladle carries its share of the blend, the steam takes the blended tint and the room scent follows the mix. Refilling dilutes the blend. The Aroma panel offers quick bucket blends and a standard splash for every ladle.
@@ -46,7 +46,8 @@ Press **E**, turn around and open the rear door. Walk straight through to the po
 | Mouse wheel | | Fine-tune the vent, air intake or draft you aim at |
 | E | Enter Explore | Use the object under the reticle |
 | Space | Light, load an empty stove or pour | Interact |
-| Q | | Toss a log, return the ladle or put a bottle back |
+| Q | | Toggle the targeted cabin door, otherwise toss or return the item |
+| G | | Tap to set down beer, hold to aim a preview, release to place or Escape to cancel |
 | F / R | Add a log / refill | R for the contextual action |
 | U | Unstuck · return to clear floor | Same |
 | P / V | Pause simulation / reset view | Same |

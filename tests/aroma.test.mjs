@@ -24,6 +24,22 @@ import {
 
 const sat = ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b)
 
+test('timber re-emits only oils and only when enabled', () => {
+  const c = { ...defaults, woodMemory: true }
+  const s = new Sauna()
+  s.aromas = { juniper: 1, smoke: .2 }
+  for (let i = 0; i < 240; i++) s.step(1/60, c)
+  assert.ok(s.woodScent.juniper > .05)
+  assert.equal(s.woodScent.smoke, undefined)
+  s.aromas = {}
+  for (let i = 0; i < 61; i++) s.step(1/60, c)
+  assert.ok(s.aromas.juniper > 0)
+  c.woodMemory = false
+  s.aromas = {}
+  for (let i = 0; i < 61; i++) s.step(1/60, c)
+  assert.deepEqual(s.aromas, {})
+})
+
 test('fogParams: oils only hint at a tint, never neon', () => {
   for (const oil of ingredients) {
     const f = fogParams({ [oil.id]: 1 })
@@ -113,7 +129,7 @@ test('Sauna: overheated stones put tar in the air, and the toggle disables it', 
     s.step(1 / 60, c)
     return s
   }
-  // Film set directly: use the legacy whole-pile path (the grid owns film otherwise).
+  // Whole-pile film initialization must still work with steering switched off.
   assert.ok((run({ ...defaults, ladleSteer: false }).aromas.tar || 0) > 0)
   assert.equal(run({ ...defaults, ladleSteer: false, aromaHeatResponse: false }).aromas.tar || 0, 0)
 })

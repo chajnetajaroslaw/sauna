@@ -51,6 +51,7 @@ export function createView(
   c: Config,
   s: Sauna,
   sound: Sound,
+  savePreferences: () => void,
 ) {
   const engine = new Engine(canvas, true, {
     stencil: false,
@@ -77,6 +78,8 @@ export function createView(
         'options',
         'sim',
         'steamLayers',
+        'plume',
+        'ladleAim',
         'oil',
         'detail',
         'beerData',
@@ -93,6 +96,7 @@ export function createView(
         'cedar',
         'land',
         'grain',
+        'stoneState',
         'tracks',
         'clearGlass',
         'stainsYard',
@@ -117,6 +121,36 @@ export function createView(
     0,
   )
   grain.wrapU = grain.wrapV = Texture.WRAP_ADDRESSMODE
+  // 256 bytes for the entire pile. Skip both packing and uploading on dry
+  // frames, and use the original global sheen at Light steam detail.
+  const stonePixels = new Uint8Array(8 * 8 * 4)
+  const stoneTexture = RawTexture.CreateRGBATexture(
+    stonePixels, 8, 8, scene, false, false, Texture.BILINEAR_SAMPLINGMODE,
+  )
+  stoneTexture.wrapU = stoneTexture.wrapV = Texture.CLAMP_ADDRESSMODE
+  m.setTexture('stoneState', stoneTexture)
+  const aimRing = new Vector4()
+  const plume = new Vector4()
+  let stoneDirty = false, nextStoneUpdate = 0
+  function updateStones() {
+    const g = s.grid
+    const detailed = c.steamQuality > 0
+    if (detailed && (stoneDirty || !g.sleeping) &&
+        (s.time >= nextStoneUpdate || s.time < nextStoneUpdate - .1 || g.sleeping)) {
+      for (let k = 0; k < g.mask.length; k++) {
+        const i = 4 * (k + Math.floor(k / 7))
+        stonePixels[i] = Math.round(255 * clamp(g.deficit[k] / 200))
+        stonePixels[i + 1] = Math.round(255 * clamp(g.film[k] / 20 + g.boil[k] / 100))
+      }
+      stoneTexture.update(stonePixels)
+      nextStoneUpdate = s.time + 1 / 15
+      stoneDirty = !g.sleeping
+    }
+    const pm = hands.pourMode
+    aimRing.set(pm.aimX, pm.aimZ, pm.aimHeat, pm.active && c.hints && s.loaded ? pm.blend : 0)
+    plume.set(s.steamX, s.steamZ, detailed ? clamp(g.boilRate / 130) : 0, +detailed)
+    m.setVector4('plume', plume).setVector4('ladleAim', aimRing)
+  }
   const cedar = tex('cedar'),
     panoramas = ['lake', 'spring', 'summer', 'autumn'].map(tex)
   cedar.wrapU = cedar.wrapV = Texture.MIRROR_ADDRESSMODE
@@ -386,6 +420,7 @@ export function createView(
     smokeLmbAt = 0,
     beerLmb = false,
     ladleLmb = false,
+    cancelledLadle = false,
     chopLmb = false,
     beerRmb = false,
     beerLmbAt = 0,
@@ -413,6 +448,11 @@ export function createView(
     }
     if (e.button === 0) {
       cleaning = false
+      if (ladleLmb) {
+        ladleLmb = false
+        hands.pourMode.cancel()
+        drag = false
+      }
       if (chopLmb) {
         chopLmb = false
         hands.chopHold(false)
@@ -455,7 +495,7 @@ export function createView(
     }
     spikes = 0
     lookAvg = lookAvg * 0.6 + size * 0.4
-    hands.chopWiggle(mx, my)
+    hands.chopWiggle(mx, my, !!(e.buttons & 2))
     const sens = 0.00235 * c.sensitivity * lookScale() * hands.chopLook()
     // Over the stove in pour mode the ladle takes the motion first.
     const [lx, ly] = hands.active
@@ -483,6 +523,7 @@ export function createView(
     finishDrawing()
   }
   canvas.onpointerdown = (e) => {
+    if (e.button === 0) cancelledLadle = false
     if (hands.active && pee.unzipped) {
       if (e.button === 2) {
         e.preventDefault()
@@ -516,6 +557,10 @@ export function createView(
     }
     if (e.button === 2) {
       e.preventDefault()
+      if (hands.active && hands.chop.phase === 'stuck') {
+        if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId)
+        return
+      }
       if (hands.active && hands.holding !== 'cigarette' && hands.offhand) {
         sound.start()
         if (hands.offhand === 'beer') {
@@ -582,9 +627,13 @@ export function createView(
       zoomRmb = true
       return
     }
-    if (e.button === 0 && hands.active && hands.pourMode.pour(true)) {
-      // Pour mode: hold LMB to tilt the ladle, never draws on the window.
+    if (e.button === 0 && e.pointerType === 'mouse' && hands.active &&
+        hands.holding === 'water' && hands.pourMode.press(e.timeStamp)) {
       ladleLmb = true
+      drag = true
+      px = e.clientX
+      py = e.clientY
+      moved = 0
       sound.start()
       if (
         e.pointerType === 'mouse' &&
@@ -675,6 +724,10 @@ export function createView(
       return
     }
     wasLocked = false
+    if (hands.chop.phase === 'stuck' && (e.buttons & 2)) {
+      hands.chopWiggle(e.movementX, e.movementY, true)
+      return
+    }
     if (!drag) return
     const x = e.clientX - px,
       y = e.clientY - py
@@ -689,11 +742,18 @@ export function createView(
     }
     px = e.clientX
     py = e.clientY
+    if (ladleLmb) {
+      const [lx, ly] = hands.pourMode.look(x, y, lookScale())
+      const sens = 0.00235 * c.sensitivity * lookScale()
+      look(lx * sens, ly * sens)
+      return
+    }
     hands.chopWiggle(-x, -y)
     const sens = 0.003 * c.sensitivity * lookScale() * hands.chopLook()
     look(-x * sens, -y * sens)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 0 && cancelledLadle) return
     if (e.button === 0 && chopLmb) {
       chopLmb = false
       hands.chopHold(false)
@@ -702,7 +762,7 @@ export function createView(
     }
     if (e.button === 0 && ladleLmb) {
       ladleLmb = false
-      hands.pourMode.pour(false)
+      if (hands.pourMode.release(e.timeStamp) && hands.holding === 'water') hands.use()
       drag = false
       return
     }
@@ -787,6 +847,9 @@ export function createView(
     )
   }
   canvas.onpointercancel = () => {
+    cancelledLadle = ladleLmb
+    ladleLmb = false
+    hands.pourMode.cancel()
     drag = false
     zoomRmb = false
     cleaning = false
@@ -821,11 +884,15 @@ export function createView(
     'wheel',
     (e) => {
       if (!hands.active) return
+      const dose = c.dose
       if (hands.adjust(-Math.sign(e.deltaY))) e.preventDefault()
+      if (c.dose !== dose) savePreferences()
     },
     { passive: false },
   )
   window.onblur = () => {
+    hands.cancelPlacement()
+    hands.chop.cancel()
     drag = false
     zoomRmb = false
     cleaning = false
@@ -842,8 +909,9 @@ export function createView(
       hands.chopHold(false)
     }
     if (ladleLmb) {
+      cancelledLadle = true
       ladleLmb = false
-      hands.pourMode.pour(false)
+      hands.pourMode.cancel()
     }
     hands.smokeInhale(false)
     hands.smokeExhale(false)
@@ -885,9 +953,9 @@ export function createView(
         // Water just hit the stones: burst of steam (and a temperature-tuned crack).
         const hit = s.hiss
         s.hiss = null
-        const stone = dimensions(c)
-        const at = { x: stone.sx, z: stone.sz - 0.15 }
-        effects.hissBurst(at.x, 1.09, at.z, hit.evaporated, s.stoneTempAt(at.x, at.z))
+        const x = hit.cell === undefined ? s.grid.cx + .06 : s.grid.cellX(hit.cell)
+        const z = hit.cell === undefined ? s.grid.cz - .1 : s.grid.cellZ(hit.cell)
+        effects.hissBurst(x, 1.09, z, hit.evaporated, s.stoneTempAt(x, z))
         if (c.aromaFx > 0) sound.hiss(hit.power, hit.temp)
       }
       const axis = (a: string, b: string) =>
@@ -899,6 +967,7 @@ export function createView(
       const stride =
         ((s.swimming ? 0.62 : s.kneeling ? 0.46 : 1) *
           (1 - hands.logs * 0.065) *
+          (hands.holding === 'round' ? 0.93 : 1) *
           s.pace *
           ((keys.has('ShiftLeft') ? 1.98 : 1.24) * dt)) /
         Math.max(1, Math.hypot(x, z))
@@ -908,8 +977,8 @@ export function createView(
         if (!s.paused) pass.t += dt
         const openF = smooth(pass.t / 0.28)
         const closeF = 1 - smooth((pass.t - 0.68) / 0.36)
-        quickDoorAngle = -1.12 * openF * closeF
-        if (pass.t >= 0.22 && !pass.vented) {
+        quickDoorAngle = s.doorOpen ? null : -1.12 * openF * closeF
+        if (!s.doorOpen && pass.t >= 0.22 && !pass.vented) {
           pass.vented = true
           s.quickDoorVent(c)
           sound.burst(
@@ -930,10 +999,12 @@ export function createView(
             cam.position.x = floor.spawn.x
             cam.position.z = floor.spawn.z
           }
-          sound.tone(185, 0.16, 0.06, 0, false, 0.01, 95)
-          sound.burst(420, 0.12, 0.18)
+          if (!s.doorOpen) {
+            sound.tone(185, 0.16, 0.06, 0, false, 0.01, 95)
+            sound.burst(420, 0.12, 0.18)
+          }
           hands.clearDoorPass()
-          quickDoorAngle = 0
+          quickDoorAngle = s.doorOpen ? null : 0
         }
       } else if ((x || z) && !s.paused && slipLeft <= 0) {
         const imp = s.impairControl
@@ -1235,7 +1306,7 @@ export function createView(
       if (vres.stains.length) {
         for (const st of vres.stains)
           stainMap.field.paint('vomit', st.indoors ? 'indoor' : 'yard', st.x, st.z, st.radius, 0.85, st.y)
-        s.indoorStain = stainMap.field.total('indoor', 'vomit') + stainMap.field.total('indoor', 'blood')
+        s.indoorStain = stainMap.field.total('indoor', 'vomit')
       }
       if (vres.splat && s.time - lastSplat > 0.1) {
         lastSplat = s.time
@@ -1245,7 +1316,8 @@ export function createView(
         stoneToast = 8
         toasts.push('Sssizzle… that was a mistake.')
       }
-      stainMap.field.fade(simDt, { cleanup: c.vomitCleanup })
+      if (stainMap.field.fade(simDt, { cleanup: c.vomitCleanup }) && s.indoorStain)
+        s.indoorStain = stainMap.field.total('indoor', 'vomit')
       stainMap.flush()
       if (cleaning && hands.active) {
         const d =
@@ -1297,7 +1369,7 @@ export function createView(
       props.speaker.update(s.time, musicEnergy)
       m.setVector4(
         'detail',
-        new Vector4(s.condensation, c.outsideQuality, musicActive ? 1 : 0, 0),
+        new Vector4(s.condensation, c.outsideQuality, musicActive ? 1 : 0, hands.towelSoil),
       ).setVector4(
         'beerData',
         new Vector4(bs.fill, bs.sloshX, bs.sloshZ, bs.foam),
@@ -1402,6 +1474,7 @@ export function createView(
       )
       if (!hands.active) props.ladle.setEnabled(true)
       hands.update(dt, distance > 0.0001, props)
+      updateStones()
       // Camera turn this frame in uv units (ghost trails in the screen fx).
       const fovX = 2 * Math.atan(Math.tan(cam.fov / 2) * (innerWidth / innerHeight))
       const lim = (v: number) => (Number.isFinite(v) ? clamp(v, -0.05, 0.05) : 0)

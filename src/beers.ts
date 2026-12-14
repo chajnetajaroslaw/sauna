@@ -2,6 +2,7 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import type { Scene } from '@babylonjs/core/scene'
 import type { Material } from '@babylonjs/core/Materials/material'
+import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial'
 import { Batch, Surface as S, V, pi } from './geometry'
 
 export type BeerBrand = {
@@ -233,6 +234,44 @@ function addLabelStrip(
 }
 
 /** Smooth curved 500ml Polish amber beer bottle with Mocny Full body & V-neck labels. */
+/** A single translucent silhouette, built only on the first long G press. */
+export function bottlePreview(scene: Scene) {
+  const mat = new ShaderMaterial('placement', scene, {
+    vertexSource: `
+      precision highp float;
+      attribute vec3 position, normal;
+      uniform mat4 worldViewProjection, world;
+      uniform vec3 eye;
+      varying float rim;
+      void main(){
+        vec3 p=(world*vec4(position,1.)).xyz;
+        rim=1.-abs(dot(normalize(eye-p),mat3(world)*normal));
+        gl_Position=worldViewProjection*vec4(position,1.);
+      }`,
+    fragmentSource: `
+      precision highp float;
+      varying float rim;
+      uniform float valid;
+      void main(){
+        vec3 tint=mix(vec3(1.,.34,.19),vec3(.58,1.,.88),valid);
+        gl_FragColor=vec4(tint,.34+.61*rim*rim);
+      }`,
+  }, {
+    attributes: ['position', 'normal'],
+    uniforms: ['worldViewProjection', 'world', 'eye', 'valid'],
+    needAlphaBlending: true,
+  })
+  const g = new Batch()
+  const profile = [[-.095,.036],[-.088,.041],[.06,.041],[.128,.021],[.19,.016],[.21,.019]]
+  for (let i = 1; i < profile.length; i++) {
+    const [y, r] = profile[i - 1], [top, radius] = profile[i]
+    g.rod(new V(0, y, 0), new V(0, top, 0), r, S.Tint, 1, radius, 16, false)
+  }
+  g.cyl(0, .21, 0, .019, .008, S.Tint, 1, .019, true, 16)
+  const mesh = g.build('beer placement preview', mat)
+  return { mesh, mat }
+}
+
 export function buildBeerBottle(
   m: Material,
   brandIndex = 0,

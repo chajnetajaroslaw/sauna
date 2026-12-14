@@ -38,7 +38,8 @@ export function flowRate(tilt: number, loaded: number, capacity: number) {
   if (loaded <= 0 || capacity <= 0) return 0
   const fill = Math.min(1, loaded / capacity),
     lip = 0.18 + 0.4 * (1 - fill)
-  return 320 * sm(lip, 1, tilt) * (0.35 + 0.65 * Math.sqrt(fill))
+  // About 3.4 seconds of continuous steering for the standard 200 ml dose.
+  return 78 * sm(lip, 1, tilt) * (0.35 + 0.65 * Math.sqrt(fill))
 }
 
 /** Half extents of the steerable area over the stone pile (metres). */
@@ -194,7 +195,7 @@ export class StoneGrid {
     for (let k = 0; k < NX * NZ; k++) {
       if (!this.mask[k]) continue
       this.deficit[k] = Math.max(0, s[k] * rec)
-      if (this.film[k] > 0.05 || this.deficit[k] > 0.5) awake = true
+      if (this.film[k] > 0 || this.deficit[k] > 0.05) awake = true
     }
     this.sleeping = !awake
     this.boilRate = total / dt
@@ -202,6 +203,7 @@ export class StoneGrid {
       this.steamX = sx / total
       this.steamZ = sz / total
     }
+    if (!awake) this.reset()
     return total
   }
   get totalFilm() {

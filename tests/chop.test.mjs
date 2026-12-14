@@ -16,6 +16,9 @@ import {
   Wiggle,
   impairOf,
   chargeAt,
+  splitNeed,
+  splitPiece,
+  fuelValue,
 } from '../src/chopping.ts'
 import { Sauna, defaults, readConfig, splitImpact, gradeBurn } from '../src/model.ts'
 
@@ -100,6 +103,8 @@ test('placement: centred is stable, far off topples, Casual never topples', () =
   assert.equal(placeStability(0, { grain: 1 }, 1).state, 'flat')
   assert.equal(placeStability(0.18, { grain: 1 }, 1).state, 'topple')
   assert.equal(placeStability(0.18, { grain: 0 }, 0, 0, 1).state, 'flat')
+  assert.equal(placeStability(0.15, { grain: 1 }, 1).state, 'topple')
+  assert.equal(placeStability(0.15, { grain: 1 }, 1, 1).state, 'wobble')
 })
 
 test('stuck axe: only reversals count, one-way drags never free it, always yankable by 8 s', () => {
@@ -109,6 +114,12 @@ test('stuck axe: only reversals count, one-way drags never free it, always yanka
   let freed = false
   for (let i = 0; i < 40 && !freed; i++) freed = v.feed(i % 2 ? -120 : 120)
   assert.ok(freed)
+  const normal = new Wiggle(), leveraged = new Wiggle()
+  for (const dir of [-1, 1, -1, 1, -1]) {
+    normal.feed(150 * dir)
+    leveraged.feed(150 * dir, 1.6)
+  }
+  assert.ok(normal.progress < 1 && leveraged.progress >= 1)
   const t = new Wiggle(1.45)
   let yank = false
   for (let i = 0; i < 8 * 60 + 1; i++) yank = t.step(1 / 60) || yank
@@ -169,6 +180,71 @@ test('fuel grade: weighted means through carry and load; ragged burns faster', (
   const steady = s.burnSeconds(0.5)
   s.fuelGrade = 0.4
   assert.ok(s.burnSeconds(0.5) < steady)
+})
+
+test('round supply follows wood mode even with tap water, restocks and respects pause', () => {
+  const s = new Sauna()
+  for (const woodSupply of [0, 1]) {
+    s.start({ ...defaults, woodSupply })
+    for (let i = 0; i < 120; i++) assert.ok(s.takeRound())
+    assert.equal(s.rounds, 99)
+  }
+  const c = { ...defaults, woodSupply: 2, waterSupply: 0, realistic: false }
+  s.start(c)
+  for (let i = 0; i < 10; i++) assert.ok(s.takeRound())
+  assert.equal(s.takeRound(), false)
+  s.roundClock = 239.95
+  s.paused = true
+  s.step(0.1, c)
+  assert.equal(s.rounds, 0)
+  s.paused = false
+  s.step(0.1, c)
+  assert.equal(s.rounds, 1)
+})
+
+test('a half can split once into smaller sticks that retain moisture and fuel through the rack', () => {
+  const b = { ...birch(), moisture: 0.8 }
+  const log = splitPiece(b, 0.4)
+  assert.equal(fuelValue(log), 1)
+  assert.equal(splitNeed(log.half), splitNeed(b) / 2)
+  const stick = splitPiece(log.half, 0.62)
+  assert.equal(stick.moisture, 0.8)
+  assert.equal(stick.half, undefined)
+  assert.equal(fuelValue(stick), 0.55)
+  const c = { ...defaults, woodSupply: 2 }
+  const s = new Sauna()
+  s.start(c)
+  s.carried = 1
+  s.carryGrade(stick)
+  s.carried = 2
+  s.carryGrade(log)
+  assert.equal(s.returnWood(), 2)
+  assert.ok(s.takeWood(c))
+  assert.equal(s.carriedPiece(), log)
+  assert.equal(s.act('wood', c), 'Kindling added')
+  assert.equal(s.fuel, 0.55)
+  assert.equal(s.fireboxLoad, 0)
+  assert.equal(s.fuelGreen, 1)
+  s.woodAge = 2
+  s.hatchOpen = true
+  assert.ok(s.queueWood('sauna'))
+  assert.equal(s.fuel, 1.55)
+  assert.ok(Math.abs(s.fuelGrade - (0.55 * stick.grade + log.grade) / 1.55) < 1e-8)
+})
+
+test('green firewood smokes and heats the stones more slowly than dry wood of equal grade', () => {
+  const burn = moisture => {
+    const c = { ...defaults }
+    const s = new Sauna()
+    s.start(c)
+    s.loadFuel({ grade: 0.6, moisture })
+    s.lit = true
+    for (let i = 0; i < 120; i++) s.step(1 / 60, c)
+    return s
+  }
+  const dry = burn(0.12), green = burn(0.8)
+  assert.ok(green.stones < dry.stones)
+  assert.ok(green.aromas.smoke > 0 && !dry.aromas.smoke)
 })
 
 test('config: new chop keys default and clamp', () => {

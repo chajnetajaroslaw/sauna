@@ -6,6 +6,8 @@ uniform vec3 eye,lampRGB;
 uniform vec4 perfume,site,experience,weatherFX,aeroAbsorb,aeroOpts;
 uniform sampler2D tracks,clearGlass,stainsYard,stainsRoom;
 uniform vec4 detail,beerData;
+uniform sampler2D stoneState;
+uniform vec4 plume,ladleAim;
 uniform vec4 room,heater,climate,clockData,options,sim,steamLayers,oil,airflow;
 uniform sampler2D cedar,land,grain,beerTex,speakerTex;
 #define T sim.x
@@ -67,6 +69,15 @@ vec3 saunaAir(vec3 surface){
    warmth+=local*(.7*FLAME/(.58+sq(q.xz-S)+pow(abs(q.y-.86),2.))+.38*LAMP*exp(-abs(W-abs(q.x))));
  }
  float opt=dist*depth/float(steps);
+ // A narrow steam jet around the boiling centroid. Find the closest point
+ // on the clipped indoor ray once, outside the room mist integration loop.
+ if(plume.z>.001){
+   float t=sat(dot(plume.xy-origin.xz,path.xz)/max(.0001,sq(path.xz)));
+   vec3 jet=origin+t*path;
+   float h=jet.y-1.05;
+   float width=.022+.045*sat(h);
+   opt+=.22*plume.z*exp(-sq(jet.xz-plume.xy)/width)*smoothstep(0.,.11,h)*(1.-smoothstep(.2,1.25,h))*sat(dist*3.);
+ }
  vec3 haze=vec3(.44,.425,.413)+DAY*vec3(.14,.17,.22)+LAMP*(.068+lampRGB*.11);
  if(aeroOpts.x>.5){
    // Plausible colour: droplets scatter near-neutral, so oils only hint at a tint
@@ -75,6 +86,12 @@ vec3 saunaAir(vec3 surface){
    albedo/=dot(albedo,vec3(.3,.59,.11)); // hue only: the brightness of the fog stays as it was
    albedo=mix(albedo,vec3(1.),.4*smoothstep(.3,2.5,opt));
    haze*=albedo;
+   if(steamLayers.w>1.5 && LAMP>.01){
+     vec3 lightPos=vec3((W-.21)*sign(P.x),1.75,P.z>(1.96+R)*.5?1.46:R+.5);
+     vec3 toLamp=lightPos-eye;
+     float alignment=sat(dot(path,toLamp)/max(.001,dist*length(toLamp)));
+     haze+=lampRGB*LAMP*.12*pow(alignment,6.)*sat(opt);
+   }
    haze*=mix(vec3(1.),aeroAbsorb.rgb,.5*aeroAbsorb.a);
    haze+=vec3(.254,.108,.023)*min(1.4,warmth/max(.001,depth));
    surface*=mix(vec3(1.),aeroAbsorb.rgb,aeroAbsorb.a*(1.-exp(-opt*1.3)));
@@ -179,6 +196,18 @@ vec3 glassView(vec3 surface,vec3 fogged){
  float wetStreak=gtex.b*(1.-totalMoisture);
  float wetSheen=wetStreak*(.3+.7*beads);
  float glint=wetStreak*smoothstep(.74,.9,noise(p*230.));
+ // Trails on very damp glass, evaluated only on the pane at Full detail.
+ if(steamLayers.w>1.5 && detail.x>.35){
+   float lane=floor(p.x*19.);
+   float seed=hash(vec2(lane,3.7));
+   float along=fract(uv.y+T*(.023+.04*seed)+seed*7.);
+   float dx=fract(p.x*19.)-.18-.64*seed-.024*sin(uv.y*63.+seed*21.);
+   float run=smoothstep(.35,.8,detail.x)*(1.-clear)*step(.52,seed);
+   float bead=1.-smoothstep(.035,.1,length(vec2(dx,(along-.1)*18.)));
+   float trail=(1.-smoothstep(.012,.036,abs(dx)))*smoothstep(.094,.11,along)*(1.-smoothstep(.11,.24,along));
+   glint+=run*bead*.45;
+   totalMoisture*=1.-run*(.38*trail+.2*bead);
+ }
  vec3 wetLight=lampRGB*LAMP*.34+vec3(.1,.115,.13)*(.25+.75*DAY);
  return mix(window,vec3(.83,.854,.88)*(.54+.42*DAY),totalMoisture)+shine*lampRGB*.4*LAMP+wetSheen*wetLight*.5+glint*(wetLight*.9+.03);
 }
@@ -640,8 +669,15 @@ vec3 shade(){
    col=vec3(.348,.351,.359)*light*(.28+1.15*a*a+.36*gr)*id.y;
    if(k==3){
     col*=.57+.73*sat(n.y+.34);
-    col+=glow*vec3(.68,.119,.021)*sat((1.087-p.y)*9.)*sat(1.-n.y);
-    col+=sim.w*pow(sat(refl.z+.13),11.)*.45;
+    vec2 state=vec2(0.,sim.w);
+    if(plume.w>.5)state=texture2D(stoneState,clamp((p.xz-S)/vec2(.118,.142)+vec2(3.5,2.5),vec2(.5),vec2(6.5,4.5))/8.).rg;
+    col*=1.-.34*state.y;
+    col+=glow*(1.-state.x)*vec3(.68,.119,.021)*sat((1.087-p.y)*9.)*sat(1.-n.y);
+    col+=state.y*pow(sat(refl.z+.13),11.)*.45;
+    if(ladleAim.w>.01){
+      float ring=1.-smoothstep(.003,.015,abs(length(p.xz-ladleAim.xy)-.066));
+      col+=mix(vec3(.26,.55,.72),vec3(1.,.51,.14),ladleAim.z)*ring*ladleAim.w*.68*sat(n.y+.35);
+    }
    }
  }else if(k==4){col=id.y*LAMP*(1.73*lampRGB+.18);
  }else if(k==5){col=fire(FLAME);
@@ -663,6 +699,7 @@ vec3 shade(){
    float hem=min(st.y,1.-st.y);
    float stripe=step(.041,hem)-step(.069,hem)+step(.081,hem)-step(.094,hem);
    vec3 cotton=mix(vec3(.99,.936,.852),vec3(.11,.35,.37),stripe);
+   if(detail.w>.001)cotton=mix(cotton,vec3(.35,.24,.13),detail.w*smoothstep(.4,.96,st.y)*(.24+.73*fbm(st*8.)));
    col=cotton*(light+.085)*(.8+.24*noise(st*vec2(215.,390.)))*(.66+.34*abs(n.z));
  }else if(k==7){
    col=vec3(.99,.936,.852)*light*id.y*(.88+.23*gr)*(.58+.42*sat(n.y+.39));

@@ -154,7 +154,11 @@ export class StainField {
     const step = this.acc
     this.acc = 0
     this.fadeMap(this.yard, 0.001 * step)
-    if (!opts.cleanup) this.fadeMap(this.indoor, step / 90)
+    if (!opts.cleanup) {
+      this.fadeMap(this.indoor, step / 90)
+      return true
+    }
+    return false
   }
   private acc = 0
   private fadeMap(m: Map, fraction: number) {

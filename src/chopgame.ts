@@ -4,16 +4,19 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial'
-import { Vector2 } from '@babylonjs/core/Maths/math.vector'
+import { Matrix, Vector2 } from '@babylonjs/core/Maths/math.vector'
 import type { Material } from '@babylonjs/core/Materials/material'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import { Batch, V, Surface as S } from './geometry'
 import { clamp, smooth, sky, type Config, type Sauna } from './model'
 import type { Sound } from './audio'
 import type { Effects } from './effects'
+import type { Stains } from './stains'
 import { yard, ground, waterline } from './levels'
 import {
   type Billet,
+  type Firewood,
+  splitPiece,
   type ChopPhase,
   type Difficulty,
   type Outcome,
@@ -56,7 +59,7 @@ export type ChopHost = {
   stash: () => void
   pickAxe: () => void
   say: (msg: string) => void
-  loose: (pos: V, vel: V, spin: number, yaw: number, grade: number) => void
+  loose: (pos: V, vel: V, spin: number, yaw: number, piece: Firewood) => void
   dropRound: (mesh: Mesh, vel: V, spin: number, b: Billet) => void
 }
 
@@ -105,6 +108,15 @@ function roundBatch() {
   return g
 }
 
+/** Reuse the loose log profile, with its base at y=0 for the block pivot. */
+function halfMesh(name: string, m: Material) {
+  const g = new Batch()
+  g.split(V.Zero(), new V(0, 0, BASE_L), BASE_R / 0.7)
+  const mesh = g.build(name, m)
+  mesh.bakeTransformIntoVertices(Matrix.RotationX(-Math.PI / 2))
+  return mesh
+}
+
 export function createChopGame(o: {
   cam: FreeCamera
   m: Material
@@ -112,15 +124,17 @@ export function createChopGame(o: {
   c: Config
   sound: Sound
   effects: Effects
+  stains?: Stains
   host: ChopHost
 }) {
   const { cam, m, s, c, sound, effects, host } = o
   const scene = m.getScene()
   let rng = Math.random
   // Carried round: a copy of the block round, held low in both arms.
-  const carried = roundBatch().build('carried round', m)
-  carried.parent = cam
-  carried.setEnabled(false)
+  const carriedRound = roundBatch().build('carried round', m)
+  const carriedHalf = halfMesh('carried half', m)
+  const blockHalf = halfMesh('half on block', m)
+  carriedRound.parent = carriedHalf.parent = cam
   // Aim disc on the end grain.
   const disc = new Mesh('chop aim disc', scene)
   {
@@ -170,7 +184,9 @@ export function createChopGame(o: {
     recoverT = 0,
     recoverTo: ChopPhase = 'idle',
     freeze = 0,
-    stamina = 1,
+    actionKey = '',
+    placing = 0,
+    hinged: Firewood | null = null,
     combo = 0,
     lastSplit = -99,
     steady = 0,
@@ -198,7 +214,7 @@ export function createChopGame(o: {
 
   const diff = () => clamp(Math.round(c.chopDifficulty), 0, 2) as Difficulty
   const impair = () => impairOf(s)
-  const fatigue = () => 1 - stamina
+  const fatigue = () => 1 - s.stamina
   const land = () => yard(c.level)
   const blockTop = () => BLOCK_Y + (billet ? billet.length : BASE_L)
   const fx = () => c.chopFx && c.motion
@@ -294,9 +310,10 @@ export function createChopGame(o: {
       if (P[i + 1] < floor) {
         P[i + 1] = floor
         if (P[i + 9] === 2) {
-          // Blood lands and soaks in.
-          P[i + 3] = P[i + 4] = P[i + 5] = 0
-          P[i + 7] = Math.min(P[i + 7], P[i + 6] + 0.5)
+          // Paint only once, on ground rather than water or the stump.
+          if (!s.outdoors || (!onBlock && floor > waterline))
+            o.stains?.field.paint('blood', s.outdoors ? 'yard' : 'indoor', x, z, 0.07, 0.8, floor)
+          P[i + 7] = P[i + 6]
           if (rng() < 0.35) sound.tone(1700 + rng() * 700, 0.05, 0.006, 0, false, 0.002, 1500)
         } else {
           P[i + 4] *= -0.28
@@ -390,7 +407,7 @@ export function createChopGame(o: {
     if (!s.outdoors || distToBlock() > 2.1) return false
     const { stump } = land()
     const dir = cam.getDirection(V.Forward())
-    const d = new V(stump.x, blockTop() - 0.05, stump.z).subtract(cam.position)
+    const d = new V(stump.x, billet ? blockTop() - 0.05 : BLOCK_Y + 0.02, stump.z).subtract(cam.position)
     return V.Dot(d, dir) > 0 && V.Cross(dir, d).length() < 0.55
   }
   function sampleAim() {
@@ -438,7 +455,7 @@ export function createChopGame(o: {
     host.carry(true)
     sound.burst(380, 0.2, 0.3)
   }
-  function placeRound() {
+  function placeRound(stabilised = false) {
     if (!inHand || billet) return
     const { stump } = land()
     const hit = rayToPlane(BLOCK_Y)
@@ -459,7 +476,7 @@ export function createChopGame(o: {
       }
     }
     const off = Math.hypot(ox, oz)
-    const place = placeStability(off, inHand, d, steady, impair())
+    const place = placeStability(off, inHand, d, Number(stabilised), impair())
     const b = inHand
     inHand = null
     host.carry(false)
@@ -484,7 +501,7 @@ export function createChopGame(o: {
     } else {
       wobble.a = 0
       phase = 'set'
-      host.say('Round set · grab the axe')
+      host.say((b.half ? 'Half' : 'Round') + ' set · grab the axe')
     }
   }
   function topple(round: Mesh) {
@@ -494,7 +511,7 @@ export function createChopGame(o: {
     phase = 'idle'
     toppling = false
     const yaw = cam.rotation.y
-    const piece = roundBatch().build('fallen round', m)
+    const piece = b.half ? halfMesh('fallen half', m) : roundBatch().build('fallen round', m)
     piece.position.copyFrom(round.position)
     piece.position.y += b.length * 0.5
     piece.scaling.copyFrom(round.scaling)
@@ -506,12 +523,14 @@ export function createChopGame(o: {
   /** Drop (or toss) the carried round in front of the player. */
   function dropHeld(speed = 1.2) {
     if (!inHand) return
+    actionKey = ''
     const b = inHand
     inHand = null
-    carried.setEnabled(false)
+    carriedRound.setEnabled(false)
+    carriedHalf.setEnabled(false)
     host.carry(false)
     const dir = cam.getDirection(V.Forward())
-    const piece = roundBatch().build('dropped round', m)
+    const piece = b.half ? halfMesh('dropped half', m) : roundBatch().build('dropped round', m)
     piece.position.copyFrom(cam.position.add(dir.scale(0.45)))
     piece.position.y -= 0.45
     piece.scaling.set(b.radius / BASE_R, b.length / BASE_L, b.radius / BASE_R)
@@ -540,10 +559,11 @@ export function createChopGame(o: {
   }
   function release(gaveOut = false) {
     if (phase !== 'windup') return
+    actionKey = ''
     releaseCharge = gaveOut ? Math.max(0.55, charge * 0.6) : charge
     phase = 'swing'
     swingT = 0
-    stamina = clamp(stamina - swingCost(releaseCharge))
+    s.stamina = clamp(s.stamina - swingCost(releaseCharge))
     poseLift = smooth(Math.min(1, charge))
     audio.whoosh(clamp(releaseCharge))
     if (gaveOut) host.say('Arm gave out · release sooner')
@@ -567,17 +587,22 @@ export function createChopGame(o: {
     const ragged = outcome === 'ragged'
     for (const sign of [-1, 1]) {
       const uneven = ragged ? (sign < 0 ? 0.55 : 1.25) : 1
+      const piece = splitPiece(b, clamp(grade + (ragged ? (sign < 0 ? -0.08 : 0.05) : 0)))
+      if (ragged && piece.half && sign < 0 && diff() > 0) {
+        hinged = piece
+        continue
+      }
       const lateral = right.scale(sign * (0.9 + 1.6 * clamp(power)) * uneven)
       host.loose(
         centre.add(right.scale(sign * 0.067)),
         lateral.add(new V(0, 1.1, 0)),
         sign * (5 + 8 * clamp(power)),
         yaw,
-        clamp(grade + (ragged ? (sign < 0 ? -0.08 : 0.05) : 0)),
+        piece,
       )
     }
     chips(outcome === 'perfect' ? 30 : outcome === 'clean' ? 20 : 12, power, centre.x, top, centre.z)
-    billet = null
+    billet = hinged?.half ?? null
     s.record('split')
     stats.splits++
   }
@@ -590,6 +615,19 @@ export function createChopGame(o: {
     }
     const d = diff()
     const aim = sampleAim()
+    if (hinged) {
+      if (distToBlock() <= 1.55 && Math.hypot(aim.x, aim.z) < b.radius + 0.06) {
+        const { stump } = land()
+        const p = new V(stump.x + offset.x, BLOCK_Y + b.length / 2, stump.z + offset.z)
+        host.loose(p, new V(-Math.cos(cam.rotation.y), 0.6, Math.sin(cam.rotation.y)), -4, cam.rotation.y, hinged)
+        chips(8, 0.4, p.x, blockTop(), p.z)
+        audio.crack(0.35, 1 - b.moisture, 1.1)
+        hinged = billet = null
+        host.say('Half freed')
+      } else host.say('Aim at the remaining half')
+      recover(0.4, billet ? 'set' : 'idle')
+      return
+    }
     const now = s.time
     const strike = resolveStrike({
       charge: releaseCharge,
@@ -628,9 +666,9 @@ export function createChopGame(o: {
           ? 'Perfect!' + (combo > 1 ? ' · Rhythm x' + combo : '')
           : outcome === 'clean'
             ? 'Clean split' + (combo > 1 ? ' · Rhythm x' + combo : '')
-            : 'Ragged split · splinters',
+            : hinged ? 'Ragged split · tap the remaining half loose' : 'Ragged split · splinters',
       )
-      recover(0.5, 'idle')
+      recover(0.5, hinged ? 'set' : 'idle')
     } else {
       combo = 0
       if (outcome === 'stuck') {
@@ -646,7 +684,7 @@ export function createChopGame(o: {
         host.say('Stuck! · wiggle the mouse left and right')
       } else if (outcome === 'glance') {
         b.damage = clamp(b.damage + 0.1)
-        stamina = clamp(stamina - 0.1)
+        s.stamina = clamp(s.stamina - 0.1)
         audio.glance()
         hitStop(0.05)
         kick(-0.02, (rng() < 0.5 ? -1 : 1) * 0.018)
@@ -699,7 +737,7 @@ export function createChopGame(o: {
     if (phase !== 'stuck') return
     const { stump } = land()
     chips(14, 0.6, stump.x + offset.x, blockTop(), stump.z + offset.z)
-    stamina = clamp(stamina - 0.08)
+    s.stamina = clamp(s.stamina - 0.08)
     sound.burst(500, 0.22, 0.34)
     sound.tone(200, 0.14, 0.06, 0, false, 0.004, 120)
     host.say(yank ? 'Yanked free' : 'Free · strike again, the round is cracked')
@@ -725,8 +763,13 @@ export function createChopGame(o: {
     const L = land()
     const { stump, stack, table } = L
     const holding = host.holding()
-    // Woodpile: take a round (the axe leans by the block meanwhile).
-    if (!inHand && (!holding || holding === 'axe'))
+    // The pile is directly behind the block. A distant prompt must not mask
+    // the reachable round when their projections overlap.
+    if (
+      !inHand &&
+      (!holding || holding === 'axe') &&
+      (!aimingBlock() || Math.hypot(stack.x - cam.position.x, 0.62 - cam.position.y, stack.z + 0.36 - cam.position.z) < 2.05)
+    )
       add(
         stack.x,
         0.62,
@@ -742,7 +785,9 @@ export function createChopGame(o: {
     // Block.
     if (inHand) {
       if (!billet)
-        add(stump.x, BLOCK_Y + 0.02, stump.z, 0.5, 'Set round on block · aim at the centre', placeRound, 2.02)
+        add(stump.x, BLOCK_Y + 0.02, stump.z, 0.5,
+          (inHand.half ? 'Set half for kindling' : 'Set round on block') + (diff() ? ' · hold E to steady' : ''),
+          placeRound, 2.02)
       else add(stump.x, blockTop(), stump.z, 0.48, 'Block taken · split that one first', () => {}, 2.02)
     } else if (holding === 'axe') {
       add(
@@ -753,12 +798,9 @@ export function createChopGame(o: {
         billet
           ? toppling
             ? 'Toppling…'
-            : 'Hold LMB to wind up · release to strike'
-          : 'No round · fetch one from the woodpile',
-        () => {
-          if (billet) startWindup()
-          else host.say('Take a round from the woodpile behind the block')
-        },
+            : hinged ? 'Tap to free the hinged half' : 'Hold LMB or E · release to strike'
+          : 'Fetch a round or pick up a half for kindling',
+        billet ? startWindup : () => host.say('Take a round from the woodpile behind the block'),
         2.02,
       )
     } else if (!holding) {
@@ -778,6 +820,8 @@ export function createChopGame(o: {
   }
   /** While swinging, stuck or winding up, E/use goes here first. */
   function busyOffer(): { text: string; go: () => void } | undefined {
+    if (actionKey && inHand)
+      return { text: 'Steadying · ' + Math.round(100 * placing / 0.4) + '%', go: () => {} }
     if (phase === 'windup')
       return { text: 'Release to strike · ' + Math.round(clamp(charge / 1.2) * 100) + '%', go: () => release() }
     if (phase === 'swing') return { text: 'Swing!', go: () => {} }
@@ -785,7 +829,7 @@ export function createChopGame(o: {
       return yankReady
         ? { text: 'Yank the axe free · E', go: () => freeAxe(true) }
         : {
-            text: 'Stuck! · wiggle the mouse left and right',
+            text: 'Wiggle left/right · hold RMB for leverage · ' + Math.round(100 * wiggle.progress) + '%',
             go: () => {
               // Keyboard-only players can rock it with E presses too.
               keyWiggle = -keyWiggle
@@ -804,10 +848,32 @@ export function createChopGame(o: {
     }
     return false
   }
-  function feedWiggle(dx: number) {
+  /** Start only when this interaction won the normal crosshair hit test. */
+  function keyDown(key: string, go: () => void) {
+    if (actionKey) return true
+    if (go === placeRound && diff() > 0) {
+      placing = 0
+      actionKey = key
+      return true
+    }
+    if (go === startWindup && startWindup()) {
+      actionKey = key
+      return true
+    }
+    return false
+  }
+  function keyUp(key: string) {
+    if (key !== actionKey) return
+    actionKey = ''
+    if (s.paused || s.incapacitated || !s.outdoors) return cancel()
+    if (inHand) {
+      if (aimingBlock()) placeRound(placing >= 0.4)
+    } else release()
+  }
+  function feedWiggle(dx: number, leverage = false) {
     if (phase !== 'stuck' || !dx) return
     const before = wiggle.progress
-    if (wiggle.feed(dx)) freeAxe(false)
+    if (wiggle.feed(dx, leverage ? 1.6 : 1)) freeAxe(false)
     else if (wiggle.progress > before) {
       audio.rasp()
       wigglePose = -wigglePose || 1
@@ -820,18 +886,27 @@ export function createChopGame(o: {
     if (Math.abs(dx) + Math.abs(dy) > 0.5) steady = 0
   }
   function cancel() {
+    actionKey = ''
     if (phase === 'windup' || phase === 'swing') phase = billet ? 'set' : 'idle'
     if (phase === 'stuck') phase = billet ? 'set' : 'idle'
     if (phase === 'recover') phase = recoverTo
     bandaging = -1
   }
   function reset() {
+    actionKey = ''
+    hinged = null
+    stats.splits = stats.best = stats.cuts = 0
+    lastOutcome = ''
+    lastSplit = -99
+    dripAcc = holdT = charge = poseLift = poseHit = wigglePose = bounce = 0
     live = 0
     inHand = null
-    carried.setEnabled(false)
+    carriedRound.setEnabled(false)
+    carriedHalf.setEnabled(false)
+    blockHalf.setEnabled(false)
     disc.setEnabled(false)
     combo = 0
-    stamina = 1
+    s.stamina = 1
     freeze = 0
     kickPitch = kickRoll = 0
     bandaging = -1
@@ -839,7 +914,7 @@ export function createChopGame(o: {
     freshOnBlock()
   }
 
-  function update(dt: number, round: Mesh, active: boolean) {
+  function update(dt: number, fullRound: Mesh, active: boolean) {
     // Hit-stop freezes the axe and particles, never the sauna simulation.
     let adt = dt
     if (freeze > 0) {
@@ -852,11 +927,18 @@ export function createChopGame(o: {
     kickRoll *= Math.exp(-dt * 12)
     stepParticles(adt)
     const holding = host.holding()
+    if (combo && s.time - lastSplit > 6) combo = 0
+    if (actionKey && inHand) {
+      placing += dt
+      if (!active || s.paused || s.incapacitated || !aimingBlock()) actionKey = ''
+      else if (placing >= 0.4) keyUp(actionKey)
+    }
     // Stamina regenerates while not winding up.
     if (phase !== 'windup' && phase !== 'swing')
-      stamina = clamp(stamina + dt * staminaRegen({ indoors: !s.outdoors, air: s.air, cold: s.cold }))
+      s.stamina = clamp(s.stamina + dt * staminaRegen({ indoors: !s.outdoors, air: s.air, cold: s.cold }))
     // Leaving the block or putting the axe down cancels a swing.
-    if ((phase === 'windup' || phase === 'stuck') && (holding !== 'axe' || distToBlock() > 2.4 || !active)) cancel()
+    if ((phase === 'windup' || phase === 'stuck' || phase === 'swing') &&
+        (holding !== 'axe' || distToBlock() > 2.4 || !active || s.incapacitated || !s.outdoors)) cancel()
     if (phase === 'windup') {
       holdT += adt
       charge = chargeAt(holdT)
@@ -916,7 +998,9 @@ export function createChopGame(o: {
       }
     }
     // Block round: size from the billet, wobble/topple spring around its base.
-    round.setEnabled(!!billet)
+    const round = billet?.half ? blockHalf : fullRound
+    fullRound.setEnabled(!!billet && !billet.half)
+    blockHalf.setEnabled(!!billet?.half)
     if (billet) {
       const { stump } = land()
       if (wobble.a !== 0 || wobble.v !== 0) {
@@ -942,10 +1026,12 @@ export function createChopGame(o: {
       }
     } else round.rotation.set(0, 0, 0)
     // Carried round in both arms.
-    carried.setEnabled(!!inHand && active)
+    const carried = inHand?.half ? carriedHalf : carriedRound
+    carriedRound.setEnabled(!!inHand && !inHand.half && active)
+    carriedHalf.setEnabled(!!inHand?.half && active)
     if (inHand) {
       const bob = c.motion ? 0.012 * Math.sin(s.time * 6.5) : 0
-      carried.position.set(0.02, -0.34 + bob, 0.6)
+      carried.position.set(0, -0.27 + bob, 0.6)
       carried.rotation.set(0.25, 0, Math.PI / 2 + 0.08)
       carried.scaling.set(inHand.radius / BASE_R, inHand.length / BASE_L, inHand.radius / BASE_R)
       carried.position.x += inHand.length / 2
@@ -1002,6 +1088,8 @@ export function createChopGame(o: {
   return {
     offers,
     busyOffer,
+    keyDown,
+    keyUp,
     hold,
     feedWiggle,
     lookScale,
@@ -1034,7 +1122,7 @@ export function createChopGame(o: {
       return combo
     },
     get stamina() {
-      return stamina
+      return s.stamina
     },
     get lastOutcome() {
       return lastOutcome
@@ -1052,7 +1140,7 @@ export function createChopGame(o: {
         hi,
         inBand,
         combo,
-        stamina,
+        stamina: s.stamina,
       }
     },
     /** Seeded RNG for tests and harnesses. */

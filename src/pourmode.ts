@@ -7,7 +7,7 @@ import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { V } from './geometry'
-import { dimensions, clamp, type Config, type Sauna } from './model'
+import { stoveLayout, clamp, type Config, type Sauna } from './model'
 import type { Sound } from './audio'
 import type { Effects } from './effects'
 import {
@@ -25,7 +25,8 @@ import {
 } from './ladle'
 
 /** Metres on the stove plane per pixel of mouse motion. */
-const M_PER_PX = 0.0011
+const M_PER_PX = 0.0008
+const HOLD_MS = 180
 /** Cup centre and rim in grip space (hands.ts rig). */
 const CUP = new V(-0.165, 0.086, 0.402)
 const RIM_R = 0.104,
@@ -57,7 +58,7 @@ export function createPourMode(d: PourDeps) {
     tu = 0,
     tw = 0,
     hover = 0.2,
-    held = false,
+    pressedAt = -1,
     emitAcc = 0,
     offLook = 0,
     inside = false,
@@ -102,7 +103,7 @@ export function createPourMode(d: PourDeps) {
     z: number,
     speed: number,
   ) => {
-    s.pourHit(kind, cell, ml)
+    if (ml > 0) s.pourHit(kind, cell, ml)
     let hot = false
     if (kind === HIT_STONE) {
       const T = s.grid.cellTemp(cell, s.stones)
@@ -123,10 +124,10 @@ export function createPourMode(d: PourDeps) {
     return true
   }
 
-  function wants(holdingWater: boolean) {
-    if (!c.ladleSteer || !holdingWater || s.paused || s.outdoors || s.loaded <= 0)
+  function wants() {
+    if (!c.ladleSteer || s.paused || s.incapacitated || s.outdoors || s.loaded <= 0)
       return false
-    const { sx, sz } = dimensions(c)
+    const { sx, sz } = stoveLayout(c)
     const dist = Math.hypot(cam.position.x - sx, cam.position.z - sz)
     if (dist > (inside ? 1.8 : 1.55)) return false
     const sees =
@@ -152,13 +153,19 @@ export function createPourMode(d: PourDeps) {
 
   function step(dt: number, holdingWater: boolean, active: boolean) {
     clock += dt
-    const { sx, sz, bx, bz } = dimensions(c)
+    const { sx, sz, bx, bz } = stoveLayout(c)
     world.sx = sx
     world.sz = sz
     world.bx = bx
     world.bz = bz
     // Keep hovering through the drip tail so the empty cup never sweeps through the stones.
-    const want = active && holdingWater && (drip >= 0 || wants(holdingWater))
+    // Hover alone never captures mouse look. A short press stays entirely
+    // on the scripted path, even if the renderer skips frames.
+    if (!active || !holdingWater || !c.ladleSteer || s.paused || s.incapacitated || !s.loaded)
+      pressedAt = -1
+    if (!holdingWater || !active) drip = -1
+    const held = pressedAt >= 0 && performance.now() - pressedAt >= HOLD_MS
+    const want = active && holdingWater && (drip >= 0 || (held && wants()))
     if (inside && want && drip < 0) {
       const f = cam.getDirection(V.Forward())
       scratch2.set(sx + u.x - cam.position.x, 1.1 - cam.position.y, sz + w.x - cam.position.z)
@@ -166,7 +173,7 @@ export function createPourMode(d: PourDeps) {
       offLook = ang > 0.61 ? offLook + dt : 0
     } else offLook = 0
     inside = want
-    if (!want) held = false
+    if (held && !want) pressedAt = -1
     pm += ((want ? 1 : 0) - pm) * (1 - Math.exp(-10 * dt))
     // Drip tail after the ladle empties during a steered pour.
     let finished = false
@@ -174,7 +181,8 @@ export function createPourMode(d: PourDeps) {
       drip += dt
       const times = [0.18, 0.4, 0.75, 1.2]
       if (dripped < 4 && drip > times[dripped] && lipValid) {
-        pool.emit(lip.x, lip.y, lip.z, 0, -0.05, 0, 1.2, true)
+        // Cosmetic drops. All water has already been charged to the ladle.
+        pool.emit(lip.x, lip.y, lip.z, 0, -0.05, 0, 0, true)
         dripped++
       }
       if (drip > 1.3) {
@@ -212,13 +220,14 @@ export function createPourMode(d: PourDeps) {
       fz = Math.cos(yaw)
     critStep(roll, clamp(-0.55 * (u.v * rx + w.v * rz), -0.3, 0.3), 12, dt)
     critStep(lean, clamp(0.4 * (u.v * fx + w.v * fz), -0.22, 0.22), 12, dt)
-    dampedStep(tilt, held && pm > 0.6 && s.loaded > 0 ? 1 : 0, 10, 0.7, dt)
+    const tipping = inside && held && pm > 0.6 && s.loaded > 0
+    dampedStep(tilt, tipping ? 1 : 0, 10, 0.7, dt)
     dampedStep(slosh, clamp(-(u.v * rx + w.v * rz) * 0.6, -0.3, 0.3), 14, 0.35, dt)
     // Emission at 90 Hz (30 Hz glugs at low flow), interpolated along the lip.
-    const Q = pm > 0.6 && s.loaded > 0 ? flowRate(clamp(tilt.x, 0, 1.2), s.loaded, c.dose) : 0
+    const Q = tipping ? flowRate(clamp(tilt.x, 0, 1.2), s.loaded, c.dose) : 0
     flow = Q
     if (Q > 0 && lipValid) {
-      const glug = Q < 70,
+      const glug = Q < 20,
         hz = glug ? 30 : 90
       emitAcc += dt * hz
       let n = 0
@@ -249,7 +258,7 @@ export function createPourMode(d: PourDeps) {
         if (s.loaded <= 0) {
           drip = 0
           dripped = 0
-          held = false
+          pressedAt = -1
           break
         }
       }
@@ -276,9 +285,9 @@ export function createPourMode(d: PourDeps) {
       lipValid = false
       return
     }
-    const { sx, sz } = dimensions(c)
+    const { sx, sz } = stoveLayout(c)
     // Target cup centre in world space, then into camera (grip parent) space.
-    const buzz = shake * 0.002 * Math.sin(handTime * 113) * (c.motion ? 1 : 0.3)
+    const buzz = shake * 0.002 * Math.sin(handTime * 113) * (c.motion ? c.fxShake : 0)
     // Aim the pouring lip (not the cup centre) at the target point.
     const lead = RIM_R * clamp(tilt.x) * 0.9
     target.set(sx + u.x + buzz - spillDir.x * lead, 1.1 + h.x + 0.04, sz + w.x - spillDir.z * lead)
@@ -342,7 +351,7 @@ export function createPourMode(d: PourDeps) {
    * the camera gets the rest. Returns the pixels left for the camera.
    */
   function look(mx: number, my: number, scale: number): [number, number] {
-    if (pm < 0.05) return [mx, my]
+    if (!inside || pressedAt < 0 || !c.ladleSteer || pm < 0.05) return [mx, my]
     const k = M_PER_PX * c.ladleSens * scale
     const du = mx * k,
       dv = -my * k
@@ -362,12 +371,12 @@ export function createPourMode(d: PourDeps) {
     return [cu / k, -cv / k]
   }
 
-  /** Draw stream parcels, ribbon midpoints, splash beads and the aim glow. */
+  /** Draw stream parcels, ribbon midpoints and splash beads. */
   function draw(
     add: (x: number, y: number, z: number, r: number, h: number, type: number, opacity: number) => void,
   ) {
     const ribbon = c.steamQuality >= 1
-    const r0 = 0.0035 + 0.0095 * Math.sqrt(Math.min(1, flow / 320))
+    const r0 = 0.0035 + 0.007 * Math.sqrt(Math.min(1, flow / 78))
     for (let i = 0; i < pool.n; i++) {
       if (!pool.flags[i]) continue
       const v = Math.hypot(pool.vx[i], pool.vy[i], pool.vz[i])
@@ -393,40 +402,44 @@ export function createPourMode(d: PourDeps) {
       if (splash.life[i] <= 0) continue
       add(splash.x[i], splash.y[i], splash.z[i], 0.005, 0.008, splash.hot[i] ? -6 : -1, splash.hot[i] ? 0.5 : 0.85)
     }
-    if (pm > 0.05) {
-      // Soft aim glow on the stones under the cup: warm over hot stones.
-      const { sx, sz } = dimensions(c)
-      const cell = s.grid.cellAt(sx + u.x, sz + w.x)
-      const T = cell >= 0 ? s.grid.cellTemp(cell, s.stones) : 0
-      const hotness = clamp((T - 110) / 220)
-      if (cell >= 0)
-        add(sx + u.x, s.grid.top[cell] + 0.012, sz + w.x, 0.07, 0.03, -3, pm * (0.08 + 0.22 * hotness))
-    }
   }
 
   return {
+    get aimX() { return s.grid.cx + u.x },
+    get aimZ() { return s.grid.cz + w.x },
+    get aimHeat() {
+      return inside ? clamp((s.stoneTempAt(this.aimX, this.aimZ) - 110) / 140) : 0
+    },
     step,
     pose,
     look,
     draw,
-    /** Hold LMB to tilt. Returns true when pour mode took the button. */
-    pour(down: boolean) {
-      if (down && pm < 0.5) return false
-      held = down
+    canSteer: wants,
+    press(time: number) {
+      if (!wants()) return false
+      pressedAt = time
       return true
+    },
+    /** A release can be a tap only if the press was never cancelled or steered. */
+    release(time: number) {
+      const tap = pressedAt >= 0 && time - pressedAt < HOLD_MS && !inside
+      pressedAt = -1
+      inside = false
+      return tap
     },
     /** Wheel adjusts hover height while pouring. */
     adjust(sign: number) {
-      if (pm < 0.5) return false
+      if (!inside || pressedAt < 0) return false
       hover = clamp(hover + sign * 0.03, 0.12, 0.45)
       return true
     },
     /** E / quick pour or leaving the stove ends any steered pour. */
     cancel() {
-      held = false
+      pressedAt = -1
+      inside = false
     },
     get active() {
-      return pm > 0.5
+      return inside
     },
     get blend() {
       return pm

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Sauna, defaults } from '../src/model.ts'
 import {
   critStep,
   dampedStep,
@@ -50,6 +51,42 @@ test('flowRate needs tilt, rises with tilt, full ladle spills sooner', () => {
     last = q
   }
   assert.ok(flowRate(0.35, 200, 200) > flowRate(0.35, 100, 200))
+})
+
+test('full tilt takes over three seconds at the default scoop size and conserves water', () => {
+  for (const hz of [20, 60, 144]) {
+    const s = new Sauna()
+    s.scoop(defaults)
+    let t = 0, sum = 0
+    while (s.loaded && t < 10) {
+      sum += s.pourFrom(flowRate(1, s.loaded, defaults.dose) / hz)
+      t += 1 / hz
+    }
+    assert.ok(t > 3 && t < 3.8, 'seconds: ' + t)
+    assert.ok(Math.abs(sum - defaults.dose) < 1e-8)
+  }
+})
+
+test('a partial pour only returns unused oil, local heat and wetness reset with the session', () => {
+  const c = { ...defaults }
+  const s = new Sauna()
+  s.start(c)
+  s.stones = 200
+  s.dose('juniper', 10)
+  s.scoop(c)
+  const g = s.grid
+  const cell = g.cellAt(g.cx, g.cz)
+  const before = s.stoneTempAt(g.cx, g.cz)
+  s.pourHit(HIT_STONE, cell, s.pourFrom(100))
+  s.unscoop()
+  assert.equal(s.water, 1900)
+  assert.equal(s.bucketMix.juniper, 9.5)
+  c.ladleSteer = false
+  s.step(1/60, c)
+  assert.ok(s.stoneTempAt(g.cx, g.cz) < before)
+  assert.ok(g.totalFilm > 0 && g.boilRate > 0)
+  s.start(c)
+  assert.ok(g.sleeping && g.totalFilm === 0 && g.deficit[cell] === 0)
 })
 
 test('splitLook gives inward motion to the ladle and outward past the edge to the camera', () => {
