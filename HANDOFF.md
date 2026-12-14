@@ -1,5 +1,16 @@
 # Handoff: implementing IDEAS.md
 
+## 2026-12-14 · Towel, fan, breathwork and thermal effects
+
+- In Explore, hold left mouse in open air to wave or R to spin. E still gives one wave. See `src/airStroke.ts`, `hands.ts`, `towel.ts` and `view.ts`.
+- Hold left mouse over stains. Sweeping boosts cleaning and the pad folds on contact. Rinse under the bucket tap with E. Hold H with a clean towel on land for about 2.3 seconds to dry wet skin. This reduces evaporative cooling without resetting cold shock.
+- N starts three rounds. Hold Space or left mouse, release on gold, tap the gold arc, optionally tap the contracting ring on mint for +75. Scoring and HUD use the same windows in `breathing.ts` and `main.ts`.
+- `impairment.ts` and `postfx.ts` drive plunge refraction, water beads, frost, heat shimmer and rebound. Eco uses CSS. See `style.css`, `guide.ts` and README for UI and controls.
+- Verified with 185 passing tests and a production build. Chromium smoke check covered held fan and towel, creek entry, QTE, drying and a seeded vomit stain. Local script and screenshots are in ignored `checks/`. Touch hardware was not tested.
+- Future mop and dirt are pending. Reuse `ScrubStroke` with a different pad in `src/scrub.ts`. Stain maps currently store blood, vomit, wetness and one surface height per texel in `stainfield.ts` and `surface.frag`. Plan extra storage for another material.
+
+
+
 Branch: `feature/sauna-ideas` (based on `feature/sauna-outdoors`, which holds the design spec commit `5bbc2f9`).
 Spec: `IDEAS.md`. Its top section "Implementation status" says what shipped; the rest is the full design, kept as the reference for the remaining work.
 

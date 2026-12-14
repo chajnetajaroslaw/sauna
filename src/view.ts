@@ -457,6 +457,8 @@ export function createView(
     peeLmb = false,
     peeRmb = false,
     rmbWipe = false,
+    breathLmb = false,
+    waving = false,
     cleaning = false,
     extLmb = false,
     penMode: 'finger' | 'palm' = 'finger'
@@ -477,6 +479,10 @@ export function createView(
       }
     }
     if (e.button === 0) {
+      if (breathLmb) breathing.pressUp()
+      breathLmb = false
+      if (waving) hands.holdAir('wave', false)
+      waving = false
       cleaning = false
       if (extLmb) {
         extLmb = false
@@ -506,6 +512,10 @@ export function createView(
     lookAvg = 0
     spikes = 0
     if (document.pointerLockElement === canvas) drag = false
+    else {
+      cleaning = waving = false
+      hands.cancelAir()
+    }
   })
   document.addEventListener('mousemove', (e) => {
     if (document.pointerLockElement !== canvas) return
@@ -557,6 +567,12 @@ export function createView(
     finishDrawing()
   }
   canvas.onpointerdown = (e) => {
+    if (e.button === 0 && hands.active && breathing.active) {
+      breathLmb = true
+      if (!document.pointerLockElement) canvas.setPointerCapture(e.pointerId)
+      if (!s.paused) breathing.pressDown()
+      return
+    }
     if (e.button === 0) cancelledLadle = false
     if (hands.active && pee.unzipped) {
       if (e.button === 2) {
@@ -760,6 +776,8 @@ export function createView(
     if (hands.active && hands.canClean(cleanDir)) {
       // Scrub or rinse a stain for as long as LMB is held.
       cleaning = true
+      sound.start()
+      pointer = e.pointerType === 'mouse' ? { x: e.clientX, y: e.clientY } : undefined
       drag = true
       px = e.clientX
       py = e.clientY
@@ -769,6 +787,8 @@ export function createView(
       return
     }
     drawing = pen(e.clientX, e.clientY)
+    waving = !drawing && hands.holdAir('wave', true)
+    if (waving) sound.start()
     drag = true
     px = e.clientX
     py = e.clientY
@@ -818,6 +838,7 @@ export function createView(
     look(-x * sens, -y * sens)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 0 && breathLmb) return
     if (e.button === 0 && cancelledLadle) return
     if (e.button === 0 && chopLmb) {
       chopLmb = false
@@ -884,6 +905,11 @@ export function createView(
       hands.setExtinguishing(false)
       return
     }
+    if (waving) {
+      waving = false
+      hands.holdAir('wave', false)
+      return
+    }
     if (cleaning) {
       cleaning = false
       return
@@ -922,7 +948,9 @@ export function createView(
     hands.pourMode.cancel()
     drag = false
     zoomRmb = false
-    cleaning = false
+    if (breathLmb) breathing.pressUp()
+    breathLmb = cleaning = waving = false
+    hands.cancelAir()
     endRmbWipe()
     if (smokeLmb) {
       smokeLmb = false
@@ -961,11 +989,15 @@ export function createView(
     { passive: false },
   )
   window.onblur = () => {
+    breathing.stop()
+    hands.holdDry(false)
     hands.cancelPlacement()
     hands.chop.cancel()
     drag = false
     zoomRmb = false
-    cleaning = false
+    if (breathLmb) breathing.pressUp()
+    breathLmb = cleaning = waving = false
+    hands.cancelAir()
     endRmbWipe()
     keys.clear()
     smokeLmb = false
@@ -1197,6 +1229,7 @@ export function createView(
         (c.motion
           ? (s.swimming || s.bathing ? 0.033 : 0.004) * Math.sin(s.time * 1.94)
           : 0)
+      if (c.motion) p.y += 0.026 * breathing.camBreath
       if (s.shiver > 0.24 && c.motion && !s.paused)
         p.y += Math.sin(s.time * 36) * 0.012 * (s.shiver - 0.2) * c.fxShake
       // Subtle breathing focus, drinking head tilt, cough shake & gentle alcohol sway.
@@ -1305,7 +1338,7 @@ export function createView(
         baseFov *
           zoomFactor *
           drunkFov *
-          (1 - (c.motion ? 0.026 * st.inhalePose : 0)),
+          (1 - (c.motion ? 0.026 * st.inhalePose + 0.036 * breathing.camBreath : 0)),
         0.32,
         1.55,
       )
@@ -1395,8 +1428,18 @@ export function createView(
         sick.relieveByPuke(simDt, vres.heaveStarted, vres.heaving, s)
       }
       if (vres.stains.length) {
-        for (const st of vres.stains)
+        const { w, rear, seats } = dimensions(c)
+        for (const st of vres.stains) {
+          // Wall runoff settles on the nearest horizontal wood, where the
+          // height-masked stain texture can actually be seen and cleaned.
+          if (st.indoors) {
+            st.x = clamp(st.x, -w + 0.16, w - 0.16)
+            st.z = clamp(st.z, rear + 0.16, 1.84)
+            st.y = seats.find(seat => Math.abs(seat.x - st.x) < 0.34 &&
+              Math.abs(seat.z - st.z) < 0.34)?.height ?? 0.03
+          }
           stainMap.field.paint('vomit', st.indoors ? 'indoor' : 'yard', st.x, st.z, st.radius, 0.85, st.y)
+        }
         s.indoorStain = stainMap.field.total('indoor', 'vomit')
       }
       if (vres.splat && s.time - lastSplat > 0.1) {
@@ -1431,8 +1474,10 @@ export function createView(
       fire.flush()
       const fireHotspots = c.fireSpread ? fire.field.hotspots(c, 16) : []
       // Breathing QTE minigame step & physiological payoffs.
+      if (breathing.active && (!c.breathingGame || s.diving || s.incapacitated)) breathing.stop()
       if (breathing.active) {
         const bev = breathing.step(simDt)
+        if (bev.cue && !bev.chime) sound.tone(880, 0.12, 0.027, 0, false, 0.012, 932)
         if (bev.chime) sound.breathChime(bev.chime.hz, bev.chime.perfect, bev.chime.streak)
         if (bev.exhaleStarted) {
           sound.cigExhale(0.65)
@@ -1470,7 +1515,7 @@ export function createView(
             ? dir
             : lookRay(pointer.x, pointer.y)
         hands.clean(d, simDt)
-      }
+      } else hands.endClean()
       if (lastPee.relieved) sound.peeRelief()
       if (lastPee.autoZipped) {
         peeLmb = false
@@ -1865,6 +1910,9 @@ export function createView(
             : !s.outdoors && (s.bodyHeat > 0.65 || s.air > 72)
               ? 'heat'
               : 'zen')
+      hands.cancelAir()
+      hands.holdDry(false)
+      cleaning = false
       breathing.start(mode, 3)
       sound.breathChime(329.63, false, 1)
       return true
@@ -1873,7 +1921,7 @@ export function createView(
       breathing.stop()
     },
     breathDown() {
-      breathing.pressDown()
+      if (!s.paused) breathing.pressDown()
     },
     breathUp() {
       breathing.pressUp()

@@ -1222,7 +1222,8 @@ function contents(kind: string): [string, string] {
             ['Smoke ring / flick ash', 'R or O / F'],
             ['Snap cigarette far', 'Hold Q'],
             ['Toss or return', 'Q'],
-            ['Close firebox / spin towel', 'R'],
+            ['Close firebox / spin towel or fan', 'R'],
+            ['Dry off with a clean towel', 'Hold H'],
             ['Kneel in Explore', 'C'],
             ['Draw on misted glass', 'Hold & drag'],
             ['Wipe window', 'E or towel'],
@@ -2299,6 +2300,7 @@ document.addEventListener('keydown', (e) => {
         'Space',
         'KeyQ',
         'KeyR',
+        'KeyH',
         'KeyO',
         'KeyF',
         'KeyG',
@@ -2340,11 +2342,12 @@ document.addEventListener('keydown', (e) => {
         } else view.hands.use(e.code)
       }
       if (e.code === 'KeyC') view.kneel()
+      if (e.code === 'KeyH') view.hands.holdDry(true)
       if (e.code === 'KeyR') {
         if (view.hands.altLabel() === 'Spill beer') {
           spillKeyDown = true
           view.hands.beerSpill(true)
-        } else view.hands.alternate()
+        } else if (!view.hands.holdAir('spin', true)) view.hands.alternate()
       }
       if (e.code === 'KeyO') view.hands.smokeRing()
       if (e.code === 'KeyG') view.hands.beginPlacement()
@@ -2417,6 +2420,8 @@ document.addEventListener('keydown', (e) => {
 })
 document.addEventListener('keyup', (e) => {
   view.keys.delete(e.code)
+  if (e.code === 'KeyH') view.hands.holdDry(false)
+  if (e.code === 'KeyR') view.hands.holdAir('spin', false)
   if (e.code === 'Space' && view.breathState().active) {
     view.breathUp()
     return
@@ -2446,6 +2451,7 @@ document.addEventListener('keyup', (e) => {
   }
 })
 /** Per-frame body bookkeeping: events → sounds, toasts, XP and stats. */
+let impactAt = -10
 function bodyFrame(dt: number) {
   bodyHud.tick(dt, s, c)
   if (!s.paused && c.progression && c.bodyModel) {
@@ -2456,6 +2462,7 @@ function bodyFrame(dt: number) {
     saveProgress()
   }
   for (const ev of s.events.splice(0)) {
+    if (ev.kind === 'shock') impactAt = s.time
     if (ev.kind === 'wave') bodyHud.wave(ev.value, c)
     else if (ev.kind === 'slip') bodyHud.toast('Slipped on the wet floor', 'warn')
     else if (ev.kind === 'iceDip' && c.progression) {
@@ -2554,6 +2561,20 @@ view.run(
             ? 'Stand'
             : 'Kneel',
       )
+      $('dryBtn').hidden = view.hands.holding !== 'towel' || s.swimming || s.bathing || !s.wetSkin
+      if (!$('dryBtn').hidden) {
+        $('dryBtn').classList.toggle('drying', view.hands.drying)
+        set('dryLabel', view.hands.towelSoil > 0 ? 'Rinse towel first' :
+          (view.hands.drying ? 'Drying' : 'Hold to dry') + ' · ' + Math.ceil(100 * s.wetSkin) + '% wet')
+      }
+      const scrub = view.hands.scrubProgress
+      const scrubHud = $('scrubHud')
+      scrubHud.hidden = scrub <= 0
+      if (scrub > 0) {
+        scrubHud.classList.toggle('clean', scrub >= 1)
+        scrubHud.style.setProperty('--clean', (scrub * 100).toFixed(1) + '%')
+        scrubHud.children[0].textContent = scrub >= 1 ? '✓ Spot clean' : 'Scrub · ' + Math.floor(scrub * 100) + '%'
+      }
       const alt = view.hands.altLabel()
       // R is busy with rings / spilling in the tub, so offer a dedicated way out.
       $('exitTubBtn').hidden = !(
@@ -2561,7 +2582,7 @@ view.run(
         (view.hands.holding === 'cigarette' || alt === 'Spill beer')
       )
       $('alternate').hidden = !alt
-      set('altText', alt)
+      set('altText', alt.startsWith('Spin ') ? alt + ' · hold' : alt)
       const prep = view.hands.prep
       const gauge = view.hands.chop.gauge()
       $('swing').hidden = !gauge.show && !prep
@@ -2825,19 +2846,32 @@ view.run(
       if (br.active) {
         bHud.dataset.phase = br.phase
         bHud.dataset.grade = br.gradeAge < 1.05 ? br.lastGrade : ''
-        const rPx = 22 + br.ring * 42
+        bHud.classList.toggle('onCue', br.inZone && !br.bonusCaught)
+        const rPx = 25 + br.ring * 39
+        const twist = c.motion ? br.ring * 32 : 0
+        $('breathBloom').setAttribute('transform', `translate(72 72) rotate(${twist}) scale(${rPx / 54})`)
+        set('breathScore', br.score + ' pts')
+        const step = br.phase === 'inhale' ? 0 : br.phase === 'hold' ? 1 : 2
+        const fraction = br.phase === 'done' ? 1 : (step + br.progress) / 3
+        const bars = bHud.querySelectorAll<HTMLElement>('.breathSteps i')
+        bars.forEach((bar, i) => bar.style.setProperty('--fill', 100 * clamp(br.round - 1 - i + fraction) + '%'))
         $('breathRing').setAttribute('r', rPx.toFixed(1))
         const [sLo, sHi] = br.sweet
-        const sR = 22 + ((sLo + sHi) * 0.5) * 42
-        const sW = Math.max(5, (sHi - sLo) * 42)
+        const sR = 25 + ((sLo + sHi) * 0.5) * 39
+        const sW = (sHi - sLo) * 39
         const sweetEl = $('breathSweet')
         sweetEl.setAttribute('r', sR.toFixed(1))
         sweetEl.setAttribute('stroke-width', sW.toFixed(1))
-        sweetEl.style.opacity = br.phase === 'inhale' ? '0.9' : '0.18'
+        sweetEl.style.opacity = br.phase === 'inhale' || (br.phase === 'exhale' && !br.bonusCaught) ? '1' : '0'
         // Orbiting QTE spark & golden target arc during HOLD phase
         const sparkEl = $('breathSpark')
         const gateEl = $('breathGate')
+        const trail = $('breathTrail')
+        trail.style.opacity = br.phase === 'hold' ? '1' : '0'
         if (br.phase === 'hold') {
+          gateEl.setAttribute('stroke-dasharray', (sHi - sLo) + ' 1')
+          gateEl.setAttribute('stroke-dashoffset', String(-sLo))
+          trail.setAttribute('stroke-dasharray', br.progress + ' 1')
           const ang = -Math.PI / 2 + br.progress * Math.PI * 2
           sparkEl.setAttribute('cx', (72 + Math.cos(ang) * 58).toFixed(1))
           sparkEl.setAttribute('cy', (72 + Math.sin(ang) * 58).toFixed(1))
@@ -2941,13 +2975,16 @@ view.run(
     )
     // One impairment pipeline (IDEAS.md A4): post-process on top of the frame,
     // or the original CSS filter + veil path at Eco quality.
-    const ch = c.bodyModel || s.impair > 0
+    const ch = c.bodyModel || s.impair > 0 || s.cold > 0
       ? impairmentChannels(
           {
             impair: s.impair,
             t: s.time,
             heatOver: s.heatOver,
-            skin: c.bodyModel ? s.body.skin : 33,
+            skin: c.bodyModel ? s.body.skin : 25 - s.cold * 18,
+            wet: s.wetSkin,
+            glow: c.bodyModel ? s.body.glow * c.glow : 0,
+            impactAge: s.time >= impactAt ? s.time - impactAt : undefined,
             shock: s.body.shock * (c.bodyModel ? 1 : 0),
             flash: bodyHud.flash,
           },
@@ -2972,10 +3009,7 @@ view.run(
           : cssOn
             ? css.filter
             : ''
-    const chill = c.bodyModel
-      ? Math.max(0, Math.min(1, (20 - s.body.skin) / 18)) * c.fxTint
-      : s.cold
-    $('frost').style.opacity = String(Math.max(0, (chill - 0.25) * 1.22))
+    $('frost').style.opacity = String(usePost || dark ? 0 : ch.thermal.frost)
     $('veil').style.opacity = String(
       Math.max(
         stress,
@@ -3067,6 +3101,7 @@ view.run(
 
 const walkUI = document.createElement('div')
 walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WASD · Move</span><span id="look">Drag · Look</span><button id="radarBtn" title="Toggle Radar / Sense mode (T)">Radar · T</button><button id="breathBtn" title="Breathing QTE minigame (N)">Breathe · N</button><button id="walkMusic" title="Music & YouTube (M)">${icon(Music2, 15)}Music · M</button>${btn('unstuck', icon(LifeBuoy, 15) + 'Unstuck · U', '', 'Unstuck (U)')}<button id="kneel"><b id="stance">Kneel</b> · C</button><button id="leave">Exit ${icon(X, 15)}</button></div>
+<div id="scrubHud" hidden><span></span><i></i></div>
 <div id="radarLayer" hidden></div>
 <div id="swing" hidden><i></i></div>
 <div id="doorHoldHud" hidden><div class="smokeTrack"><div id="doorHoldFill"></div></div><span>Hold E · Keep door open</span></div>
@@ -3075,10 +3110,34 @@ walkUI.innerHTML = `<div class="aim"></div><div class="walkguide glass"><span>WA
 <div id="peeHud" hidden><div class="peeTrack"><div id="peeFill"></div></div><span id="peeHint"></span></div>
 <div id="vomitHud" hidden><div class="vomitTrack"><div id="vomitFill"></div></div><span id="vomitHint"></span></div>
 <div id="extHud" hidden><div class="extTrack"><div id="extFill"></div></div><span id="extHint"></span></div>
-<div id="breathHud" class="glass" hidden><div class="breathVisual"><svg viewBox="0 0 144 144" width="144" height="144"><circle class="bTrack" cx="72" cy="72" r="58"/><circle id="breathSweet" class="bSweet" cx="72" cy="72" r="52" stroke-width="8"/><circle id="breathGate" class="bGate" cx="72" cy="72" r="58" stroke-dasharray="78 286" stroke-dashoffset="-235"/><circle id="breathRing" class="bRing" cx="72" cy="72" r="24"/><circle id="breathSpark" class="bSpark" cx="72" cy="14" r="6"/></svg><div class="breathCenter"><b id="breathPhaseLabel">INHALE</b><small id="breathRound">1/3</small></div><div id="breathGrade" hidden></div></div><div class="breathText"><strong id="breathPrompt">Hold SPACE</strong><span id="breathCoach"></span></div></div>
+<div id="breathHud" class="glass" hidden>
+  <div class="breathVisual">
+    <svg viewBox="0 0 144 144" aria-hidden="true">
+      <circle class="bTrack" cx="72" cy="72" r="58"/>
+      <g id="breathBloom">${Array.from({ length: 10 }, (_, i) =>
+        `<ellipse cx="0" cy="-23" rx="14" ry="31" transform="rotate(${i * 36})"/>`).join('')}</g>
+      <circle id="breathSweet" class="bSweet" cx="72" cy="72"/>
+      <circle id="breathRing" class="bRing" cx="72" cy="72"/>
+      <g transform="rotate(-90 72 72)">
+        <circle id="breathTrail" cx="72" cy="72" r="58" pathLength="1"/>
+        <circle id="breathGate" class="bGate" cx="72" cy="72" r="58" pathLength="1"/>
+      </g>
+      <circle id="breathSpark" class="bSpark" r="5"/>
+    </svg>
+    <div class="breathCenter"><b id="breathPhaseLabel"></b><small id="breathRound"></small></div>
+    <div id="breathGrade" hidden></div>
+  </div>
+  <div class="breathText">
+    <div class="breathStats"><span id="breathCoach"></span><b id="breathScore"></b></div>
+    <strong id="breathPrompt"></strong>
+    <div class="breathSteps"><i></i><i></i><i></i></div>
+    <small>Space / click &nbsp; · &nbsp; N to exit</small>
+  </div>
+</div>
 <div id="pourHud" class="glass" hidden><div class="pourMeters"><div class="pourMeter"><div class="pourLabel"><span>Ladle</span><b id="pourWater"></b></div><div class="pourTrack"><div id="pourWaterFill"></div></div></div><div class="pourMeter"><div class="pourLabel"><span>Height · Speed</span><b id="pourRate"></b></div><div class="pourTrack"><div id="pourHeightFill"></div></div></div></div><span id="pourHint"></span></div>
 <div class="walkButtons"><button id="use" class="glass"><kbd>E</kbd><b id="hint">Look at an object</b></button>
 <button id="exhaleBtn" class="glass" hidden><kbd>RMB</kbd><span>Exhale</span></button>
+<button id="dryBtn" class="glass" hidden><kbd>H</kbd><span id="dryLabel"></span></button>
 <button id="alternate" class="glass" hidden><kbd>R</kbd><span id="altText"></span></button>
 <button id="exitTubBtn" class="glass" hidden><kbd>C</kbd><span>Step out of tub</span></button>
 <button id="ashBtn" class="glass" hidden><kbd id="ashKey">F</kbd><span id="ashLabel">Flick ash</span></button>
@@ -3170,6 +3229,7 @@ $('breathBtn').onclick = () => {
   else view.startBreathing()
 }
 $('breathHud').onpointerdown = (e) => {
+  $('breathHud').setPointerCapture(e.pointerId)
   e.stopPropagation()
   sound.start()
   view.breathDown()
@@ -3186,22 +3246,43 @@ $('guideHud').addEventListener('click', (e) => {
   toast('Procedure guide: ' + ['Off', 'Subtle', 'Full'][next])
 })
 $('kneel').onclick = () => view.kneel()
-$('alternate').onpointerdown = () => {
+$('dryBtn').onpointerdown = (e) => {
+  $('dryBtn').setPointerCapture(e.pointerId)
+  sound.start()
+  view.hands.holdDry(true)
+}
+$('dryBtn').onpointerup = $('dryBtn').onpointercancel = () => view.hands.holdDry(false)
+let spinButton = false, waveButton = false
+$('alternate').onpointerdown = (e) => {
+  spinButton = view.hands.holdAir('spin', true)
+  if (spinButton) {
+    sound.start()
+    $('alternate').setPointerCapture(e.pointerId)
+    return
+  }
   if (view.hands.altLabel() !== 'Spill beer') return
   sound.start()
   spillKeyDown = true
   view.hands.beerSpill(true)
 }
 $('alternate').onpointerup = $('alternate').onpointercancel = () => {
+  if (spinButton) view.hands.holdAir('spin', false)
   if (!spillKeyDown) return
   spillKeyDown = false
   view.hands.beerSpill(false)
 }
-$('alternate').onclick = () => {
+$('alternate').onclick = (e) => {
+  if (spinButton && e.detail) return
   if (view.hands.altLabel() !== 'Spill beer') view.hands.alternate()
 }
 $('exitTubBtn').onclick = () => view.hands.leaveTub()
-$('use').onpointerdown = () => {
+$('use').onpointerdown = (e) => {
+  waveButton = view.hands.holdAir('wave', true)
+  if (waveButton) {
+    sound.start()
+    $('use').setPointerCapture(e.pointerId)
+    return
+  }
   if (view.hands.aimingClosedDoor()) {
     sound.start()
     startDoorHold()
@@ -3220,6 +3301,7 @@ $('use').onpointerdown = () => {
   }
 }
 $('use').onpointerup = $('use').onpointercancel = () => {
+  if (waveButton) view.hands.holdAir('wave', false)
   if (doorHoldDown) {
     releaseDoorHold()
     return
@@ -3232,7 +3314,8 @@ $('use').onpointerup = $('use').onpointercancel = () => {
   }
   view.hands.smokeInhale(false)
 }
-$('use').onclick = () => {
+$('use').onclick = (e) => {
+  if (waveButton && e.detail) return
   if (doorHoldConsumed) {
     doorHoldConsumed = false
     return

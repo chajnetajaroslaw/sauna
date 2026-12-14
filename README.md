@@ -30,7 +30,7 @@ Press **E** to explore. At the cabin door, **E** passes through and **Q** opens 
 2. **Q** returns the axe. Aim at loose wood and press **E** per piece. Carry up to four logs. At the indoor rack **R** stores the armful and **E** takes one piece.
 3. At either stove, **E** opens the firebox. Click once per log in quick succession to queue loading. With empty hands, use **E** inside the loaded firebox to strike a match. **R** closes the hatch. The sauna holds five pieces and the outdoor tub holds three.
 4. Wade into the creek to swim. **E** dives and resurfaces. Aim at the wooden tub to enter and use **E** to step out. The nearby table holds a drink and cigarettes. Use **E** to take one, aim away and interact again to use it.
-5. The long bench has rolled towels, a hand fan, a whisk and a hat. Take a towel and use **E** in open air to wave, **R** to spin, or **E** over a bench to lay it out. Sit with **E**, or use **R** to lift the towel. Blue seats on the floor plan are the lower tier.
+5. The long bench has rolled towels, a hand fan, a whisk and a hat. With a towel or fan in open air, hold **left mouse** to wave or **R** to spin. Tap **E** for a single wave. Aim at a bench and press **E** to lay out a towel. Sit with **E**, or use **R** to lift the towel. Blue seats on the floor plan are the lower tier.
 6. Build steam with successive hot pours. Fans and towels mix the ceiling layer down. Get near the misted window, hold the mouse button and move to draw, or drag on touch. A towel makes a wider stroke. **E** wipes an arc. Cleared patches slowly mist over again.
 
 ## Cook on either stove
@@ -62,7 +62,9 @@ Press **E** to explore. At the cabin door, **E** passes through and **Q** opens 
 | F / R | Add a log / refill | R for the contextual action |
 | U | Unstuck · return to clear floor | Same |
 | P / V | Pause simulation / reset view | Same |
-| C / H | Next seat / hide interface | C to kneel or stand |
+| C / H | Next seat / hide interface | C to kneel or stand. Hold H with a clean towel to dry off after leaving the water |
+| N | | Start or end breathwork. Hold Space or left mouse, release on gold, tap when the spark hits gold, then optionally tap on mint for +75 |
+| T | | Highlight stains. Hold left mouse over a stain with the towel and sweep side to side. Press E at the tap above the bucket to rinse the towel |
 | X / Escape | Close a panel with Escape | Leave Explore |
 | Shift | Walk faster | Walk faster |
 

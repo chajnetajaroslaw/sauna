@@ -32,6 +32,9 @@ vec3 stainTint(vec4 st,vec3 base,float f){
  float v=smoothstep(.05,.5,st.g),b=smoothstep(.05,.5,st.r);
  vec3 sick=mix(vec3(.60,.55,.31),vec3(.76,.66,.30),f)*(.8+.3*st.b);
  vec3 blood=mix(vec3(.28,.015,.015),vec3(.46,.03,.025),f);
+ // Freshly wiped fibres catch a cool glint before the water evaporates.
+ float damp=st.b*(1.-max(v,b));
+ base=mix(base,base*.69+vec3(.06,.095,.105)*smoothstep(.35,.8,f),damp);
  base=mix(base,sick,v*.88);
  base=mix(base,blood,b*.9);
  if(scanFX.x>.01){
@@ -342,7 +345,7 @@ vec3 shade(){
     if(k==32)base=mix(snow,vec3(.39,.65,.76),.44);
     if(k==23){
       vec4 sy=texture2D(stainsYard,trUv);
-      if(sy.r+sy.g>.01)base=stainTint(sy,base,f);
+      if(sy.r+sy.g+sy.b>.01)base=stainTint(sy,base,f);
     }
     float ao=smoothstep(-.2,.9,max(abs(P.x)-W,max(R-P.z,P.z-2.)));
     ao*=smoothstep(.88,1.44,length(u-site.yz));
@@ -703,7 +706,7 @@ vec3 shade(){
      if(su.x>0.&&su.x<1.&&su.y>0.&&su.y<1.){
        if(n.y>.6){
          vec4 sr=texture2D(stainsRoom,su);
-         if(sr.r+sr.g>.01&&abs(P.y-sr.a*1.275)<.11){
+         if(sr.r+sr.g+sr.b>.01&&abs(P.y-sr.a*1.275)<.11){
            wood=stainTint(sr,wood,.5+.5*gr);
            if(scanFX.x>.01){
              float sp=.75+.25*sin(T*6.5);

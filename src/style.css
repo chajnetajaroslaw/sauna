@@ -1461,14 +1461,10 @@ iframe {
   pointer-events: none;
   opacity: 0;
   background:
-    radial-gradient(
-      ellipse at center,
-      transparent 36%,
-      #9ee3ff40 65%,
-      #e0f9ffbe 95%
-    ),
-    repeating-conic-gradient(from 13deg, #b6eef730 0deg, transparent 2deg 7deg);
-  mask-image: radial-gradient(ellipse at center, transparent 42%, black 78%);
+    radial-gradient(ellipse at 9% 0%, #d7faff9c, transparent 30%),
+    radial-gradient(ellipse at 87% 100%, #cff7ff80, transparent 35%),
+    radial-gradient(ellipse at center, transparent 41%, #75c9eb52 74%, #def9ffbd);
+  mask-image: radial-gradient(ellipse at center, transparent 32%, black 80%);
 }
 #result {
   position: fixed;
@@ -3570,7 +3566,9 @@ details.group[hidden] {
   backdrop-filter: blur(16px);
   cursor: pointer;
   user-select: none;
-  max-width: min(440px, 92vw);
+  width: min(422px, 94vw);
+  touch-action: none;
+  transition: background .2s, border-color .2s;
 }
 #breathHud[hidden] {
   display: none;
@@ -3584,8 +3582,8 @@ details.group[hidden] {
 }
 .breathVisual {
   position: relative;
-  width: 112px;
-  height: 112px;
+  width: clamp(98px, 27vw, 134px);
+  height: clamp(98px, 27vw, 134px);
   flex-shrink: 0;
 }
 .breathVisual svg {
@@ -3600,16 +3598,14 @@ details.group[hidden] {
 }
 .bSweet {
   fill: none;
-  stroke: #ffd26688;
-  transition: opacity 0.2s;
+  stroke: #ffd266aa;
 }
 .bGate {
   fill: none;
   stroke: #ffcf54;
   stroke-width: 7;
-  stroke-linecap: round;
+  stroke-linecap: butt;
   filter: drop-shadow(0 0 6px #ffcf54cc);
-  transition: opacity 0.16s;
 }
 .bRing {
   fill: #70d6ff1c;
@@ -3620,6 +3616,7 @@ details.group[hidden] {
 #breathHud[data-phase='hold'] .bRing {
   fill: #ffd47022;
   stroke: #ffe08a;
+  stroke-opacity: .18;
   filter: drop-shadow(0 0 10px #ffd470aa);
 }
 #breathHud[data-phase='exhale'] .bRing {
@@ -3630,7 +3627,6 @@ details.group[hidden] {
 .bSpark {
   fill: #fff7d4;
   filter: drop-shadow(0 0 8px #ffcf54);
-  transition: opacity 0.12s;
 }
 .breathCenter {
   position: absolute;
@@ -3684,11 +3680,15 @@ details.group[hidden] {
 .breathText {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 9px;
+  flex: 1;
   min-width: 0;
 }
 #breathPrompt {
-  font-size: 12.5px;
+  font-size: 15px;
+  min-height: 2.5em;
+  display: flex;
+  align-items: center;
   color: #fff7ec;
   line-height: 1.25;
 }
@@ -3697,6 +3697,71 @@ details.group[hidden] {
   color: #c5d9e8c8;
   line-height: 1.35;
 }
+#breathBloom {
+  fill: #80dcff0c;
+  stroke: #b6eaff4d;
+  stroke-width: .8;
+}
+#breathTrail { fill: none; stroke: #fff3c7b5; stroke-width: 2; }
+#breathHud[data-phase='exhale'] .bSweet { stroke: #63ffbf66; }
+#breathHud.onCue { background: #31291aef; border-color: #ffda7c; }
+#breathHud.onCue[data-phase='exhale'] { background: #11392fee; border-color: #95ffd7; }
+#breathHud.onCue .bSpark { fill: white; r: 7px; }
+#breathHud.onCue .bRing { stroke: white; }
+#breathHud.onCue #breathPrompt { color: #ffda7c; }
+#breathHud.onCue[data-phase='exhale'] #breathPrompt { color: #95ffd7; }
+.breathStats, .breathSteps { display: flex; justify-content: space-between; gap: 5px; }
+.breathStats { color: #ffdb8d; font-size: 12px; }
+.breathText small { font-size: 10px; color: #cedae3bd; }
+.breathSteps i { flex: 1; height: 4px; border-radius: 6px;
+  background: linear-gradient(90deg, #90ebcf var(--fill), #ffffff23 var(--fill)); }
+/* Keep the timing cues clear of the normal action strip on small screens. */
+.explore:has(#breathHud:not([hidden])) .walkButtons,
+.explore:has(#breathHud:not([hidden])) #guideHud:not(.urgent) { visibility: hidden; }
+@media (min-width: 681px) {
+  .explore .stats { left: 0; transform: none; top: 0; height: 41px; }
+  .explore header { top: 16px; }
+  .explore .walkguide { top: 16px; }
+}
+@media (min-width: 681px) and (max-width: 1050px) {
+  .explore .walkguide { gap: 4px; padding: 5px; }
+  .explore .walkguide button { padding: 6px; font-size: 11px; }
+  .explore .stats button { padding: 5px; }
+}
+@media (max-width: 680px) {
+  .explore .walkguide { gap: 3px; max-width: calc(100vw - 16px); overflow-x: auto; }
+  .explore .walkguide button { white-space: nowrap; flex-shrink: 0; }
+  .explore .walkButtons { bottom: 76px; gap: 5px; }
+  #breathHud { padding: 10px; gap: 10px; bottom: 85px; }
+  #breathPrompt { font-size: 13px; }
+  .breathCenter b { font-size: 10px; }
+}
+#dryBtn, #alternate, #use { touch-action: none; }
+#dryBtn.drying { color: #b6f7ee; border-color: #89dec9; }
+#scrubHud {
+  position: fixed;
+  pointer-events: none;
+  z-index: 6;
+  left: 50%;
+  top: calc(50% + 24px);
+  transform: translateX(-50%);
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: #0e1a20ce;
+  color: #ddf5fc;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+#scrubHud i {
+  display: block;
+  width: 100px;
+  height: 3px;
+  margin-top: 5px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, currentColor var(--clean), #ffffff20 var(--clean));
+}
+#scrubHud.clean { color: #87ffc8; }
 #radarBtn.on {
   background: #3bd3e833;
   border-color: #6ce8f888;

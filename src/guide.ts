@@ -1,7 +1,7 @@
 // Context-aware sauna procedure guide & exit-timing advisor (pure, no DOM/Babylon).
 // Playful, clear, and genuinely educative — supports toggleable helper levels:
 //   0 = Off, 1 = Subtle live pill + exit badge, 2 = Full step-by-step checklist + sauna science tips.
-import { clamp, type Config, type Sauna } from './model.ts'
+import { clamp, sky, type Config, type Sauna } from './model.ts'
 import { scenarios } from './scenarios.ts'
 
 export type ExitLevel =
@@ -309,7 +309,7 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
       ? 'Scrub cabin stains (hold LMB)'
       : 'Grab a towel to clean cabin stains'
     const subtext = hasTool
-      ? 'Press T for Radar mode to glow hidden smears! Rinse dirty towel under the tap.'
+      ? 'Sweep across the stain to clean faster. Press T to find leftover spots.'
       : 'Indoor messes keep the cabin smelling bad until scrubbed with a towel or rinsed.'
     steps.unshift({
       id: 'em-clean',
@@ -333,7 +333,7 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
     }
   }
 
-  if (inp.towelSoil > 0.4 && inp.holding === 'towel' && !s.outdoors) {
+  if (inp.towelSoil > 0 && inp.holding === 'towel' && !s.outdoors) {
     return {
       level,
       exit,
@@ -352,11 +352,22 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
       level,
       exit,
       headline: 'Cold shock! Press N to steady your breath',
-      subtext: 'Nailing rhythmic QTE breaths melts cold shock fast and boosts your post-plunge glow.',
+      subtext: 'Release on the gold ring, tap the spark on gold, then catch the mint ring for bonus points.',
       key: 'N',
       urgent: false,
       steps,
       tip: 'Cold shock peaks in the first 30 seconds — controlled exhales calm the gasp reflex!',
+    }
+  }
+
+  if (s.wetSkin > 0.05 && !s.swimming && !s.bathing && !s.diving && c.towels &&
+      !inp.breathingActive && inp.holding === 'towel' && !inp.towelSoil) {
+    const rain = s.outdoors && sky(c).weather === 3
+    return {
+      level, exit, steps, tip, urgent: false,
+      headline: rain ? 'Get out of the rain' : 'Hold H to towel off',
+      subtext: 'Dry your skin to slow cooling after a dip. You can stop and resume at any time.',
+      key: rain ? undefined : 'H',
     }
   }
 

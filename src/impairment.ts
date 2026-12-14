@@ -27,6 +27,16 @@ export type ScreenChannels = {
   tint: [number, number, number, number]
   saturation: number
   brightness: number
+  thermal: {
+    frost: number
+    gasp: number
+    heat: number
+    glow: number
+    time: number
+    motion: number
+    impact: number
+    droplets: number
+  }
 }
 
 export const soberChannels = (): ScreenChannels => ({
@@ -38,6 +48,7 @@ export const soberChannels = (): ScreenChannels => ({
   tint: [0, 0, 0, 0],
   saturation: 1,
   brightness: 1,
+  thermal: { frost: 0, gasp: 0, heat: 0, glow: 0, time: 0, motion: 0, impact: 0, droplets: 0 },
 })
 
 export type ChannelInput = {
@@ -53,6 +64,10 @@ export type ChannelInput = {
   shock: number
   /** 0..1 felt löyly wave flash. */
   flash: number
+  wet?: number
+  glow?: number
+  /** Seconds since the plunge, for the single outward refraction wave. */
+  impactAge?: number
 }
 
 export type Comfort = {
@@ -60,6 +75,8 @@ export type Comfort = {
   fxBlur: number
   fxDoubleVision: number
   fxTint: number
+  motion?: boolean
+  fxShake?: number
 }
 
 const hex = (h: number): [number, number, number] => [
@@ -77,7 +94,13 @@ export function impairmentChannels(i: ChannelInput, k: Comfort): ScreenChannels 
   const vis = clamp(i.impair * clamp(k.drunkVision, 0, 1.5), 0, 1.5)
   const imp = clamp(vis)
   const heat = clamp(i.heatOver)
-  const cold = clamp((20 - i.skin) / 18) * 0.55
+  const tint = clamp(k.fxTint)
+  const shock = clamp(i.shock)
+  const cold = smooth((25 - i.skin) / 18)
+  const impact = clamp(1 - (i.impactAge ?? 2) / 1.65)
+  const wet = clamp(i.wet ?? 0)
+  const frost = clamp(cold * (0.72 + 0.28 * wet) + (0.64 + impact) * shock)
+  const glow = clamp(i.glow ?? 0) * (1 - frost)
   const t = Number.isFinite(i.t) ? i.t : 0
   const blur = clamp(
     Math.max(0.6 * imp * imp * (1 + 0.3 * Math.sin(1.35 * t)) * 1.6, heat * 1.2),
@@ -89,7 +112,7 @@ export function impairmentChannels(i: ChannelInput, k: Comfort): ScreenChannels 
   // Tint: the strongest cause wins, the others blend in softly.
   const parts: [[number, number, number], number][] = [
     [HEAT, heat * 0.55],
-    [COLD, cold],
+    [COLD, Math.max(cold * 0.55, shock * 0.64)],
     [DRUNK, imp * 0.45],
     [LOYLY, clamp(i.flash) * 0.12],
   ]
@@ -101,15 +124,25 @@ export function impairmentChannels(i: ChannelInput, k: Comfort): ScreenChannels 
       for (let j = 0; j < 3; j++) rgb[j] += (c[j] * a) / amount
   const tintAmt = clamp(Math.max(...parts.map((p) => p[1])) * clamp(k.fxTint))
   return {
+    thermal: {
+      frost: frost * tint,
+      gasp: shock * tint,
+      heat: Math.max(heat, clamp(i.flash) * 0.65) * tint,
+      glow: glow * tint,
+      time: t,
+      motion: k.motion === false ? 0 : clamp(k.fxShake ?? 1),
+      impact,
+      droplets: wet * clamp(shock * 2.4 + cold * 0.35) * tint,
+    },
     blur: blur * clamp(k.fxBlur),
     doubleVision: clamp(doubleVision, 0, 0.006) * clamp(k.fxDoubleVision),
     ghost: clamp(0.35 * imp * imp, 0, 0.35) * clamp(k.fxBlur),
     chroma: clamp(0.003 * imp, 0, 0.003) * clamp(k.fxDoubleVision),
     vignette:
-      clamp(Math.max(0.26 * imp, i.shock * 0.5, heat * 0.4, clamp(i.flash) * 0.12), 0, 0.6) *
+      clamp(Math.max(0.26 * imp, shock * 0.31, heat * 0.4, clamp(i.flash) * 0.12), 0, 0.6) *
       clamp(k.fxTint),
     tint: [rgb[0], rgb[1], rgb[2], tintAmt],
-    saturation: 1 + 0.22 * smooth(imp / 0.9) * clamp(k.fxTint) - 0.12 * clamp(i.shock),
+    saturation: 1 + 0.22 * smooth(imp / 0.9) * clamp(k.fxTint) - 0.14 * shock * tint,
     brightness: 1 + 0.04 * smooth(imp / 0.9),
   }
 }
@@ -117,6 +150,9 @@ export function impairmentChannels(i: ChannelInput, k: Comfort): ScreenChannels 
 /** True when any channel would visibly change the frame. */
 export function channelsActive(ch: ScreenChannels) {
   return (
+    ch.thermal.frost > 0.015 ||
+    ch.thermal.droplets > 0.02 ||
+    ch.thermal.glow > 0.025 ||
     ch.blur > 0.01 ||
     ch.doubleVision > 0.00005 ||
     ch.ghost > 0.01 ||

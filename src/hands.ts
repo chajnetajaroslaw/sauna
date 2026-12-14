@@ -11,6 +11,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { Batch, V, Surface as S } from './geometry'
 import {
   dimensions,
+  sky,
   scoopSizes,
   clamp,
   smooth,
@@ -28,6 +29,8 @@ import { ingredient, describe, type RGB } from './infusions'
 import type { Glass } from './glass'
 import { BRUSH } from './glassField'
 import { RMB_REACH } from './intent'
+import { ScrubStroke, towelPad } from './scrub'
+import { AirStroke } from './airStroke'
 import type { Stains } from './stains'
 import type { FireMap } from './firemap'
 import { names } from './gear'
@@ -538,6 +541,10 @@ export function createHands(
     leftGrip.setEnabled(false)
   }
   function release() {
+    air.reset()
+    endClean()
+    contact = dryPose = 0
+    drying = false
     towelSoil = 0
     extinguishing = false
     cancelPlacement()
@@ -811,6 +818,34 @@ export function createHands(
           : 'Door closed · keeping heat in',
       )
   }
+  let drying = false, dryPose = 0, dryTime = 0
+  function holdDry(down: boolean) {
+    drying = false
+    if (!down || !active || holding !== 'towel' || s.paused || s.incapacitated || scrub || wipe) return
+    if (s.swimming || s.diving || s.bathing) return announce('Step out of the water first')
+    if (towelSoil > 0) return announce('Rinse the towel under the tap first')
+    if (s.outdoors && sky(c).weather === 3) return announce('Get out of the rain to dry off')
+    if (!s.wetSkin) return announce('Already dry')
+    air.reset()
+    dryTime = 0
+    drying = true
+  }
+  const air = new AirStroke()
+  function pushAir(spin: boolean) {
+    s.fan(spin ? 1.5 : 1)
+    sound.burst(holding === 'fan' ? 1140 : 680, spin ? 0.41 : 0.5, 0.18, 0, 0.11)
+  }
+  function holdAir(kind: 'wave' | 'spin', down: boolean, tap = false) {
+    if (!down) {
+      air.release(kind)
+      return false
+    }
+    if (!active || s.paused || s.incapacitated || recent() || match || wipe || scrub || drying ||
+        (holding !== 'towel' && holding !== 'fan')) return false
+    if (kind === 'wave' ? !target()?.wave : !altLabel().startsWith('Spin ')) return false
+    if (air.start(kind, tap)) pushAir(kind === 'spin')
+    return true
+  }
   function activity(kind: string) {
     if (gestureAge < 1.12) return
     gesture = kind
@@ -830,17 +865,9 @@ export function createHands(
       sound.burst(1760, 0.94, 0.13)
       if (kind === 'ring') sound.tone(194, 0.13, 0.034, 0.8, false, 0.02, 106)
     } else {
-      const power = kind === 'spin' ? 1.5 : kind === 'whisk' ? 0.65 : 1
-      s.fan(power)
-      for (let i = 0; i < (kind === 'spin' ? 3 : 1); i++)
-        sound.burst(kind === 'whisk' ? 2150 : 730, 0.58, 0.29, i * 0.28, 0.14)
-      announce(
-        kind === 'spin'
-          ? 'Aufguss · rolling steam'
-          : kind === 'whisk'
-            ? 'Birch whisk · rustle'
-            : 'Wave · moving air',
-      )
+      s.fan(kind === 'whisk' ? 0.65 : 1)
+      sound.burst(kind === 'whisk' ? 2150 : 730, 0.58, 0.29, 0, 0.14)
+      announce(kind === 'whisk' ? 'Birch whisk · rustle' : 'Wave · moving air')
     }
   }
   function loose(position: V, velocity: V, spin: number, yaw: number, wood: Firewood) {
@@ -891,22 +918,29 @@ export function createHands(
     effects.emitCough(mouth, fwd, heavy)
   }
   /** Where the crosshair meets a stain, extinguisher foam, soot or active flame within reach. */
+  const patchRadius = towelPad.radius - 0.04
+  let scrub: ScrubStroke | undefined
+  let contact = 0, dragLag = 0, padSpeed = 0, cleanGlow = 0
+  const padPoint = new V()
+  function endClean() {
+    scrub = undefined
+  }
   function stainAim(dir: V) {
     if ((!stains && !fire) || s.paused || s.incapacitated || dir.y > -0.03) return
     const eye = cam.position
     const { w, rear } = dimensions(c)
     if (!s.outdoors) {
-      for (const h of [0.03, 0.397, 0.79]) {
+      for (const h of [0.79, 0.397, 0.03]) {
         const k = (h - eye.y) / dir.y
         if (k <= 0 || k > 2.4) continue
         const x = eye.x + dir.x * k,
           z = eye.z + dir.z * k
         if (Math.abs(x) > w || z < rear || z > 2) continue
-        const hasStain = !!stains && stains.field.at('indoor', x, z, h) > 0.04
+        const hasStain = !!stains && stains.field.patch('indoor', x, z, patchRadius, h) > 0
         const fCell = fire ? fire.field.at(x, z) : { fire: 0, char: 0, foam: 0, heat: 0 }
-        const hasFireOrFoam =
+        const hasFireOrFoam = h === 0.03 && (
           (holding === 'water' && fCell.fire > 0.05) ||
-          (holding === 'towel' && (fCell.foam > 0.06 || (fCell.char > 0.08 && fCell.fire < 0.05)))
+          (holding === 'towel' && (fCell.foam > 0.06 || (fCell.char > 0.08 && fCell.fire < 0.05))))
         if (hasStain || hasFireOrFoam) {
           return {
             where: 'indoor' as const,
@@ -926,8 +960,8 @@ export function createHands(
         y = eye.y + dir.y * k,
         z = eye.z + dir.z * k
       if (y <= ground(land, x, z) + 0.06) {
-        return stains.field.at('yard', x, z) > 0.04
-          ? { where: 'yard' as const, x, z, y: 0, kind: 'stain' as const }
+        return stains.field.patch('yard', x, z, patchRadius, 0) > 0
+          ? { where: 'yard' as const, x, z, y: ground(land, x, z), kind: 'stain' as const }
           : undefined
       }
     }
@@ -946,7 +980,11 @@ export function createHands(
     if (s.paused || s.incapacitated || !dt) return false
     const tool = cleanTool()
     const hit = tool ? stainAim(dir) : undefined
-    if (!hit) return false
+    if (!hit || (hit.kind === 'fire' && tool !== 'water') ||
+        (hit.kind === 'stain' && !c.vomitCleanup)) {
+      endClean()
+      return false
+    }
     let removed = 0
     if (hit.kind === 'fire' && tool === 'water' && fire) {
       const res = fire.field.extinguish(hit.x, hit.z, 0.34, dt * 2.8, 'water')
@@ -961,32 +999,44 @@ export function createHands(
       }
       return removed > 0
     }
-    const strength = tool === 'water' ? 0.5 : 0.35
-    if (stains) {
-      removed += stains.field.scrub(
-        hit.where,
-        hit.x,
-        hit.z,
-        tool === 'water' ? 0.2 : 0.17,
-        Math.min(0.5, strength * dt * 6),
-        hit.y,
-      )
-      s.indoorStain = stains.field.total('indoor', 'vomit')
+    if (tool === 'towel') {
+      drying = false
+      if (!scrub) {
+        scrub = new ScrubStroke()
+        air.reset()
+      }
+      if (stains) removed = scrub.sweep(stains.field, hit, cam.rotation.y, dt)
+      const local = V.TransformCoordinates(new V(hit.x, hit.y, hit.z), cam.getViewMatrix())
+      local.scaleInPlace(0.78 / Math.max(0.3, local.z))
+      local.x += 0.055 + scrub.offset
+      local.y -= 0.041 + 0.014 * Math.cos(handTime * 25)
+      padPoint.copyFrom(local)
+      padSpeed = scrub.speed
+      if (removed && scrub.progress >= 1 && cleanGlow <= 0) {
+        cleanGlow = 0.55
+        sound.tone(740, 0.14, 0.044, 0, false, 0.012, 988)
+        sound.tone(1109, 0.21, 0.03, 0.068)
+      }
+    } else if (stains) {
+      removed = stains.field.scrub(hit.where, hit.x, hit.z, 0.22, Math.min(0.5, dt * 3), hit.y)
+    }
+    if (stains && removed) {
+      if (hit.where === 'indoor') s.indoorStain = stains.field.total('indoor', 'vomit')
       stains.flush()
     }
     if (fire && hit.where === 'indoor' && tool === 'towel') {
-      removed += fire.field.scrub(hit.x, hit.z, 0.22, Math.min(0.5, strength * dt * 5))
+      removed += fire.field.scrub(hit.x, hit.z, 0.22, Math.min(0.5, (1.75 + padSpeed) * dt))
       fire.flush()
     }
     if (tool === 'water') {
       const used = Math.min(s.loaded - 20, 80 * dt)
       for (const id in s.loadedMix) s.loadedMix[id] *= 1 - used / Math.max(1, s.loaded)
       s.loaded -= used
-    } else towelSoil = clamp(towelSoil + removed * 1.5)
+    } else towelSoil = clamp(towelSoil + removed * 0.065)
     if (s.time - wipeSoundAt > 0.12) {
       wipeSoundAt = s.time
       if (tool === 'water') sound.burst(1500, 0.2, 0.09)
-      else sound.wipe(0.6, 0.8)
+      else if (removed > 0) sound.wipe(0.36 + padSpeed * 0.45, 0.62 + towelSoil * 0.32)
     }
     return removed > 0
   }
@@ -1089,7 +1139,7 @@ export function createHands(
     return true
   }
   function canWipeAt(dir: V) {
-    if (!c.rmbWipe) return false
+    if (!c.rmbWipe || drying) return false
     const p = pane(dir)
     return !!p && V.Distance(cam.position, p) <= RMB_REACH
   }
@@ -1137,6 +1187,7 @@ export function createHands(
       go: () => void
       score: number
       adjust?: (sign: number) => void
+      wave?: boolean
       alt?: string
       other?: () => void
     }
@@ -1192,7 +1243,7 @@ export function createHands(
           : cleanHit.kind === 'soot'
             ? 'Wipe foam / soot · hold LMB'
             : holding === 'towel'
-              ? 'Scrub the stain · hold LMB'
+              ? 'Hold LMB · scrub side to side'
               : 'Rinse the stain · hold LMB',
         () => announce('Hold LMB to ' + (cleanHit.kind === 'fire' ? 'douse' : 'clean')),
       )
@@ -1695,7 +1746,9 @@ export function createHands(
     const fallback =
       consume ??
       (tool && tool.key !== 'axe'
-        ? offer(
+        ? tool.key === 'fan' || tool.key === 'towel'
+          ? { ...offer('Wave ' + names[tool.key].toLowerCase() + ' · hold LMB', () => holdAir('wave', true, true)), wave: true }
+          : offer(
             tool.key === 'whisk'
               ? 'Whisk'
               : 'Wave ' + names[tool.key].toLowerCase(),
@@ -2219,7 +2272,7 @@ export function createHands(
       if (!s.carried) holding = ''
       sound.burst(325, 0.28, 0.41)
       announce(count ? 'Stacked ' + count + ' on rack' : 'Rack full')
-    } else if (holding === 'towel' || holding === 'fan') activity('spin')
+    } else if (holding === 'towel' || holding === 'fan') holdAir('spin', true, true)
     else hinge(s.outdoors ? 'tubOpen' : 'hatchOpen')
   }
   function use(key?: string) {
@@ -3723,6 +3776,27 @@ export function createHands(
       announce('Down to the filter · Q to snap')
     }
     if (!active) return
+    if (drying && (s.swimming || s.bathing || s.diving || s.paused || s.incapacitated ||
+        holding !== 'towel' || (s.outdoors && sky(c).weather === 3))) drying = false
+    dryPose += (Number(drying) - dryPose) * (1 - Math.exp(-dt * 10))
+    if (drying) {
+      dryTime += dt
+      s.towelDry(dt * dryPose)
+      if (s.time - wipeSoundAt > 0.26) {
+        wipeSoundAt = s.time
+        sound.burst(880 + 420 * s.wetSkin, 0.26, 0.085, 0, 0.06)
+      }
+      if (!s.wetSkin) {
+        drying = false
+        announce('Towelled off · skin dry')
+        sound.tone(620, 0.25, 0.036, 0, false, 0.025, 920)
+      }
+    }
+    cleanGlow = Math.max(0, cleanGlow - dt)
+    contact += (Number(!!scrub) - contact) * (1 - Math.exp(-dt * (scrub ? 19 : 11)))
+    dragLag += ((scrub?.offset ?? 0) - dragLag) * (1 - Math.exp(-dt * 11))
+    if (s.paused || s.incapacitated || (holding !== 'towel' && holding !== 'fan')) air.reset()
+    if (air.step(dt, holding === 'fan')) pushAir(air.spinning)
     const lastGesture = gestureAge
     gestureAge += dt
     const crossed = (at: number) => lastGesture < at && gestureAge >= at
@@ -4001,26 +4075,28 @@ export function createHands(
         prop.rotation.set(0.08, 0.12, -0.05)
       } else {
         const towel = holding === 'towel'
-        const spin = gesture === 'spin'
-        const arc = 4 * Math.PI * smooth(gestureAge / 1.12)
+        const fanning = towel || holding === 'fan'
+        const power = fanning ? air.power : pulse
+        const phase = fanning ? air.phase : gestureAge * 14
+        const swing = Math.sin(phase), lift = Math.cos(phase)
+        const spin = fanning ? air.spin : 0
+        const wave = power * (1 - spin)
         grip.position.addInPlaceFromFloats(
-          (towel ? 0.043 : 0.082) -
-            0.123 * pulse +
-            (spin ? 0.084 * pulse * Math.cos(arc) : 0),
-          (towel ? 0.104 : 0.009) +
-            0.102 * pulse +
-            (spin ? 0.071 * pulse * Math.sin(arc) : 0),
-          0.1 + 0.047 * pulse,
+          (towel ? 0.043 : 0.082) - 0.115 * power +
+            0.087 * (wave * swing + power * spin * lift),
+          (towel ? 0.104 : 0.009) + 0.097 * power +
+            0.076 * (power * spin * swing + wave * Math.sin(phase * 2 - 0.7)),
+          0.1 + 0.076 * power - 0.068 * wave * lift,
         )
-        grip.rotation.z =
-          clamp(-tilt * 0.27, -0.29, 0.29) +
-          pulse * 0.32 * Math.sin(gestureAge * 14)
-        grip.rotation.x += 0.17 + 0.23 * pulse * Math.sin(gestureAge * 11)
-        const prop = gear()!.mesh
-        if (!towel) {
-          prop.rotation.z =
-            -0.31 + (spin ? arc : 0.89 * pulse * Math.sin(gestureAge * 14))
-          prop.rotation.x = 0.19 + 0.57 * pulse * Math.sin(gestureAge * 11)
+        grip.rotation.z = clamp(-tilt * 0.27, -0.29, 0.29) + power * 0.31 * swing
+        grip.rotation.x += 0.17 + 0.24 * power * Math.sin(phase - 0.8)
+        grip.rotation.y += 0.22 * wave * lift
+        if (towel) {
+          gear()!.mesh.rotation.z = air.turn
+        } else {
+          const prop = gear()!.mesh
+          prop.rotation.z = -0.31 + (fanning ? air.turn : 0) + 0.76 * wave * Math.sin(phase - 0.42)
+          prop.rotation.x = 0.19 + 0.55 * wave * Math.sin(phase - 1.1)
         }
       }
     } else if (s.carried) {
@@ -4056,13 +4132,34 @@ export function createHands(
       )
       grip.rotation.set(0.05, 0.16, -0.28)
     }
+    if (holding === 'towel' && dryPose > 0.001) {
+      // Draw the cloth across the chest and up each shoulder in turn.
+      const sweep = Math.sin(dryTime * 5.9)
+      const lift = Math.sin(dryTime * 11.8 - 0.6)
+      const pose = new V(0.103 + 0.126 * sweep, -0.122 + 0.056 * lift, 0.35 + 0.026 * lift)
+      V.LerpToRef(grip.position, pose, dryPose, grip.position)
+      grip.rotation.scaleInPlace(1 - dryPose)
+      grip.rotation.z += dryPose * (0.32 * sweep - 0.42)
+    }
+    if (holding === 'towel' && contact > 0.001 && !touching) {
+      V.LerpToRef(grip.position, padPoint, contact, grip.position)
+      grip.rotation.scaleInPlace(1 - contact)
+      grip.rotation.addInPlaceFromFloats(
+        (Math.PI / 2 - cam.rotation.x) * contact, 0, (0.12 + dragLag * 3) * contact,
+      )
+    }
     if (holding === 'towel')
       current.gear.cloth?.drape(
         dt,
-        gestureAge,
-        gesture === 'spin',
+        air.power,
+        air.phase,
+        air.spin,
         tilt + bob * 7,
         touching,
+        touching ? 0 : contact,
+        dragLag - (scrub?.offset ?? 0),
+        dryPose,
+        dryTime,
       )
     anchorSleeve()
     if (leftEnabled) {
@@ -4162,6 +4259,8 @@ export function createHands(
   function prompt() {
     atDoor = false
     if (s.paused) return 'Paused'
+    if (drying) return 'Drying off…'
+    if (scrub) return 'Scrubbing · sweep side to side'
     if (placement?.spot) return placement.valid
       ? 'Aim to place · Release G to set down · Esc cancels'
       : 'Choose a clear spot · Esc cancels'
@@ -4258,6 +4357,14 @@ export function createHands(
     draw,
     canWipeAt,
     applyCough,
+    holdDry,
+    get drying() { return drying },
+    holdAir,
+    cancelAir: () => air.reset(),
+    endClean,
+    get scrubProgress() {
+      return cleanGlow > 0 ? 1 : scrub?.progress || 0
+    },
     canClean,
     clean,
     sprayExtinguisher,

@@ -35,24 +35,22 @@ export function towel(m: Material) {
   }
   function drape(
     dt: number,
-    age: number,
-    spin: boolean,
+    power: number,
+    phase: number,
+    spin: number,
     sway: number,
     wiping: boolean,
+    contact: number,
+    lag: number,
+    dry: number,
+    dryTime: number,
   ) {
-    const power = Math.sin(pi * smooth(age / 1.12))
-    const turn = 4 * pi * smooth(age / 1.12)
     for (let left = dt; left > 0; left -= 1 / 120) {
       const step = Math.min(left, 1 / 120)
       clock += step
       for (let i = 1; i <= rows; i++) {
         const t = i / rows
-        const lag = age - t * 0.16
-        const wave =
-          power *
-          (spin
-            ? 1.57 - 1.42 * Math.cos(turn - t * 2.7)
-            : 1.35 + 1.32 * Math.sin(lag * 11))
+        const wave = power * (1 - spin) * (1.32 + 1.36 * Math.sin(phase - t * 1.85))
         const goal = wiping
           ? 2.71
           : 0.63 -
@@ -73,9 +71,11 @@ export function towel(m: Material) {
       z = 0
     for (let i = 0; i <= rows; i++) {
       const t = i / rows,
-        a = angles[i || 1],
-        sn = Math.sin(a),
-        cs = Math.cos(a)
+        // Rotate the chain around the pinch with increasing lag toward the hem.
+        a = angles[i || 1] + spin * power * 0.75,
+        twist = spin * power * (1.1 + 1.25 * t),
+        sn = Math.sin(a + twist),
+        cs = Math.cos(a + twist)
       if (i) {
         x -= 0.022 * sn
         y -= 0.022 * cs
@@ -90,6 +90,29 @@ export function towel(m: Material) {
         pos[k] = x + cs * u * width
         pos[k + 1] = y - sn * u * width + 0.009 * t * Math.cos(u * 8)
         pos[k + 2] = z + fold + 0.025 * u * t
+        if (dry > 0.001) {
+          const spread = smooth(t * 3)
+          const flutter = Math.sin(dryTime * 5.9 - t * 2.4)
+          const chestX = -0.33 * t + 0.025 * u - 0.065 * t * flutter
+          const chestY = -0.047 * t + (0.019 + 0.107 * spread) * u + 0.04 * t * flutter
+          const chestZ = 0.085 * spread + fold * 0.7 - 0.04 * t * flutter
+          pos[k] += dry * (chestX - pos[k])
+          pos[k + 1] += dry * (chestY - pos[k + 1])
+          pos[k + 2] += dry * (chestZ - pos[k + 2])
+        }
+        if (contact > 0.001) {
+          // A folded pad opens under the fist. The leading edge bunches on
+          // reversal while the hem trails behind the moving wrist.
+          const spread = smooth(t * 4)
+          const pleat = Math.sin(t * pi * 3)
+          const edge = u * (0.03 + 0.103 * spread)
+          const padX = edge - 0.046 * spread + lag * t * 1.1
+          const padY = 0.225 * t - 0.054 * spread + 0.012 * pleat
+          const padZ = spread * (0.051 + fold * 0.32 + pleat * 0.009 - lag * u * 0.24)
+          pos[k] += contact * (padX - pos[k])
+          pos[k + 1] += contact * (padY - pos[k + 1])
+          pos[k + 2] += contact * (padZ - pos[k + 2])
+        }
       }
     }
     VertexData.ComputeNormals(pos, g.idx, normal)

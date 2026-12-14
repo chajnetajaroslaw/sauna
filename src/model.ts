@@ -500,6 +500,12 @@ export class Sauna {
   refillLeft = 0
   cold = 0
   wetSkin = 0
+  /** Remove the surface film only. Core temperature and shock recover separately. */
+  towelDry(dt: number) {
+    if (this.paused || this.incapacitated || this.swimming || this.bathing || this.diving) return
+    this.wetSkin = Math.max(0, this.wetSkin - Math.max(0, dt) * 0.46)
+    this.body.wet = this.wetSkin
+  }
   injury = 0
   death = ''
   // Chopping wounds (B4.5). Blood 0..1, bleed in blood fraction per second.

@@ -1,8 +1,5 @@
-// Playful, educative rhythmic QTE breathing minigame (pure, no DOM/Babylon).
-// 3-breath guided cycle:
-//   1. INHALE  — hold Space / N / button to bloom the ring into the golden sweet zone, release to lock!
-//   2. HOLD    — orbiting QTE spark sweeps to the golden gate; tap Space right inside the gate!
-//   3. EXHALE  — serene release wave with breath mist, chimes & real physiological benefits!
+// Release on the expanding ring, tap the orbiting spark, then optionally
+// catch the contracting ring on exhale. All cues share the scoring windows.
 import { clamp } from './model.ts'
 
 export type BreathMode = 'zen' | 'cold-shock' | 'heat' | 'nausea'
@@ -13,6 +10,7 @@ export type BreathEvents = {
   grade: BreathGrade
   gradeText: string
   chime: null | { hz: number; perfect: boolean; streak: number }
+  cue: boolean
   exhaleStarted: boolean
   relief: {
     shock: number
@@ -53,6 +51,8 @@ export type BreathSnapshot = {
   camBreath: number
   prompt: string
   coach: string
+  bonusCaught: boolean
+  inZone: boolean
   holdingInput: boolean
 }
 
@@ -60,23 +60,17 @@ const noEvents = (): BreathEvents => ({
   grade: '',
   gradeText: '',
   chime: null,
+  cue: false,
   exhaleStarted: false,
   relief: { shock: 0, nausea: 0, distress: 0, clarity: 0 },
   completed: null,
 })
 
 const MODE_COACH: Record<BreathMode, string> = {
-  'cold-shock': 'Cold shock reflex! Slow exhales calm your heart and turn shiver into warm glow.',
-  heat: 'Sauna steam rhythm — steady inhales ease heat load and keep your head clear.',
-  nausea: 'Settle your stomach — deep belly breaths quiet the gag reflex naturally.',
-  zen: 'Nordic sauna breathwork — hit the golden zones to build a Flow streak!',
-}
-
-const MODE_FACTS: Record<BreathMode, string> = {
-  'cold-shock': 'Science: Extending your exhale lowers heart rate via the vagus nerve in seconds!',
-  heat: 'Science: Steady nasal-style breathing cuts hyperventilation during intense löyly.',
-  nausea: 'Science: Diaphragmatic breathing eases vagal nausea signals and relaxes the gut.',
-  zen: 'Sauna wisdom: 3 slow breaths between pours deepens relaxation and heat tolerance.',
+  'cold-shock': 'Cold shock',
+  heat: 'Steam',
+  nausea: 'Steady stomach',
+  zen: 'Calm',
 }
 
 export const INHALE_DUR = 2.65
@@ -84,6 +78,8 @@ export const HOLD_DUR = 1.65
 export const EXHALE_DUR = 2.35
 export const INHALE_SWEET: [number, number] = [0.74, 0.92]
 export const HOLD_SWEET: [number, number] = [0.64, 0.86]
+const gates: [number, number][] = [HOLD_SWEET, [0.7, 0.9], [0.5, 0.68]]
+const exhaleBand: [number, number] = [0.29, 0.5]
 
 // Pentatonic notes (Hz) so combos sound genuinely musical and soothing!
 const PENTA = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25]
@@ -105,6 +101,11 @@ export class BreathingGame {
   gradeAge = 9
   camBreath = 0
   private holding = false
+  private get gate() {
+    return gates[(this.round - 1) % gates.length]
+  }
+  private bonusTried = false
+  private bonusCaught = false
   private holdResolved = false
   private inhaleStarted = false
   private doneTimer = 0
@@ -113,6 +114,8 @@ export class BreathingGame {
   start(mode: BreathMode = 'zen', rounds = 3) {
     this.active = true
     this.mode = mode
+    this.camBreath = 0
+    this.bonusCaught = this.bonusTried = false
     this.phase = 'inhale'
     this.progress = 0
     this.ring = 0
@@ -142,7 +145,7 @@ export class BreathingGame {
     this.camBreath = 0
   }
 
-  /** Player presses Space / N / QTE button. */
+  /** Player presses Space or the QTE button. */
   pressDown() {
     if (!this.active) return
     if (this.phase === 'inhale') {
@@ -150,8 +153,20 @@ export class BreathingGame {
       this.inhaleStarted = true
     } else if (this.phase === 'hold' && !this.holdResolved) {
       this.holdResolved = true
-      this.scoreWindow(this.progress, HOLD_SWEET, 'hold')
+      this.scoreWindow(this.progress, this.gate, 'hold')
       this.beginExhale()
+    } else if (this.phase === 'exhale' && !this.bonusTried && this.progress > 0.18) {
+      this.bonusTried = true
+      if (this.ring >= exhaleBand[0] && this.ring <= exhaleBand[1]) {
+        this.bonusCaught = true
+        this.score += 75
+        this.recordGrade('good', 'SOFT LANDING +75', this.pendingEvents)
+        this.pendingEvents.chime = { hz: 659.25, perfect: true, streak: 1 }
+      } else {
+        this.lastGrade = ''
+        this.lastGradeText = this.ring > exhaleBand[1] ? 'A little early' : 'A little late'
+        this.gradeAge = 0
+      }
     }
   }
 
@@ -160,6 +175,7 @@ export class BreathingGame {
     if (!this.active) return
     const wasHolding = this.holding
     this.holding = false
+    if (this.phase === 'inhale' && this.progress <= 0.14) this.progress = 0
     if (this.phase === 'inhale' && wasHolding && this.inhaleStarted && this.progress > 0.14) {
       this.scoreWindow(this.progress, INHALE_SWEET, 'inhale')
       this.phase = 'hold'
@@ -176,11 +192,13 @@ export class BreathingGame {
       return ev
     }
     this.gradeAge += dt
+    const prev = this.progress
 
     if (this.phase === 'inhale') {
       if (this.holding) {
         this.progress += dt / INHALE_DUR
         this.ring = clamp(this.progress)
+        ev.cue = prev < INHALE_SWEET[0] && this.progress >= INHALE_SWEET[0]
         if (this.progress >= 1.04) {
           // Overheld past the sweet zone -> gentle miss & move into hold.
           this.holding = false
@@ -196,7 +214,10 @@ export class BreathingGame {
       this.camBreath += (this.ring - this.camBreath) * Math.min(1, dt * 8)
     } else if (this.phase === 'hold') {
       this.progress += dt / HOLD_DUR
-      this.ring = 0.94 + 0.04 * Math.sin(this.progress * Math.PI * 3)
+      ev.cue = prev < this.gate[0] && this.progress >= this.gate[0]
+      this.ring +=
+        (0.95 + 0.025 * Math.sin(this.progress * Math.PI * 3) - this.ring) *
+        (1 - Math.exp(-dt * 10))
       this.camBreath += (0.95 - this.camBreath) * Math.min(1, dt * 6)
       if (this.progress >= 1) {
         if (!this.holdResolved) {
@@ -206,27 +227,34 @@ export class BreathingGame {
       }
     } else if (this.phase === 'exhale') {
       this.progress += dt / EXHALE_DUR
-      const ease = 1 - Math.pow(clamp(this.progress), 1.35)
-      this.ring = clamp(ease)
+      const before = this.ring
+      this.ring = 0.5 + 0.5 * Math.cos(Math.PI * clamp(this.progress))
+      ev.cue = !this.bonusTried && before > exhaleBand[1] && this.ring <= exhaleBand[1]
       this.camBreath += (this.ring - this.camBreath) * Math.min(1, dt * 6)
       if (this.progress >= 1) {
         if (this.round >= this.totalRounds) {
           this.phase = 'done'
           this.doneTimer = 2.4
-          const fact = MODE_FACTS[this.mode]
+          const fact = this.perfects + ' perfect · best streak ×' + this.maxStreak
           ev.completed = {
             score: this.score,
             perfects: this.perfects,
             maxStreak: this.maxStreak,
             fact,
           }
-          // Bonus calm burst on completing the full breathing set!
-          ev.relief.shock += 0.22
-          ev.relief.nausea += 0.14
-          ev.relief.distress += 0.12
-          ev.relief.clarity += 0.35
-          ev.chime = { hz: PENTA[PENTA.length - 1], perfect: true, streak: Math.max(1, this.streak) }
+          if (this.score > 0) {
+            ev.relief.shock += 0.22
+            ev.relief.nausea += 0.14
+            ev.relief.distress += 0.12
+            ev.relief.clarity += 0.35
+            ev.chime = {
+              hz: PENTA[PENTA.length - 1],
+              perfect: true,
+              streak: Math.max(1, this.streak),
+            }
+          }
         } else {
+          this.bonusCaught = this.bonusTried = false
           this.round++
           this.phase = 'inhale'
           this.progress = 0
@@ -249,17 +277,30 @@ export class BreathingGame {
   }
 
   snapshot(): BreathSnapshot {
+    const sweet =
+      this.phase === 'hold' ? this.gate : this.phase === 'exhale' ? exhaleBand : INHALE_SWEET
+    const value = this.phase === 'hold' ? this.progress : this.ring
+    const inZone = value >= sweet[0] && value <= sweet[1]
     let prompt = ''
     if (this.phase === 'inhale') {
-      prompt = this.holding
-        ? 'INHALE · Release inside the golden ring!'
-        : 'INHALE · Hold SPACE (or click ring) to breathe in'
+      prompt = !this.holding
+        ? 'Hold Space or click and hold'
+        : inZone
+          ? 'Release now!'
+          : value > sweet[1]
+            ? 'Release'
+            : 'Release on gold'
     } else if (this.phase === 'hold') {
-      prompt = 'HOLD · Tap SPACE when the spark hits GOLD!'
+      prompt = inZone ? 'Tap now!' : 'Tap when the spark hits gold'
     } else if (this.phase === 'exhale') {
-      prompt = 'EXHALE · Let the warm steam roll out…'
+      prompt =
+        this.bonusTried || value < sweet[0]
+          ? 'Relax and let go'
+          : inZone
+            ? 'Tap now for +75'
+            : 'Optional · tap on mint'
     } else if (this.phase === 'done') {
-      prompt = `FLOW COMPLETE · Score ${this.score} · Best streak ×${this.maxStreak}`
+      prompt = this.perfects + ' perfect · best streak ×' + this.maxStreak
     }
     return {
       active: this.active,
@@ -267,7 +308,9 @@ export class BreathingGame {
       phase: this.phase,
       progress: clamp(this.progress),
       ring: clamp(this.ring),
-      sweet: this.phase === 'hold' ? HOLD_SWEET : INHALE_SWEET,
+      sweet,
+      inZone,
+      bonusCaught: this.bonusCaught,
       round: this.round,
       totalRounds: this.totalRounds,
       streak: this.streak,
@@ -302,7 +345,7 @@ export class BreathingGame {
       this.score += 100 * this.streak
       this.recordGrade(
         'perfect',
-        this.streak > 1 ? `PERFECT! ×${this.streak} FLOW` : 'PERFECT! ✨',
+        this.streak > 1 ? `PERFECT! ×${this.streak} FLOW` : 'PERFECT!',
         this.pendingEvents,
       )
     } else if (val >= lo - pad && val <= hi + pad) {
@@ -323,6 +366,7 @@ export class BreathingGame {
   }
 
   private recordGrade(grade: BreathGrade, text: string, ev: BreathEvents) {
+    if (grade === 'miss') this.streak = 0
     this.lastGrade = grade
     this.lastGradeText = text
     this.gradeAge = 0

@@ -88,6 +88,21 @@ export class StainField {
       }
     this.mark(m, x0, z0, x1, z1)
   }
+  /** Amount within reach of the pad, even when the centre is already clean. */
+  patch(where: StainWhere, x: number, z: number, radius: number, y: number) {
+    const m = this.map(where)
+    const [cx, cz] = m.toPx(x, z)
+    const rx = radius * m.pxPerM[0], rz = radius * m.pxPerM[1]
+    let sum = 0
+    for (let j = Math.max(0, Math.ceil(cz - rz)); j <= Math.min(m.size - 1, cz + rz); j++)
+      for (let i = Math.max(0, Math.ceil(cx - rx)); i <= Math.min(m.size - 1, cx + rx); i++) {
+        if (((i - cx) / rx) ** 2 + ((j - cz) / rz) ** 2 > 1) continue
+        const k = (j * m.size + i) * 4
+        if (where === 'indoor' && Math.abs(m.data[k + 3] - y * 255 / HEIGHT_SCALE) > 22) continue
+        sum += m.data[k] + m.data[k + 1]
+      }
+    return sum / (255 * this.unit(where))
+  }
   /** Remove stain in a soft brush. Returns the amount removed (in total() units). */
   scrub(where: StainWhere, x: number, z: number, radius: number, strength: number, y?: number) {
     const m = this.map(where)
@@ -98,6 +113,7 @@ export class StainField {
       x1 = Math.min(m.size - 1, Math.ceil(cx + rx)),
       z0 = Math.max(0, Math.floor(cz - rz)),
       z1 = Math.min(m.size - 1, Math.ceil(cz + rz))
+    if (strength <= 0) return 0
     let removed = 0
     const wantH = y === undefined ? -1 : (y / HEIGHT_SCALE) * 255
     for (let j = z0; j <= z1; j++)
@@ -110,13 +126,14 @@ export class StainField {
         for (const ch of [0, 1]) {
           const v = m.data[k + ch]
           if (!v) continue
-          const nv = Math.max(0, Math.floor(v * (1 - f)) - Math.ceil(f * 24))
+          const left = v - Math.round(f * (90 + v * 0.65))
+          const nv = left <= 12 ? 0 : left
           removed += v - nv
           m.data[k + ch] = nv
+          if (nv < v) m.data[k + 2] = 170
         }
-        if (!m.data[k] && !m.data[k + 1]) m.data[k + 2] = 0
       }
-    this.mark(m, x0, z0, x1, z1)
+    if (removed) this.mark(m, x0, z0, x1, z1)
     return removed / (255 * this.unit(where))
   }
   /** Pixels in a full-strength 10 cm radius blob: the unit total() is measured in. */
@@ -154,19 +171,23 @@ export class StainField {
     const step = this.acc
     this.acc = 0
     this.fadeMap(this.yard, 0.001 * step)
-    if (!opts.cleanup) {
-      this.fadeMap(this.indoor, step / 90)
-      return true
-    }
-    return false
+    this.fadeMap(this.indoor, opts.cleanup ? 0 : step / 90)
+    return !opts.cleanup
   }
   private acc = 0
   private fadeMap(m: Map, fraction: number) {
-    if (fraction <= 0) return
     fraction = Math.min(1, fraction)
     this.tick++
     let any = false
     for (let i = 0; i < m.data.length; i += 4) {
+      if (!m.data[i] && !m.data[i + 1]) {
+        if (m.data[i + 2]) {
+          m.data[i + 2] = Math.max(0, m.data[i + 2] - 42)
+          any = true
+        }
+        continue
+      }
+      if (!fraction) continue
       for (const ch of [0, 1]) {
         const v = m.data[i + ch]
         if (!v) continue
