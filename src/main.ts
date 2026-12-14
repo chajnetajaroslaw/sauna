@@ -3,6 +3,7 @@ import '@fontsource-variable/newsreader'
 import './style.css'
 import {
   createElement,
+  HeartPulse,
   Flame,
   Thermometer,
   Droplet,
@@ -73,7 +74,7 @@ import { GAME_NAME, GAME_TITLE } from './brand'
 import { beerBrands } from './beers'
 import { speakerFinishes, speakerSpot } from './speaker'
 import { scenarios } from './scenarios'
-import { splitImpact } from './model'
+import { clamp } from './model'
 import { createView } from './view'
 import { describe } from './infusions'
 import {
@@ -738,6 +739,16 @@ function contents(kind: string): [string, string] {
           title('Comedy') +
           sw('vomitCleanup', 'Stains need cleaning') +
           desc('Scrub with a towel or rinse with a ladle. Off lets stains fade on their own.') +
+          title('Work') +
+          choose('chopDifficulty', ['Casual', 'Skilled', 'Master']) +
+          desc(
+            'Casual centres the round and forgives timing. Master brings knots, green oak and a tight power band.',
+          ) +
+          choose('chopInjury', ['No cuts', 'Cuts', 'Hazardous']) +
+          desc(
+            'Cuts: a bad swing can nick you, bandage at the outdoor table. Hazardous allows deep cuts; death needs realistic fatal risk.',
+          ) +
+          sw('chopFx', 'Axe hit-stop & camera kick') +
           title('Performance presets') +
           choose('quality', ['Eco', 'Balanced', 'High']) +
           range('renderScale', 'Resolution scale', 0.5, 1, 0.05) +
@@ -1113,6 +1124,23 @@ function refresh() {
         ),
       )
     }
+    if (s.blood < 0.995 || s.bleed > 0) {
+      vRows.push(
+        vital(
+          'vBlood',
+          HeartPulse,
+          s.faint > 0 ? 'Fainting' : 'Blood',
+          s.blood * 100,
+          s.blood < 0.45 ? 'vDanger' : s.bleed > 0 ? 'vUrgent' : '',
+        ),
+      )
+      if (s.bleed > 0)
+        badges.push(
+          `<span class="vTag vWarn">${s.bandage > 0.15 ? 'Bandaged · keep out of the heat' : s.bandage > 0 ? 'Bandage soaked · re-wrap' : 'Bleeding · bandage at the table'}</span>`,
+        )
+    }
+    if (view.hands.chop.combo > 1 && s.outdoors)
+      badges.push(`<span class="vTag">Rhythm x${view.hands.chop.combo}</span>`)
   }
   const sk = view.sickState()
   if (c.sicknessMode > 0 && view.hands.active && (sk.nausea > 0.08 || sk.gag > 0)) {
@@ -2000,8 +2028,11 @@ view.run(
       $('alternate').hidden = !alt
       set('altText', alt)
       const prep = view.hands.prep
-      $('swing').hidden = view.hands.swing < 0 && !prep
+      const gauge = view.hands.chop.gauge()
+      $('swing').hidden = !gauge.show && !prep
       $('swing').classList.toggle('cutting', !!prep)
+      $('swing').classList.toggle('chop', gauge.show && !prep)
+      $('swing').classList.toggle('band', gauge.show && gauge.inBand)
       if (prep) {
         $('swing').style.setProperty('--force', 100 * prep.aim + '%')
         $('swing').style.setProperty(
@@ -2009,11 +2040,12 @@ view.run(
           100 * Math.min(0.75, prep.mark) + '%',
         )
       }
-      if (view.hands.swing >= 0)
-        $('swing').style.setProperty(
-          '--force',
-          (100 * splitImpact(view.hands.swing, 0)) / 25.43 + '%',
-        )
+      if (gauge.show && !prep) {
+        // Scale 0..1.2 so the overswing zone is visible past the band.
+        $('swing').style.setProperty('--force', (100 * Math.min(1.2, gauge.charge)) / 1.2 + '%')
+        $('swing').style.setProperty('--lo', (100 * gauge.lo) / 1.2 + '%')
+        $('swing').style.setProperty('--hi', (100 * gauge.hi) / 1.2 + '%')
+      }
       const showDoorHold = doorHoldDown && !doorHoldConsumed
       $('doorHoldHud').hidden = !showDoorHold
       if (showDoorHold) {
@@ -2215,7 +2247,17 @@ view.run(
       sm.coughing > 0
         ? 0.24 + 0.16 * sm.coughPulse
         : sm.holdDanger * 0.24 * (0.75 + 0.25 * Math.sin(s.time * 9))
+    if (s.patched) {
+      s.patched = false
+      toast('A neighbour found you and patched you up')
+    }
+    // Blood loss: red rim pulsing with a quickening heartbeat.
+    const hr = 1.1 + 1.2 * (1 - s.blood)
+    const bloodVeil =
+      (s.bleed > 0 ? 0.12 : 0) +
+      clamp((0.85 - s.blood) / 0.6) * 0.55 * (1 + 0.35 * Math.sin(2 * Math.PI * hr * s.time))
     const stress = Math.max(
+      clamp((0.55 - s.blood) / 0.5) * 0.5,
       s.distress * (0.78 + 0.12 * Math.sin(s.time * 4)),
       s.appetite.poison ? 0.12 + 0.07 * Math.sin(s.time * 3) : 0,
       coughStress,
@@ -2264,13 +2306,16 @@ view.run(
         s.diving ? 0.47 : 0,
         s.fire * 0.48 * Number(!s.outdoors),
         usePost ? 0 : css.veil,
+        bloodVeil,
       ),
     )
     $('veil').style.setProperty(
       '--rim',
       s.diving
         ? '#064f6f'
-        : s.fire > 0.2
+        : bloodVeil > 0.05 && bloodVeil >= stress
+          ? '#7a0a0a'
+          : s.fire > 0.2
           ? '#a82e05'
           : view.sickState().gag > 0
             ? '#1f3d12'

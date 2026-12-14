@@ -14,6 +14,7 @@ import {
   describe,
   type Mix,
 } from './infusions.ts'
+import { impairOf, bleedFromSeverity } from './chopping.ts'
 import { scenarios, type Activity } from './scenarios.ts'
 import { levels, yard, yardClear } from './levels.ts'
 import { StoneGrid, HIT_STONE, HIT_STEEL, HIT_BUCKET } from './ladle.ts'
@@ -144,7 +145,9 @@ export const defaults = {
   waterSupply: 0,
   hunger: false,
   // Owned by the chopping and sickness features; presets write them.
+  /** Self-injury while chopping: 0 Off, 1 Cuts, 2 Hazardous. */
   chopInjury: 0,
+  /** Log chopping: 0 Casual, 1 Skilled, 2 Master. */
   chopDifficulty: 1,
   sicknessMode: 1,
   // Comfort sliders, never touched by presets.
@@ -173,6 +176,8 @@ export const defaults = {
   sicknessSens: 1,
   /** Stains need scrubbing or rinsing. Off lets them fade on their own. */
   vomitCleanup: true,
+  /** Hit-stop and camera kick on axe strikes (also needs `motion`). */
+  chopFx: true,
 }
 export type Config = typeof defaults
 export function readConfig(data: any): Config {
@@ -421,6 +426,11 @@ export function lampRGB(c: Config): [number, number, number] {
   ]
 }
 
+/** Clean dry splits burn steadier (x0.95), ragged splinters flare (x1.12). 0.6 = neutral. */
+export function gradeBurn(grade: number) {
+  const g = clamp(grade)
+  return g >= 0.6 ? 1 - 0.125 * (g - 0.6) : 1 + 0.6 * (0.6 - g)
+}
 // A swing stores energy on the upswing. A glancing impact loses most of it.
 export function splitImpact(seconds: number, offset: number) {
   const angle = Math.PI * clamp(seconds / 1.65)
@@ -442,6 +452,25 @@ export class Sauna {
   wetSkin = 0
   injury = 0
   death = ''
+  // Chopping wounds (B4.5). Blood 0..1, bleed in blood fraction per second.
+  blood = 1
+  bleed = 0
+  /** Bandage integrity 0..1; soaks through fast in sauna heat. */
+  bandage = 0
+  woundSite: '' | 'shin' | 'hand' = ''
+  /** Severity of the open wound, so a soaked bandage can re-open a deep cut. */
+  woundSev = 0
+  /** Seconds left of a faint from blood loss. */
+  faint = 0
+  /** Set when a neighbour has just patched you up (HUD reads and clears it). */
+  patched = false
+  private faintCooldown = 0
+  // Firewood supply and split quality (B4.6). Grades are weighted means 0..1.
+  rounds = 99
+  roundClock = 0
+  rackGrade = 0.6
+  carriedGrade = 0.6
+  fuelGrade = 0.6
   start(c: Config) {
     // Adaptation belongs to the player, not the session.
     const adapt = this.adapt
@@ -450,6 +479,85 @@ export class Sauna {
     this.scenario = c.scenario
     this.water = rules(c).gatherWater ? 0 : 2000
     if (rules(c).stockedRack) this.rack = 23
+    this.rounds = c.realistic ? 10 : 99
+  }
+  /** Open (or worsen) a wound from the axe. */
+  wound(sev: number, site: 'shin' | 'hand') {
+    this.bleed = Math.max(this.bleed, bleedFromSeverity(sev))
+    this.woundSev = Math.max(this.woundSev, sev)
+    this.woundSite = site
+    // A fresh cut under an old bandage bleeds through it.
+    this.bandage = Math.min(this.bandage, 0.1)
+  }
+  /** First-aid box: wrap the wound. */
+  bandageWound() {
+    if (!this.bleed && !this.woundSite) return false
+    this.bandage = 1
+    this.bleed *= 0.1
+    return true
+  }
+  /** Chopping took a round from the woodpile. */
+  takeRound() {
+    if (this.paused || this.rounds <= 0) return false
+    this.rounds--
+    return true
+  }
+  /** Picked up a split piece of this grade into the carried stack. */
+  carryGrade(grade: number) {
+    const n = Math.max(1, this.carried)
+    this.carriedGrade += (grade - this.carriedGrade) / n
+  }
+  private stepBlood(dt: number, c: Config) {
+    const fatal = c.realistic && c.fatalRisk
+    if (this.rounds < 99 && c.realistic) {
+      // A neighbour drops off a round now and then.
+      this.roundClock += dt
+      if (this.roundClock >= 240) {
+        this.roundClock = 0
+        this.rounds = Math.min(10, this.rounds + 1)
+      }
+    }
+    this.faintCooldown = Math.max(0, this.faintCooldown - dt)
+    if (this.bleed > 0) {
+      const hot = 1 + 0.8 * clamp(this.bodyHeat - 0.5) + (this.outdoors ? 0 : 0.4 * clamp((this.air - 60) / 40))
+      const thin = 1 + 0.5 * impairOf(this)
+      const chill = 1 - 0.5 * this.cold - (this.outdoors && this.bodyHeat < 0.3 ? 0.15 : 0)
+      const rate = this.bleed * hot * thin * chill * (this.bandage > 0.15 ? 0.15 : 1)
+      this.blood = clamp(this.blood - rate * dt)
+      // Grazes clot by themselves in about 15 s; bandaged cuts slowly close.
+      if (this.woundSev < 0.25) this.bleed = Math.max(0, this.bleed - dt * 0.0003)
+      else if (this.bandage > 0.15) this.bleed = Math.max(0, this.bleed - dt * 0.00012)
+      if (this.bleed < 0.0004) {
+        this.bleed = 0
+        this.woundSev = 0
+        if (this.bandage <= 0.15) this.woundSite = ''
+      }
+    } else this.blood = clamp(this.blood + dt * 0.002)
+    if (this.bandage > 0) {
+      const was = this.bandage
+      this.bandage = Math.max(
+        0,
+        this.bandage - dt * (0.004 + (!this.outdoors && this.air > 60 ? 0.012 : 0) + this.wetSkin * 0.006),
+      )
+      if (was > 0.15 && this.bandage <= 0.15 && this.woundSev >= 0.6)
+        this.bleed = Math.max(this.bleed, 0.4 * bleedFromSeverity(this.woundSev))
+      if (!this.bandage && !this.bleed) this.woundSite = ''
+    }
+    if (this.faint > 0) {
+      this.faint = Math.max(0, this.faint - dt)
+      if (!this.faint) {
+        this.faintCooldown = 12
+        if (!fatal) {
+          // A neighbour heard the thud and patched you up.
+          this.blood = Math.max(this.blood, 0.35)
+          this.bleed = 0
+          this.woundSev = 0
+          this.bandage = 1
+          this.patched = true
+        } else this.bleed *= 0.5
+      }
+    } else if (this.blood < 0.25 && !this.faintCooldown && (this.bleed > 0 || this.blood < 0.2))
+      this.faint = 5
   }
   collect(c: Config) {
     if (
@@ -468,6 +576,7 @@ export class Sauna {
     if (rules(c).finiteWood && !this.rack) return false
     if (this.rack) this.rack--
     this.carried++
+    this.carriedGrade += (this.rackGrade - this.carriedGrade) / this.carried
     return true
   }
   /** Stocked-rack mode: carry ready logs from the outdoor woodpile (up to 4). */
@@ -480,6 +589,8 @@ export class Sauna {
   returnWood() {
     if (this.paused || this.transfer) return 0
     const n = Math.min(23 - this.rack, this.carried)
+    if (n > 0)
+      this.rackGrade += ((this.carriedGrade - this.rackGrade) * n) / (this.rack + n)
     this.rack += n
     this.carried -= n
     return n
@@ -517,6 +628,8 @@ export class Sauna {
     this.transferId++
     if (dest === 'sauna') {
       this.woodAge = 0
+      const load = Math.max(0, this.fuel)
+      this.fuelGrade += (this.carriedGrade - this.fuelGrade) / (load + 1)
       this.fuel++
       this.record('load')
     } else this.tubFuel++
@@ -1012,7 +1125,7 @@ export class Sauna {
       : clamp((this.tubHeat - 0.12) * 1.32)
   }
   get incapacitated() {
-    return this.blackout > 0 || !!this.death
+    return this.blackout > 0 || !!this.death || this.faint > 0
   }
   lightTub() {
     if (
@@ -1174,6 +1287,7 @@ export class Sauna {
     } else {
       this.hiccupTimer = Math.max(this.hiccupTimer, 8)
     }
+    this.stepBlood(dt, c)
     const core = this.body.core
     const drowning =
       c.drownRisk &&
@@ -1182,7 +1296,9 @@ export class Sauna {
       this.body.shock > 0.3 &&
       this.impair > 0.6
     const danger =
-      this.cold > 0.96
+      this.blood <= 0.05 && c.realistic && c.fatalRisk
+        ? 'Blood loss'
+        : this.cold > 0.96
         ? 'Exposure'
         : !this.outdoors && this.fire > 0.82
           ? 'Cabin fire'
@@ -1400,7 +1516,8 @@ export class Sauna {
     return (
       (0.42 + draft * 0.93) *
       clamp(fuel * 4, 0.25, 1) *
-      clamp(0.79 + fuel * 0.15, 0, 1.12)
+      clamp(0.79 + fuel * 0.15, 0, 1.12) *
+      gradeBurn(this.fuelGrade)
     )
   }
   burnSeconds(draft: number) {
@@ -1456,6 +1573,7 @@ export class Sauna {
             : 'Split wood outside and stock the rack'
         this.rack--
       }
+      this.fuelGrade += (this.rackGrade - this.fuelGrade) / (Math.max(0, this.fuel) + 1)
       this.fuel += 1
       this.record('load')
       this.woodAge = 0

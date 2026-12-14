@@ -62,7 +62,20 @@ void main(){
  float d=dot(q,q),k=attr.z,a=attr.w;
  if(d>=1.)discard;
  vec3 c=vec3(1.);
- if(k>=0.){
+ if(k< -30.5){
+   // Blood drop (chopping wound): dark red with a wet highlight. fract(k) carries the light level.
+   float L=clamp((k+31.45)/.9,0.,1.);
+   float hi=smoothstep(.5,.05,length(q-vec2(-.3,.35)));
+   c=(mix(vec3(.30,.012,.016),vec3(.55,.05,.05),1.-d)+vec3(.5,.3,.3)*hi*.5)*(.3+.7*L);
+   a*=smoothstep(1.,.6,d);
+ }else if(k< -29.5){
+   // Wood chip: pale split wood or a darker bark fleck (variant in fract of the size).
+   float L=clamp((k+30.45)/.9,0.,1.);
+   float bark=step(.4,fract(attr.x*1000.));
+   vec3 pale=mix(vec3(.80,.62,.40),vec3(.95,.82,.60),.5+.5*q.y);
+   c=mix(pale,vec3(.30,.20,.13),bark)*(.25+.75*L);
+   a*=smoothstep(1.,.55,d);
+ }else if(k>=0.){
    // Plumes with a palette slot carry it as seed + 100*(slot+1).
    float slotCode=floor(k/100.+.001);
    k-=slotCode*100.;

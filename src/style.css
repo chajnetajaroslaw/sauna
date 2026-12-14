@@ -2337,3 +2337,16 @@ details.group[open] summary svg:last-child {
   border-color: #ff6b4466;
   background: #ff542e1c;
 }
+/* Axe wind-up gauge: charge marker over a power band (scale 0..1.2 charge). */
+#swing.chop {
+  background: linear-gradient(
+    to right,
+    #281909c4 var(--lo),
+    #ffb654 var(--lo) var(--hi),
+    #7a2a12c9 var(--hi)
+  );
+  transition: box-shadow 0.12s;
+}
+#swing.chop.band {
+  box-shadow: 0 0 0 1px #ffd99a, 0 0 12px #ffb65499;
+}

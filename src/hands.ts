@@ -30,7 +30,9 @@ import type { Stains } from './stains'
 import { names } from './gear'
 import { yard, ground, waterline } from './levels'
 import type { furnish } from './room'
-import { DROPS, splitImpact } from './model'
+import { DROPS } from './model'
+import { createChopGame } from './chopgame'
+import type { Billet } from './chopping'
 import { createPourMode } from './pourmode'
 import { rules } from './difficulty'
 import { aimJitter } from './impairment'
@@ -200,6 +202,10 @@ type Dropped = {
   /** Liquid left in a thrown bottle (0..1) — spills as stains, steam or aroma when it shatters. */
   beerLevel?: number
   debris?: number
+  /** Split quality of a loose log (0..1). */
+  grade?: number
+  /** A whole round that toppled or was dropped. */
+  round?: Billet
   cigarette?: {
     burn: number
     ash: number
@@ -242,6 +248,37 @@ export function createHands(
     wipeSoundAt = -1,
     strokePoint: V | undefined
   const dropped: Dropped[] = []
+  const chop = createChopGame({
+    cam,
+    m,
+    s,
+    c,
+    sound,
+    effects,
+    host: {
+      holding: () => holding,
+      carry(round) {
+        if (round) {
+          holding = 'round'
+          age = 0
+        } else if (holding === 'round') holding = ''
+      },
+      stash() {
+        if (holding === 'axe') release()
+      },
+      pickAxe: () => pickup('axe'),
+      say: (msg) => announce(msg),
+      loose: (pos, vel, spin, yaw, grade) => loose(pos, vel, spin, yaw, grade),
+      dropRound(mesh, velocity, spin, round) {
+        const rounds = dropped.filter((b) => b.round)
+        if (rounds.length >= 6) {
+          rounds[0].mesh.dispose()
+          dropped.splice(dropped.indexOf(rounds[0]), 1)
+        }
+        dropped.push({ mesh, velocity, spin, rest: false, round })
+      },
+    },
+  })
   const drops: Drop[] = []
   const kitchen = cooktop(m)
   const smoking = new Smoking()
@@ -371,10 +408,6 @@ export function createHands(
     lastSpillNote = -10,
     lastAlcoholStage = '',
     lastTransfer = 0,
-    swing = -1,
-    strikeAge = 5,
-    roundReady = true,
-    impact: (() => void) | undefined,
     gesture = '',
     gestureAge = 10,
     leftGesture = '',
@@ -505,12 +538,13 @@ export function createHands(
     props?.gear.cig.update(0, 0, 0, false)
     effects.emberTip = null
     s.unscoop()
+    if (holding === 'round') chop.dropHeld(0.4)
     holding = ''
     offhand = ''
     rightBeer = freshBeer()
     leftBeer = freshBeer()
     beerSpilling = false
-    swing = -1
+    chop.cancel()
     gesture = ''
     gestureAge = 10
     leftGesture = ''
@@ -527,9 +561,6 @@ export function createHands(
     wipe = undefined
     strokePoint = undefined
     glass.clear()
-    roundReady = true
-    strikeAge = 5
-    impact = undefined
     s.clearBeers()
     rightBeer = freshBeer()
     leftBeer = freshBeer()
@@ -549,6 +580,7 @@ export function createHands(
     drops.length = 0
     reach.setAll(0)
     dropped.splice(0).forEach((o) => o.mesh.dispose())
+    chop.reset()
     active = false
     if (s.carried) holding = 'log'
   }
@@ -558,6 +590,7 @@ export function createHands(
     if (
       !on &&
       holding !== 'log' &&
+      holding !== 'round' &&
       !meal &&
       holding !== 'beer' &&
       holding !== 'cigarette' &&
@@ -788,71 +821,20 @@ export function createHands(
       )
     }
   }
-  function loose(position: V, velocity: V, spin: number, yaw: number) {
+  function loose(position: V, velocity: V, spin: number, yaw: number, grade?: number) {
     const mesh = log.clone('loose wood', null)
     mesh.parent = null
     mesh.setEnabled(true)
     mesh.position.copyFrom(position)
     mesh.rotation.set(0.26, yaw, 0)
     const logs = dropped.filter(
-      (b) => !b.debris && !b.meal && !b.beer && !b.cigarette,
+      (b) => !b.debris && !b.meal && !b.beer && !b.cigarette && !b.round,
     )
     if (logs.length >= 36) {
       logs[0].mesh.dispose()
       dropped.splice(dropped.indexOf(logs[0]), 1)
     }
-    dropped.push({ mesh, velocity, spin, rest: false })
-  }
-  function chop() {
-    if (strikeAge < 0.42) return
-    if (!roundReady) {
-      roundReady = true
-      sound.burst(350, 0.27, 0.39)
-      return
-    }
-    if (swing < 0) {
-      swing = 0
-      return
-    }
-    const { stump } = yard(c.level)
-    const p = new V(stump.x, 1.014, stump.z)
-    const dir = cam.getDirection(V.Forward())
-    const offset = V.Cross(dir, p.subtract(cam.position)).length()
-    const hit = splitImpact(swing, offset)
-    swing = -1
-    strikeAge = 0
-    sound.burst(310, 0.236, 0.53, 0.15)
-    sound.tone(176, 0.19, 0.16, 0.15, false, 0.006, 63)
-    if (
-      hit < 9 ||
-      V.Distance(p, cam.position) > 2.02 ||
-      V.Dot(dir, p.subtract(cam.position)) < 0
-    ) {
-      announce(
-        offset > 0.15
-          ? 'Miss · aim at the centre'
-          : 'Too light · strike in the gold zone',
-      )
-      return
-    }
-    const yaw = cam.rotation.y
-    impact = () => {
-      roundReady = false
-      s.record('split')
-      sound.burst(1760, 0.34, 0.56, 0.14)
-      for (const sign of [-1, 1]) {
-        const lateral = new V(dir.z, 0, -dir.x)
-          .normalize()
-          .scale(sign * (0.78 + hit * 0.027))
-        loose(
-          p.add(new V(sign * 0.067, -0.17, 0)),
-          lateral.add(new V(0, 1.13, -0.17)),
-          sign * 6,
-          yaw,
-        )
-      }
-      announce('Split · Q to put the axe back, E to gather')
-    }
+    dropped.push({ mesh, velocity, spin, rest: false, grade })
   }
   function leaveTub() {
     if (!s.bathing) return
@@ -1149,11 +1131,8 @@ export function createHands(
         s.diving = !s.diving
         sound.burst(s.diving ? 320 : 1020, 0.71, 0.39)
       })
-    if (swing >= 0)
-      return offer(
-        'Strike · ' + Math.round((splitImpact(swing, 0) / 25.43) * 100) + '%',
-        chop,
-      )
+    const chopBusy = chop.busyOffer()
+    if (chopBusy) return offer(chopBusy.text, chopBusy.go)
     const setMusicVol = (v: number) => {
       c.music = clamp(v)
       sound.tone(540 + c.music * 280, 0.06, 0.03, 0, false, 0.004)
@@ -1355,9 +1334,21 @@ export function createHands(
           )
       }
     }
+    if (!holding || holding === 'axe')
+      for (const body of dropped) {
+        const r = body.round
+        if (!r || !body.rest) continue
+        const p = body.mesh.position
+        add(p.x, p.y, p.z, 0.3, 'Pick up round', () => {
+          body.mesh.dispose()
+          dropped.splice(dropped.indexOf(body), 1)
+          chop.pickRound(r)
+        }, 2.2)
+      }
     if (!holding || s.carried || canPairWith('meat')) {
       for (const body of dropped) {
         if (
+          body.round ||
           body.debris ||
           body.beer ||
           body.cigarette ||
@@ -1383,7 +1374,10 @@ export function createHands(
             body.mesh.dispose()
             dropped.splice(dropped.indexOf(body), 1)
             if (body.meal) takeFood(body.meal)
-            else pickup('log')
+            else {
+              pickup('log')
+              if (body.grade !== undefined) s.carryGrade(body.grade)
+            }
           },
           2.24,
         )
@@ -1577,23 +1571,7 @@ export function createHands(
           },
           2.1,
         )
-      if (holding === 'axe' || !holding)
-        add(
-          stump.x,
-          1.01,
-          stump.z,
-          0.48,
-          !holding
-            ? 'Take splitting axe'
-            : roundReady
-              ? 'Raise axe · aim at centre'
-              : 'Set another round',
-          () => {
-            if (!holding) pickup('axe')
-            else chop()
-          },
-          2.02,
-        )
+      chop.offers(add)
       if (!holding || s.carried || hasMatches()) {
         const needsMatch = c.requireMatches && !hasMatches()
         add(
@@ -2351,7 +2329,7 @@ export function createHands(
       if (distTub >= 0.88 && distTub <= 1.12)
         return { y: 1.02, outside: true, kind: 'rim' }
       if (distTub < 0.88) return { y: 0.85, outside: true, kind: 'tub' }
-      if (!roundReady && Math.hypot(x - stump.x, z - stump.z) < 0.25)
+      if (!chop.billet && Math.hypot(x - stump.x, z - stump.z) < 0.25)
         return { y: 0.57, outside: true, kind: 'stump' }
       if (porch) return { y: 0, outside: true, kind: 'porch' }
       const h = ground(land, x, z)
@@ -2645,6 +2623,11 @@ export function createHands(
       return
     }
     if (!holding) return
+    if (holding === 'round') {
+      chop.dropHeld(2.2)
+      sound.burst(430, 0.163, 0.16)
+      return
+    }
     if (holding === 'cigarette') {
       snapCigarette(0.32)
       return
@@ -2854,6 +2837,7 @@ export function createHands(
         !body.beer &&
         !body.debris &&
         !body.cigarette &&
+        !body.round &&
         Math.abs(p.x - sx) < 0.31 &&
         Math.abs(p.y - 0.52) < 0.24 &&
         Math.abs(p.z - sz + 0.476) < 0.15 &&
@@ -2939,7 +2923,9 @@ export function createHands(
           floor = Math.max(floor, 0.408)
       }
       body.mesh.rotation.x += dt * body.spin
-      const radius = body.meal
+      const radius = body.round
+        ? body.round.radius
+        : body.meal
         ? 0.03
         : body.cigarette
           ? 0.008
@@ -3051,7 +3037,7 @@ export function createHands(
         v.x *= 0.8
         v.z *= 0.8
         body.spin *= 0.52
-        body.mesh.rotation.x = 0
+        body.mesh.rotation.x = body.round ? Math.PI / 2 : 0
         body.mesh.rotation.z += dt * v.x * 3
         if (v.length() < 0.14) {
           body.rest = true
@@ -3303,12 +3289,7 @@ export function createHands(
         mats[i].rotation.y = pad.yaw
       }
     }
-    strikeAge += dt
-    if (impact && strikeAge >= 0.15) {
-      impact()
-      impact = undefined
-    }
-    current.exterior.round.setEnabled(roundReady)
+    chop.update(dt, current.exterior.round, active)
     current.gear.indoorMatches.setEnabled(!(hasMatches() && !s.outdoors))
     for (const { key, mesh, home, rotation } of items) {
       if (holding === key) {
@@ -3461,10 +3442,6 @@ export function createHands(
       announce('Down to the filter · Q to snap')
     }
     if (!active) return
-    if (swing >= 0) {
-      swing += dt
-      if (swing > 1.65) swing = -1
-    }
     const lastGesture = gestureAge
     gestureAge += dt
     const crossed = (at: number) => lastGesture < at && gestureAge >= at
@@ -3615,15 +3592,17 @@ export function createHands(
     )
     const pulse = Math.sin(Math.PI * smooth(gestureAge / 1.12))
     if (holding === 'axe') {
-      const lift = swing >= 0 ? Math.sin((swing * Math.PI) / 1.65) : 0
-      const hit =
-        smooth(strikeAge / 0.16) * (1 - smooth((strikeAge - 0.17) / 0.44))
+      const { lift, hit, shake } = chop.axePose()
       grip.position.addInPlaceFromFloats(
-        -0.14 * hit,
+        -0.14 * hit + shake * 0.4,
         0.29 * lift - 0.11 * hit,
         0.21 * hit,
       )
       grip.rotation.x += 0.43 - 1.25 * lift + 1.18 * hit
+      grip.rotation.z += shake * 2
+    } else if (holding === 'round') {
+      grip.position.addInPlaceFromFloats(0.05, -0.16, 0.08)
+      grip.rotation.z += 0.7
     } else if (meal && holding === meal.kind) {
       grip.position.addInPlaceFromFloats(
         0.079 + (0.049 * meal.bites - 0.239) * pulse,
@@ -3900,6 +3879,8 @@ export function createHands(
             ? 'Aim at the bucket'
             : holding === 'axe'
               ? 'Aim at the round'
+              : holding === 'round'
+                ? 'Set it on the chopping block'
               : s.outdoors
                 ? 'Walk to the creek, tub or block'
                 : 'Look at an object')
@@ -3922,8 +3903,25 @@ export function createHands(
     get logs() {
       return s.carried
     },
+    /** Wind-up charge 0..1.25, or -1 when not winding up (legacy consumers). */
     get swing() {
-      return swing
+      return chop.charge
+    },
+    chop,
+    /** LMB/E hold on the block: true when the press was taken by the axe. */
+    chopHold(down: boolean) {
+      if (!active) return false
+      return chop.hold(down)
+    },
+    chopWiggle(dx: number, dy = 0) {
+      chop.noteLook(dx, dy)
+      chop.feedWiggle(dx)
+    },
+    chopLook() {
+      return chop.lookScale()
+    },
+    get chopKick() {
+      return chop.kick
     },
     toss,
     putBeerDown,

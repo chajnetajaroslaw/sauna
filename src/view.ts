@@ -386,6 +386,7 @@ export function createView(
     smokeLmbAt = 0,
     beerLmb = false,
     ladleLmb = false,
+    chopLmb = false,
     beerRmb = false,
     beerLmbAt = 0,
     beerRmbAt = 0,
@@ -412,6 +413,10 @@ export function createView(
     }
     if (e.button === 0) {
       cleaning = false
+      if (chopLmb) {
+        chopLmb = false
+        hands.chopHold(false)
+      }
       if (peeLmb) {
         peeLmb = false
         pee.setHeld(false, s)
@@ -450,7 +455,8 @@ export function createView(
     }
     spikes = 0
     lookAvg = lookAvg * 0.6 + size * 0.4
-    const sens = 0.00235 * c.sensitivity * lookScale()
+    hands.chopWiggle(mx, my)
+    const sens = 0.00235 * c.sensitivity * lookScale() * hands.chopLook()
     // Over the stove in pour mode the ladle takes the motion first.
     const [lx, ly] = hands.active
       ? hands.pourMode.look(mx, my, lookScale())
@@ -591,6 +597,21 @@ export function createView(
       }
       return
     }
+    if (e.button === 0 && hands.active && hands.chopHold(true)) {
+      // Axe on the block: hold LMB to wind up, release to strike.
+      chopLmb = true
+      sound.start()
+      if (
+        e.pointerType === 'mouse' &&
+        !document.pointerLockElement &&
+        !document.body.classList.contains('explorePanel')
+      ) {
+        try {
+          Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+        } catch {}
+      }
+      return
+    }
     if (hands.active && hands.holding === 'cigarette') {
       if (e.button === 0 && !hands.aimingWorld()) {
         smokeLmb = true
@@ -668,10 +689,17 @@ export function createView(
     }
     px = e.clientX
     py = e.clientY
-    const sens = 0.003 * c.sensitivity * lookScale()
+    hands.chopWiggle(-x, -y)
+    const sens = 0.003 * c.sensitivity * lookScale() * hands.chopLook()
     look(-x * sens, -y * sens)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 0 && chopLmb) {
+      chopLmb = false
+      hands.chopHold(false)
+      drag = false
+      return
+    }
     if (e.button === 0 && ladleLmb) {
       ladleLmb = false
       hands.pourMode.pour(false)
@@ -809,6 +837,10 @@ export function createView(
     beerRmb = false
     peeLmb = false
     peeRmb = false
+    if (chopLmb) {
+      chopLmb = false
+      hands.chopHold(false)
+    }
     if (ladleLmb) {
       ladleLmb = false
       hands.pourMode.pour(false)
@@ -1034,13 +1066,14 @@ export function createView(
         sound.tone(360, 0.06, 0.038, 0, false, 0.008, 610)
         sound.burst(1100, 0.045, 0.055, 0.015)
       }
-      // Visual sway: impairment and overheating dizziness, comfort-scaled.
+      // Visual sway: impairment, overheating and blood-loss dizziness, comfort-scaled.
       const drunkCurve =
         c.motion && !s.paused
           ? clamp(
               swayAmount(s.impair * c.drunkVision) +
                 s.heatOver * 0.6 +
-                0.6 * smooth((sick.nausea - 0.3) / 0.7) * Number(c.sicknessMode > 0),
+                0.6 * smooth((sick.nausea - 0.3) / 0.7) * Number(c.sicknessMode > 0) +
+                0.7 * smooth((0.55 - s.blood) / 0.4),
               0,
               1.3,
             ) * c.fxSway
@@ -1049,6 +1082,8 @@ export function createView(
       const coughPulse = Math.max(st.coughPulse, sick.coughPulse)
       const gagDip =
         c.motion && sick.gag > 0 ? 0.18 * smooth((GAG_TIME - sick.gag) / 0.35) : 0
+      const ck = c.motion && c.chopFx ? hands.chopKick : { pitch: 0, roll: 0 }
+      const chopKicking = Math.abs(ck.pitch) + Math.abs(ck.roll) > 0.0005
       const drunkSwayPitch =
         (0.013 * Math.sin(s.time * 0.78) + 0.007 * Math.cos(s.time * 1.41)) *
         drunkCurve
@@ -1061,7 +1096,8 @@ export function createView(
         drunkCurve > 0.01 ||
         bs.pose > 0.01 ||
         s.hiccupPulse > 0.01 ||
-        stumble.t < 0.25
+        stumble.t < 0.25 ||
+        chopKicking
       const targetPitch =
         c.motion && !s.paused
           ? coughPulse * 0.055 +
@@ -1069,7 +1105,8 @@ export function createView(
             st.inhalePose * 0.012 -
             bs.pose * 0.046 +
             drunkSwayPitch -
-            s.hiccupPulse * 0.024
+            s.hiccupPulse * 0.024 +
+            ck.pitch
           : 0
       const targetRoll =
         c.motion && !s.paused
@@ -1080,7 +1117,8 @@ export function createView(
                 drunkSwayRoll +
                 (c.motion && stumble.t < 0.25
                   ? stumble.roll * Math.sin((stumble.t / 0.25) * Math.PI) * c.fxShake
-                  : 0),
+                  : 0) +
+                ck.roll,
               -0.075,
               0.075,
             )
