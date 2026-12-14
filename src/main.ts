@@ -3043,10 +3043,11 @@ view.run(
     if (acc > 0.13) {
       acc = 0
       refresh()
+      const loading = !!$('loading')
       // Non-invasive cabin scent whisper strip (works in both seated & Explore!)
       const scents = view.smellHints()
       const sStrip = $('scentStrip')
-      if (scents.length && !hidden && !s.death) {
+      if (scents.length && !loading && !hidden && !s.death) {
         sStrip.hidden = false
         sStrip.innerHTML =
           '<span class="scentLead">Air</span>' +
@@ -3063,7 +3064,7 @@ view.run(
       // Procedure Guide & Exit Timing Advisor (respects toggleable c.guideLevel 0/1/2)
       const gHud = $('guideHud')
       const gd = view.guideState()
-      if (gd.level > 0 && !hidden && !s.death && !current) {
+      if (gd.level > 0 && !loading && !hidden && !s.death && !current) {
         gHud.hidden = false
         gHud.className = `glass lvl-${gd.level} exit-${gd.exit.level}${gd.urgent ? ' urgent' : ''}`
         let gHtml =
