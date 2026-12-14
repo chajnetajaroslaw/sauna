@@ -606,7 +606,9 @@ function stoveOverview(remaining: number, suppress = false) {
   set(
     'fireAdvice',
     manual && !s.hatchOpen
-      ? 'E · Open the firebox door'
+      ? s.lit && view.hands.holding === 'log' && s.fuel <= 4.01
+        ? 'E · Quick-add log · R · Open firebox'
+        : 'E · Open the firebox door'
       : manual && s.hatchOpen && s.lit
         ? 'R · Close the firebox door'
         : s.paused
@@ -791,7 +793,10 @@ function difficulty(full: boolean) {
             title('Hazards') +
             swh('exposureRisk', 'Cold exposure', 'Long icy swims strain your body.') +
             swh('heatRisk', 'Heat exhaustion', 'Staying far past your limit can make you faint.') +
-            swh('fireRisk', 'Fire from an open firebox', 'At 180°C and above a roaring open firebox can scatter sparks. A high draft and an open cabin door accelerate the burn.') +
+            swh('fireRisk', 'Cabin fire hazard', 'Open hot fireboxes, overfired stoves and stray lit cigarettes can catch dry cedar. Quick-add (E) is safe for 1 log.') +
+            title('Fire intensity') +
+            choose('fireIntensity', ['Forgiving', 'Normal', 'Wild']) +
+            hint('Forgiving: longer safe window & slow spread. Normal/Wild: faster sparks & unwanted fires from overheating or dropped cigarettes.') +
             swh('airRisk', 'Stale air & coughing', 'Open the vent or door for fresh air.') +
             swh('blackoutRisk', 'Blackouts with stale air', 'Needs stale air to be on.') +
             swh('drownRisk', 'Drowning', 'Diving drunk into a cold shock is dangerous.') +
@@ -1951,6 +1956,14 @@ function refresh() {
   if (s.fire > 0.15) {
     badges.push(
       `<span class="vTag vWarn">${s.fire > 0.68 ? 'Fire spreading · close stove' : 'Sparks · close stove'}</span>`,
+    )
+  } else if (c.fireRisk && s.fireboxHazard && s.fireboxFlare > 0.5) {
+    badges.push(
+      `<span class="vTag vWarn">${c.draft > 0.5 && s.stones >= 260 ? 'Embers rising · close hatch or air intake' : 'Embers rising · close firebox'}</span>`,
+    )
+  } else if (c.fireRisk && c.fireIntensity >= 1 && s.stoveOverheat > 0.35) {
+    badges.push(
+      `<span class="vTag vWarn">Stove overheating · lower intake or splash stones</span>`,
     )
   }
   if (s.distress > 0.34) {

@@ -140,6 +140,7 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
       ...relaxed,
       fireRisk: true,
       fireSpread: true,
+      fireIntensity: 0,
       airRisk: true,
       manualVomit: true,
       vomitStomachLimit: false,
@@ -186,6 +187,7 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
     patch: {
       ...realistic,
       fireSpread: true,
+      fireIntensity: 1,
       aromaHeatResponse: true,
       manualVomit: true,
       vomitStomachLimit: true,
@@ -210,6 +212,7 @@ export const experiences: Record<ExperienceId, ExperiencePreset> = {
       requireMatches: true,
       exposureRisk: true,
       fireSpread: true,
+      fireIntensity: 2,
       aromaHeatResponse: true,
       heatRisk: true,
       fireRisk: true,

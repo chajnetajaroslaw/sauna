@@ -203,6 +203,8 @@ export const defaults = {
   radarEnabled: true,
   /** Cabin fires spread across floor, benches and walls, leaving charred wood until extinguished. */
   fireSpread: true,
+  /** Fire hazard tuning: 0 Forgiving, 1 Normal (forgiving + unwanted fires), 2 Wild. */
+  fireIntensity: 1,
   /** Procedure helper guidance level: 0 Off, 1 Subtle step pill, 2 Full checklist + waypoints. */
   guideLevel: 1,
   /** Interactive breathwork (B) for relaxation, cold shock & nausea relief. */
@@ -265,6 +267,7 @@ export function readConfig(data: any): Config {
     fogRegrowth: [0, 1, 2],
     aromaFx: [0, 1, 2],
     sicknessMode: [0, 1, 2],
+    fireIntensity: [0, 1, 2],
     guideLevel: [0, 1, 2],
     sicknessSens: [0, 1, 2, 3],
     speakerColor: [0, 1, 2, 3],
@@ -559,7 +562,7 @@ export class Sauna {
     return this.armful[index] ?? stockLog
   }
   queued = 0
-  transfer: '' | 'sauna' | 'tub' = ''
+  transfer: '' | 'sauna' | 'saunaQuick' | 'tub' = ''
   transferAge = 1
   transferId = 0
   snow = 0
@@ -616,6 +619,10 @@ export class Sauna {
     this.water = rules(c).gatherWater ? 0 : 2000
     if (rules(c).prefilledRack) this.rack = 23
     this.rounds = rules(c).mustSplit ? 10 : 99
+    this.fireboxFlare = 0
+    this.fireboxStir = 0
+    this.stoveOverheat = 0
+    this.overheatIgnite = false
   }
   /** Open (or worsen) a wound from the axe. */
   wound(sev: number, site: 'shin' | 'hand') {
@@ -752,8 +759,12 @@ export class Sauna {
     if (!this.transfer) this.nextPiece(dest)
     return true
   }
-  private nextPiece(dest: 'sauna' | 'tub') {
+  private nextPiece(dest: 'sauna' | 'saunaQuick' | 'tub') {
     this.transfer = ''
+    if (dest === 'saunaQuick') {
+      this.queued = 0
+      return
+    }
     if (!this.queued) return
     if (!this.carried || (dest === 'sauna' ? !this.hatchOpen : !this.tubOpen)) {
       this.queued = 0
@@ -767,7 +778,39 @@ export class Sauna {
     if (dest === 'sauna') {
       this.woodAge = 0
       this.loadFuel(piece)
+      // Tossing logs one by one into an open burning firebox stirs up live embers.
+      if (this.lit && this.stones >= 180 && this.burn > 0.72) {
+        const hotT = clamp((this.stones - 180) / 140, 0, 1.3)
+        this.addFireboxStir(0.18 + 0.18 * hotT)
+      }
     } else this.tubFuel += fuelValue(piece)
+  }
+  /** Quickly crack the closed firebox, toss 1 log in, and shut it automatically. */
+  quickLoadSauna(c: Config) {
+    if (
+      this.paused ||
+      this.hatchOpen ||
+      !this.lit ||
+      !this.carried ||
+      this.transfer ||
+      this.fuel > 4.01 ||
+      this.woodAge < 1.04
+    )
+      return false
+    const piece = this.armful.pop()!
+    this.transfer = 'saunaQuick'
+    this.transferAge = 0
+    this.transferId++
+    this.woodAge = 0
+    this.loadFuel(piece)
+    // A single quick log is always safe; spamming back-to-back on a blazing stove
+    // with wide-open air vents can still build enough ember flare to spill sparks.
+    if (c.fireRisk && this.stones >= 180 && this.burn > 0.72) {
+      const hotT = clamp((this.stones - 180) / 140, 0, 1.3)
+      const draftT = 0.45 + 0.75 * c.draft + (this.doorOpen ? 0.35 : 0)
+      this.addFireboxStir(clamp(0.14 + 0.24 * hotT * draftT, 0.14, 0.52))
+    }
+    return true
   }
   scenario = 0
   progress = 0
@@ -782,9 +825,47 @@ export class Sauna {
   doorOpen = false
   doorPuff = 0
   hatchOpen = false
-  /** Shared ignition threshold for the simulation, fire map and air analyzer. */
+  /** 0..1+ ember flare pressure while a hot firebox is exposed; sparks spill at >= 1. */
+  fireboxFlare = 0
+  private fireboxStir = 0
+  /** 0..1 thermal scorch buildup when stove is severely overfired (>= 340°C) with high intake. */
+  stoveOverheat = 0
+  private overheatIgnite = false
+  /** Shared ignition regime for the simulation, fire map and air analyzer. */
   get fireboxHazard() {
-    return this.hatchOpen && this.lit && this.stones >= 180 && this.burn > 0.85
+    return this.hatchOpen && this.lit && this.stones >= 180 && this.burn > 0.72
+  }
+  /**
+   * Ember flare buildup rate (flare units / sec; 1.0 = sparks spill onto the cedar).
+   * Gives a multi-second grace window at moderate sauna heat and shrinks quickly
+   * when overfired with wide-open stove air intake or cabin cross-draft.
+   */
+  fireboxRiskRate(c: Config) {
+    if (!this.fireboxHazard) return 0
+    const sens = [0.65, 1.0, 1.5][c.fireIntensity] ?? 1.0
+    const heatT = clamp((this.stones - 180) / 140, 0, 1.35)
+    const heatF = 0.42 + heatT * 0.95 + heatT * heatT * 0.35
+    const intake = 0.38 + 0.85 * c.draft
+    const cross = (this.doorOpen ? 0.42 : 0) + 0.22 * c.vent
+    const burnF = 0.68 + 0.45 * clamp(this.burn - 0.85, 0, 1.4)
+    return 0.24 * sens * heatF * (intake + cross) * burnF
+  }
+  private addFireboxStir(amount: number) {
+    if (amount <= 0) return
+    this.fireboxFlare = Math.min(1.5, this.fireboxFlare + amount)
+    this.fireboxStir = Math.min(1.5, this.fireboxStir + amount)
+  }
+  /** Consumed by FireField each tick so log-stirred sparks stay synced with Sauna. */
+  takeFireboxStir() {
+    const v = this.fireboxStir
+    this.fireboxStir = 0
+    return v
+  }
+  /** Consumed by FireField when an overfired stove scorches adjacent dry timber. */
+  takeOverheatIgnite() {
+    const v = this.overheatIgnite
+    this.overheatIgnite = false
+    return v
   }
   tubOpen = false
   tubFuel = 0
@@ -1365,7 +1446,9 @@ export class Sauna {
     if (this.transfer) {
       this.transferAge += dt
       if (this.transfer === 'sauna') this.woodAge = 3.1 * this.transferAge
-      if (this.transferAge >= 0.36) this.nextPiece(this.transfer)
+      else if (this.transfer === 'saunaQuick') this.woodAge = 1.55 * this.transferAge
+      const dur = this.transfer === 'saunaQuick' ? 0.72 : 0.36
+      if (this.transferAge >= dur) this.nextPiece(this.transfer)
     }
     const thaw = Math.min(this.snow, dt * clamp((this.stones - 46) / 120) * 73)
     this.snow -= thaw
@@ -1416,12 +1499,40 @@ export class Sauna {
     this.recoveryTime = this.swimming || this.bathing ? 45
       : !this.outdoors && !this.wetSkin ? 0 : Math.max(0, this.recoveryTime - dt)
     const unsafe = this.fireboxHazard
+    if (!c.fireRisk) {
+      this.fireboxFlare = 0
+      this.fireboxStir = 0
+      this.stoveOverheat = 0
+      this.overheatIgnite = false
+    } else if (unsafe) {
+      this.fireboxFlare = Math.min(1.5, this.fireboxFlare + dt * this.fireboxRiskRate(c))
+    } else {
+      this.fireboxFlare = Math.max(0, this.fireboxFlare - dt * 0.45)
+    }
+    // Unwanted fire from severely overfiring the stove (>= 335°C with high intake) in Normal/Wild mode.
+    if (c.fireRisk && c.fireIntensity >= 1 && this.lit && this.stones >= 335 && c.draft > 0.5) {
+      const overT = clamp((this.stones - 335) / 40, 0.25, 1.5)
+      const rate = (c.fireIntensity === 2 ? 0.088 : 0.055) * overT * (0.6 + 0.6 * c.draft)
+      this.stoveOverheat = Math.min(1, this.stoveOverheat + dt * rate)
+      if (this.stoveOverheat > 0.35 && !this.outdoors) {
+        this.aromas.char = Math.min(1.2, (this.aromas.char || 0) + dt * 0.035 * this.stoveOverheat)
+        this.scent = clamp(total(this.aromas))
+      }
+      if (this.stoveOverheat >= 1) {
+        this.stoveOverheat = 0.45
+        this.overheatIgnite = true
+        this.fire = Math.max(this.fire, 0.18)
+      }
+    } else {
+      this.stoveOverheat = Math.max(0, this.stoveOverheat - dt * 0.25)
+    }
+    const spilling = (unsafe || this.transfer === 'saunaQuick') && this.fireboxFlare >= 1
     const spreadActive = c.fireSpread && this.fireSpreadIntensity > 0.015
-    const fireDelta = unsafe
+    const fireDelta = spilling
       ? 0.047 + (spreadActive ? this.fireSpreadIntensity * 0.05 : 0)
       : spreadActive
         ? (this.fireSpreadIntensity - this.fire) * 0.45 + 0.012 * this.fireSpreadIntensity
-        : -0.13
+        : -0.18
     this.fire = c.fireRisk ? clamp(this.fire + dt * fireDelta) : 0
     if (spreadActive && c.fireRisk) {
       this.smoke = clamp(this.smoke + dt * this.fireSpreadIntensity * 0.55)
@@ -1576,6 +1687,10 @@ export class Sauna {
         this.oxygen = 1
         this.doorOpen = true
         this.hatchOpen = false
+        this.fireboxFlare = 0
+        this.fireboxStir = 0
+        this.stoveOverheat = 0
+        this.overheatIgnite = false
         this.distress = 0
         // You come to on the cooler floor, a little below your limit.
         if (c.bodyModel && core > this.heatLimit) {
@@ -1802,7 +1917,7 @@ export class Sauna {
     }
     if (this.paused) return 'Resume the session first'
     if (a === 'light') {
-      if (this.transfer === 'sauna') return 'Loading firewood'
+      if (this.transfer === 'sauna' || this.transfer === 'saunaQuick') return 'Loading firewood'
       if (this.lit) return 'The stove is already burning'
       if (this.fuel <= 0.01) return 'Add firewood first'
       if (this.woodAge < 1.04) return 'Loading firewood'
@@ -1994,7 +2109,7 @@ export class Sauna {
     }
     this.ripple *= Math.exp(-dt * 2)
     this.swirl *= Math.exp(-dt * 0.35)
-    if (this.transfer !== 'sauna') this.woodAge += dt
+    if (this.transfer !== 'sauna' && this.transfer !== 'saunaQuick') this.woodAge += dt
     this.matchAge += dt
     this.refillAge += dt
     if (this.refillLeft > 0) {

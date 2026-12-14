@@ -708,14 +708,19 @@ export class Effects {
       bz - 0.045 + (sz - bz - 0.13) * lift,
     )
     ladle.rotation.set(0, 2.62 - lift * 2.07, 0.11 + tilt * 1.17)
+    const quick = s.transfer === 'saunaQuick'
     const a = s.woodAge
     const door = Math.min(s.woodAge, s.matchAge)
-    const auto = smooth(door / 0.33) * (1 - smooth((door - 1.09) / 0.4))
+    const auto = quick
+      ? smooth(s.transferAge / 0.15) * (1 - smooth((s.transferAge - 0.46) / 0.24))
+      : smooth(door / 0.33) * (1 - smooth((door - 1.09) / 0.4))
     props.hatch.rotation.y +=
       (1.51 * (s.hatchOpen ? 1 : auto) - props.hatch.rotation.y) *
-      (1 - Math.exp(-dt * 12))
+      (1 - Math.exp(-dt * (quick ? 20 : 12)))
     const manual = !!s.transfer
-    log.setEnabled(manual ? s.transferAge < 0.29 : a < 1.04)
+    log.setEnabled(
+      quick ? s.transferAge < 0.44 : manual ? s.transferAge < 0.29 : a < 1.04,
+    )
     if (manual) {
       if (this.transferId !== s.transferId || s.transferAge < dt) {
         this.transferId = s.transferId
@@ -724,7 +729,9 @@ export class Effects {
       }
       const tub = s.transfer === 'tub'
       const dest = tub ? yard(c.level).stove : { x: sx, z: sz }
-      const f = smooth(s.transferAge / 0.29)
+      const f = quick
+        ? smooth((s.transferAge - 0.1) / 0.34)
+        : smooth(s.transferAge / 0.29)
       const lip = new V(
         dest.x,
         tub ? 0.455 : 0.52,

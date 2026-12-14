@@ -220,6 +220,7 @@ type Dropped = {
     smolder: number
     visual: CigaretteVisual
     wispAcc: number
+    scorch?: number
   }
 }
 export function createHands(
@@ -655,7 +656,47 @@ export function createHands(
       if (!s.transfer) announce('Firebox full')
       return
     }
+    if (dest === 'sauna' && s.lit && s.stones >= 180) {
+      const { sx, sz } = dimensions(c)
+      const hot = clamp((s.stones - 170) / 140)
+      effects.emitSparks(
+        new V(sx, 0.52, sz - 0.46),
+        Math.round(6 + 12 * hot),
+        1.1 + 1.1 * hot,
+        0.1,
+        1.1 + 0.7 * hot,
+      )
+    }
     if (!s.carried) holding = ''
+  }
+  function quickStoke() {
+    if (!s.quickLoadSauna(c)) {
+      if (!s.transfer) announce('Firebox full')
+      return
+    }
+    if (!s.carried) holding = ''
+    // Brisk hatch open -> log slide -> cast-iron latch shut.
+    sound.tone(382, 0.22, 0.062, 0, false, 0.015, 277)
+    sound.burst(453, 0.12, 0.18, 0.05)
+    sound.burst(520, 0.16, 0.22, 0.24)
+    sound.tone(360, 0.22, 0.062, 0.48, false, 0.015, 96)
+    sound.burst(440, 0.14, 0.2, 0.54)
+    const { sx, sz } = dimensions(c)
+    const hot = clamp((s.stones - 170) / 140)
+    effects.emitSparks(
+      new V(sx, 0.52, sz - 0.44),
+      Math.round(5 + 10 * hot),
+      0.9 + 0.9 * hot,
+      0.08,
+      0.9 + 0.6 * hot,
+    )
+    if (c.fireRisk && s.fireboxFlare >= 0.55 && s.stones >= 260) {
+      announce(
+        c.draft > 0.45
+          ? 'Stove blazing · lower air intake before adding more'
+          : 'Embers stirred · give it a moment',
+      )
+    }
   }
   function pickup(item: string, beer?: BeerHand) {
     const adding = holding === 'log' && item === 'log'
@@ -997,9 +1038,23 @@ export function createHands(
     }
     let removed = 0
     if (hit.kind === 'fire' && tool === 'water' && fire) {
-      const res = fire.field.extinguish(hit.x, hit.z, 0.34, dt * 2.8, 'water')
+      const res = fire.field.extinguish(hit.x, hit.z, 0.36, dt * 3.1, 'water')
       fire.flush()
       removed = res.suppressed + res.cooled
+      if (removed > 0.01) {
+        s.fire = Math.max(0, s.fire - dt * 0.32)
+        if (Math.random() < dt * 16) {
+          effects.emitSmokePuff(
+            new V(hit.x, hit.y + 0.05, hit.z),
+            new V((Math.random() - 0.5) * 0.22, 0.45 + Math.random() * 0.25, (Math.random() - 0.5) * 0.22),
+            0.05,
+            0.22,
+            0.8,
+            0.35,
+            0.08,
+          )
+        }
+      }
       const used = Math.min(s.loaded - 20, 110 * dt)
       for (const id in s.loadedMix) s.loadedMix[id] *= 1 - used / Math.max(1, s.loaded)
       s.loaded -= used
@@ -1239,13 +1294,15 @@ export function createHands(
     const seat = getSeat()
     if (s.transfer)
       return offer(
-        s.queued
-          ? 'Loading · ' + (s.queued + 1) + ' in line'
-          : s.carried
-            ? 'Load another piece'
-            : 'Loading…',
+        s.transfer === 'saunaQuick'
+          ? 'Adding log…'
+          : s.queued
+            ? 'Loading · ' + (s.queued + 1) + ' in line'
+            : s.carried
+              ? 'Load another piece'
+              : 'Loading…',
         () => {
-          if (s.transfer) load(s.transfer)
+          if (s.transfer && s.transfer !== 'saunaQuick') load(s.transfer)
         },
       )
     const cleanHit = cleanTool() ? stainAim(dir) : undefined
@@ -1558,8 +1615,8 @@ export function createHands(
           1.22,
           rear,
           0.54,
-          s.outdoors ? 'Quick enter' : 'Quick exit',
-          quickDoor,
+          'Close cabin door',
+          closeDoor,
           2.35,
         )
       } else {
@@ -2178,23 +2235,30 @@ export function createHands(
             sound.burst(540, 0.29, 0.26)
           },
         )
+      const canQuickAdd = !s.hatchOpen && s.lit && s.carried > 0 && s.fuel <= 4.01
+      const fireboxText = !s.hatchOpen
+        ? canQuickAdd
+          ? 'Quick-add log'
+          : 'Open firebox door'
+        : s.carried && s.fuel <= 4.01
+          ? 'Load the firebox'
+          : !s.lit && s.fuel
+            ? needsMatch
+              ? 'Need matches · Grab from rack or table'
+              : 'Strike a match'
+            : 'Close firebox door'
       add(
         sx,
         0.54,
         sz - 0.41,
         0.46,
-        !s.hatchOpen
-          ? 'Open firebox door'
-          : s.carried
-            ? 'Load the firebox'
-            : !s.lit && s.fuel
-              ? needsMatch
-                ? 'Need matches · Grab from rack or table'
-                : 'Strike a match'
-              : 'Close firebox door',
+        fireboxText,
         () => {
-          if (!s.hatchOpen) return hinge('hatchOpen')
-          if (s.carried) return load('sauna')
+          if (!s.hatchOpen) {
+            if (canQuickAdd) return quickStoke()
+            return hinge('hatchOpen')
+          }
+          if (s.carried && s.fuel <= 4.01) return load('sauna')
           if (!s.lit && s.fuel) {
             if (needsMatch) {
               announce('Pick up matches from the log rack or table first')
@@ -2207,6 +2271,10 @@ export function createHands(
         },
         2.16,
       )
+      if (canQuickAdd && selected && selected.text === fireboxText) {
+        selected.alt = 'Open firebox door'
+        selected.other = () => hinge('hatchOpen')
+      }
       if (s.hatchOpen)
         add(
           sx - 0.29,
@@ -3490,6 +3558,38 @@ export function createHands(
             )
             if (!body.rest && Math.random() < 0.62) {
               effects.emitSparks(tip, 1, 0.85, 0.15, 1.35)
+            }
+          }
+          // Unwanted fire: a dropped lit cigarette butt smoldering on dry warm indoor cedar.
+          if (
+            body.rest &&
+            fire &&
+            c.fireRisk &&
+            c.fireSpread &&
+            c.fireIntensity >= 1 &&
+            (s.air >= 46 || c.fireIntensity === 2)
+          ) {
+            const tp = body.mesh.position
+            const inCabin = tp.z >= rear + 0.05 && tp.z <= 1.95 && Math.abs(tp.x) <= w - 0.05
+            const nearBucket = Math.hypot(tp.x - bx, tp.z - bz) < 0.34
+            if (inCabin && !nearBucket) {
+              const rate = (c.fireIntensity === 2 ? 0.34 : 0.21) * (0.75 + 0.55 * clamp((s.air - 45) / 50))
+              cig.scorch = (cig.scorch ?? 0) + dt * rate
+              if (cig.scorch > 0.45 && Math.random() < dt * 4.5) {
+                effects.emitSparks(tp, 1, 0.55, 0.06, 0.9)
+              }
+              if (cig.scorch >= 1) {
+                cig.lit = false
+                cig.smolder = 0
+                cig.cherry = 0
+                cig.visual.update(cig.burn, cig.ash, 0, false)
+                if (fire.field.ignite(tp.x, tp.z, 0.23, 0.56, c) > 0) {
+                  fire.flush()
+                  s.fire = Math.max(s.fire, 0.18)
+                  effects.emitSparks(tp, 11, 1.4, 0.1, 1.2)
+                  announce('A dropped cigarette butt caught the dry cedar!')
+                }
+              }
             }
           }
         }

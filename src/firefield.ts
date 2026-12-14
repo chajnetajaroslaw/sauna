@@ -34,6 +34,8 @@ export type FireStepResult = {
   emberPower: number
   /** True when open firebox sparks just ignited a fresh patch. */
   sparked: boolean
+  /** True when an overfired stove just scorched adjacent dry cedar into flames. */
+  overheated?: boolean
 }
 
 const N = FIRE_GRID.size * FIRE_GRID.size
@@ -262,11 +264,13 @@ export class FireField {
     }
 
     let sparked = false
+    let overheated = false
     const unsafe = s.fireboxHazard
-    if (unsafe) {
-      this.sparkAcc += dt * (1 + 0.5 * clamp(s.burn - 1))
-      if (this.sparkAcc >= 1.35) {
-        this.sparkAcc = 0
+    const stir = s.takeFireboxStir()
+    if (unsafe || stir > 0) {
+      this.sparkAcc += dt * s.fireboxRiskRate(c) + stir
+      if (this.sparkAcc >= 1) {
+        this.sparkAcc = unsafe ? 0.55 : 0.35
         const { sx, sz } = dimensions(c)
         const angle = (this.rand() - 0.5) * 1.5
         const dist = 0.56 + this.rand() * 0.42
@@ -277,7 +281,16 @@ export class FireField {
         }
       }
     } else {
-      this.sparkAcc = Math.max(0, this.sparkAcc - dt * 0.5)
+      this.sparkAcc = Math.max(0, this.sparkAcc - dt * 0.45)
+    }
+    if (s.takeOverheatIgnite()) {
+      const { sx, sz } = dimensions(c)
+      const ix = sx - 0.45 - this.rand() * 0.22
+      const iz = sz - 0.48 - this.rand() * 0.26
+      if (this.ignite(ix, iz, 0.26, 0.62, c) > 0) {
+        sparked = true
+        overheated = true
+      }
     }
 
     // Sub-step cellular spread at ~10 Hz for smooth, deterministic spreading.
@@ -285,13 +298,15 @@ export class FireField {
     const STEP = 0.1
     if (this.acc < STEP) {
       if (sparked) this.lastStats.sparked = true
+      if (overheated) this.lastStats.overheated = true
       return this.lastStats
     }
     const dims = dimensions(c)
-    const airFactor = 0.72 + clamp((s.air - 40) / 70, 0, 0.9)
+    const airFactor = (0.72 + clamp((s.air - 40) / 70, 0, 0.9)) * (s.doorOpen ? 1.15 : 1)
     // Heavy steam/mist slightly dampens fire spread.
     const damp = clamp(1 - s.mist * 0.12 - s.ceilingSteam * 0.04, 0.45, 1)
-    const spreadRate = 0.34 * airFactor * damp
+    const speedScale = [0.6, 1.0, 1.5][c.fireIntensity] ?? 1.0
+    const spreadRate = 0.34 * speedScale * airFactor * damp
     let changed = sparked
 
     while (this.acc >= STEP) {
@@ -383,7 +398,9 @@ export class FireField {
     }
 
     if (changed) this.pack()
-    return this.recomputeStats(sparked)
+    const stats = this.recomputeStats(sparked)
+    if (overheated) stats.overheated = true
+    return stats
   }
 
   /**

@@ -366,12 +366,18 @@ export function analyzeAir(
   // 3. Fire hazard prediction
   if (c.fireRisk && (fireUnsafe || s.fire > 0.02)) {
     if (fireUnsafe) {
-      const eta = Math.max(0, (0.82 - s.fire) / 0.047)
+      const rate = s.fireboxRiskRate(c)
+      const grace =
+        s.fireboxFlare < 1 && rate > 0 ? (1 - s.fireboxFlare) / rate : 0
+      const eta = grace + Math.max(0, (0.82 - s.fire) / 0.047)
       predictions.push({
         id: 'fire',
         label: 'Cabin fire',
         value: s.fire >= 0.82 ? 'CRITICAL' : '~' + formatEta(eta),
-        detail: 'Open firebox sparks · close hatch!',
+        detail:
+          grace > 0.4
+            ? `Sparks in ~${formatEta(grace)} · close hatch or air intake`
+            : 'Open firebox sparks · close hatch!',
         tone: 'danger',
       })
     } else {

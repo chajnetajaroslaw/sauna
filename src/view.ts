@@ -243,7 +243,9 @@ export function createView(
     scanRadius = 0,
     scanWaveAlpha = 0,
     scanClock = 0,
-    fireToastCd = 0
+    fireToastCd = 0,
+    flareSparkAcc = 0,
+    wasFireActive = false
   let lastPee: PeeStepResult = {
     active: false,
     unzipped: false,
@@ -1578,9 +1580,41 @@ export function createView(
       const fireStep = fire.field.step(simDt, c, s)
       s.fireSpreadIntensity = fireStep.intensity
       s.fireChar = fireStep.charred
-      if (fireStep.sparked && fireToastCd <= 0) {
-        fireToastCd = 10
-        toasts.push('Sparks caught the cedar! Grab the Fire Extinguisher by the door!')
+      if (wasFireActive && !fireStep.active && c.fireRisk) {
+        sound.tone(660, 0.14, 0.04, 0, false, 0.01, 880)
+        sound.tone(990, 0.22, 0.032, 0.09)
+        toasts.push('Fire extinguished! Air out the smoke or wipe foam with a towel.')
+      }
+      wasFireActive = fireStep.active
+      // Escalating visual warning sparks while a hot open firebox approaches ignition.
+      if (c.fireRisk && s.fireboxHazard && s.fireboxFlare > 0.18) {
+        const urgency = clamp((s.fireboxFlare - 0.18) / 0.82)
+        flareSparkAcc += simDt * (1.6 + 6.5 * urgency)
+        if (flareSparkAcc >= 1) {
+          flareSparkAcc -= Math.floor(flareSparkAcc)
+          const { sx: fx, sz: fz } = dimensions(c)
+          effects.emitSparks(
+            new V(fx + (Math.random() - 0.5) * 0.22, 0.52, fz - 0.46),
+            Math.round(2 + 5 * urgency),
+            0.85 + 1.35 * urgency,
+            0.09,
+            0.85 + 0.65 * urgency,
+          )
+        }
+      } else {
+        flareSparkAcc = 0
+      }
+      if (fireStep.sparked) {
+        const { sx: fx, sz: fz } = dimensions(c)
+        effects.emitSparks(new V(fx, 0.48, fz - 0.52), 14, 2.1, 0.12, 1.5)
+        if (fireToastCd <= 0) {
+          fireToastCd = 10
+          toasts.push(
+            fireStep.overheated
+              ? 'Overfired stove scorched the dry cedar! Grab the Fire Extinguisher!'
+              : 'Sparks caught the cedar! Grab the Fire Extinguisher by the door!',
+          )
+        }
       }
       if (extLmb && hands.active && hands.holding === 'extinguisher') {
         const d =
@@ -1843,6 +1877,7 @@ export function createView(
       s.indoorStain = s.peeStain = 0
       s.fireSpreadIntensity = 0
       s.fireChar = 0
+      wasFireActive = false
       sick.reset()
       vomit.reset()
       pee.reset()
