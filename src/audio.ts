@@ -38,6 +38,12 @@ export class Sound {
   peeGain!: GainNode
   peeFilter!: BiquadFilterNode
   peeSizzle!: GainNode
+  /** Steered ladle: stone hiss (band-passed noise) and a low trickle. */
+  ladleHiss?: GainNode
+  ladleHissFilter?: BiquadFilterNode
+  ladleTrickle?: GainNode
+  ladleTick = 0
+  ladleWasPouring = false
   noise!: AudioBuffer
   track = -1
   note = 0
@@ -100,6 +106,62 @@ export class Sound {
     this.peeSizzle.gain.value = 0
     sizSrc.connect(sizFilter).connect(this.peeSizzle).connect(this.amb)
     sizSrc.start()
+
+    const hissSrc = a.createBufferSource()
+    this.ladleHissFilter = a.createBiquadFilter()
+    this.ladleHiss = a.createGain()
+    hissSrc.buffer = this.noise
+    hissSrc.loop = true
+    this.ladleHissFilter.type = 'bandpass'
+    this.ladleHissFilter.frequency.value = 2600
+    this.ladleHissFilter.Q.value = 0.7
+    this.ladleHiss.gain.value = 0
+    hissSrc.connect(this.ladleHissFilter).connect(this.ladleHiss).connect(this.amb)
+    hissSrc.start()
+    const trickleSrc = a.createBufferSource()
+    const trickleFilter = a.createBiquadFilter()
+    this.ladleTrickle = a.createGain()
+    trickleSrc.buffer = this.noise
+    trickleSrc.loop = true
+    trickleFilter.type = 'bandpass'
+    trickleFilter.frequency.value = 900
+    trickleFilter.Q.value = 1.4
+    this.ladleTrickle.gain.value = 0
+    trickleSrc.connect(trickleFilter).connect(this.ladleTrickle).connect(this.amb)
+    trickleSrc.start()
+  }
+  /**
+   * Steered ladle: flow in ml/s, boil rate in ml/s, temperature of the stone
+   * being hit (0 = none). Hotter stones give a brighter, louder hiss.
+   */
+  updateLadle(flow: number, boil: number, hitTemp: number, dt: number) {
+    if (!this.ctx || !this.ladleHiss || !this.ladleHissFilter || !this.ladleTrickle)
+      return
+    const now = this.ctx.currentTime
+    const gain = boil > 0.5 ? Math.min(0.75, 0.1 + boil / 140) : 0
+    this.ladleHiss.gain.setTargetAtTime(gain, now, 0.05)
+    if (hitTemp > 0)
+      this.ladleHissFilter.frequency.setTargetAtTime(
+        Math.min(4800, Math.max(1400, 1400 + 9 * (hitTemp - 100))),
+        now,
+        0.06,
+      )
+    // Cold or flooded stones: water just trickles and splashes.
+    const dead = flow > 0 && (hitTemp < 120 || boil < flow * 0.3)
+    this.ladleTrickle.gain.setTargetAtTime(
+      flow > 0 ? (dead ? 0.22 : 0.06) * Math.min(1, flow / 160) : 0,
+      now,
+      0.05,
+    )
+    // Wood creak when the cup starts to tip.
+    if (flow > 0 && !this.ladleWasPouring) this.tone(170, 0.09, 0.02, 0, false, 0.01, 120)
+    this.ladleWasPouring = flow > 0
+    // Crackle ticks off very hot stones.
+    this.ladleTick -= dt
+    if (hitTemp > 220 && boil > 2 && this.ladleTick <= 0) {
+      this.ladleTick = -Math.log(Math.random() + 1e-6) / Math.max(0.5, 0.06 * boil)
+      this.burst(3800 + Math.random() * 1600, 0.05, 0.05 + Math.min(0.08, boil / 1500))
+    }
   }
   burst(freq: number, dur: number, vol: number, delay = 0, attack = 0.006) {
     if (!this.ctx) return

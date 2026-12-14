@@ -138,6 +138,10 @@ type Spark = {
   ash: boolean
 }
 export class Effects {
+  /** Extra billboard writers (e.g. the steered ladle stream), called every frame. */
+  hooks: ((
+    add: (x: number, y: number, z: number, r: number, h: number, type: number, opacity: number) => void,
+  ) => void)[] = []
   mesh: Mesh
   material: ShaderMaterial
   cloud: Puff[] = []
@@ -696,6 +700,7 @@ export class Effects {
         )
       }
     }
+    for (const hook of this.hooks) hook(add)
     if (p < 2) {
       // Sample a continuous stream by emission time. Each parcel falls under gravity.
       for (let i = 0; i < 220; i++) {
@@ -805,7 +810,11 @@ export class Effects {
       this.emit--
       const r = Math.random
       this.cloud.push({
-        pos: new V(sx + r() * 0.4 - 0.2, 1.09, sz - 0.15 + r() * 0.28 - 0.14),
+        // Steam rises where the water actually boils (stone grid centroid).
+        pos:
+          c.ladleSteer && s.grid.boilRate > 0.5
+            ? new V(s.steamX + r() * 0.24 - 0.12, 1.1, s.steamZ + r() * 0.2 - 0.1)
+            : new V(sx + r() * 0.4 - 0.2, 1.09, sz - 0.15 + r() * 0.28 - 0.14),
         vel: new V((r() - 0.59) * 0.64, 0.52 + r() * 0.63, -r() * 0.41),
         age: 0,
         life: 2.6 + r() * 3.8,

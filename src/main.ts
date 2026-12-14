@@ -490,6 +490,14 @@ function contents(kind: string): [string, string] {
           sw('peeEnabled', 'Bladder & peeing') +
           sw('speaker', 'JBL-inspired sauna speaker') +
           sw('requireMatches', 'Require matches in hand to light ovens') +
+          title('Löyly') +
+          sw('ladleSteer', 'Steer the ladle over the stones') +
+          (c.ladleSteer
+            ? range('ladleSens', 'Ladle steering speed', 0.5, 2, 0.05)
+            : '') +
+          desc(
+            'Near the stove, move the mouse to aim the ladle and hold LMB to pour. Hot stones flash water to steam; cooled ones only hiss. E still pours in one go.',
+          ) +
           title('Beer brand') +
           choose(
             'beerBrand',

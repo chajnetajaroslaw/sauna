@@ -329,6 +329,7 @@ export function createView(
     smokeRmb = false,
     smokeLmbAt = 0,
     beerLmb = false,
+    ladleLmb = false,
     beerRmb = false,
     beerLmbAt = 0,
     beerRmbAt = 0,
@@ -388,8 +389,12 @@ export function createView(
     spikes = 0
     lookAvg = lookAvg * 0.6 + size * 0.4
     const sens = 0.00235 * c.sensitivity * lookScale()
-    cam.rotation.y += mx * sens
-    cam.rotation.x = clamp(cam.rotation.x + my * sens, -1.47, 1.47)
+    // Over the stove in pour mode the ladle takes the motion first.
+    const [lx, ly] = hands.active
+      ? hands.pourMode.look(mx, my, lookScale())
+      : [mx, my]
+    cam.rotation.y += lx * sens
+    cam.rotation.x = clamp(cam.rotation.x + ly * sens, -1.47, 1.47)
   })
   function pen(x: number, y: number) {
     const dir =
@@ -461,6 +466,21 @@ export function createView(
       zoomRmb = true
       return
     }
+    if (e.button === 0 && hands.active && hands.pourMode.pour(true)) {
+      // Pour mode: hold LMB to tilt the ladle, never draws on the window.
+      ladleLmb = true
+      sound.start()
+      if (
+        e.pointerType === 'mouse' &&
+        !document.pointerLockElement &&
+        !document.body.classList.contains('explorePanel')
+      ) {
+        try {
+          Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+        } catch {}
+      }
+      return
+    }
     if (hands.active && hands.holding === 'cigarette') {
       if (e.button === 0 && !hands.aimingWorld()) {
         smokeLmb = true
@@ -527,6 +547,12 @@ export function createView(
     cam.rotation.x = clamp(cam.rotation.x - y * sens, -1.47, 1.47)
   }
   canvas.onpointerup = (e) => {
+    if (e.button === 0 && ladleLmb) {
+      ladleLmb = false
+      hands.pourMode.pour(false)
+      drag = false
+      return
+    }
     if (e.button === 2 && peeRmb) {
       peeRmb = false
       pee.setBoost(false)
@@ -646,6 +672,10 @@ export function createView(
     beerRmb = false
     peeLmb = false
     peeRmb = false
+    if (ladleLmb) {
+      ladleLmb = false
+      hands.pourMode.pour(false)
+    }
     hands.smokeInhale(false)
     hands.smokeExhale(false)
     hands.beerDrink(false)

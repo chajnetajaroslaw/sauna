@@ -13,6 +13,7 @@ import {
 } from './infusions.ts'
 import { scenarios, type Activity } from './scenarios.ts'
 import { levels, yard, yardClear } from './levels.ts'
+import { StoneGrid, HIT_STONE, HIT_STEEL, HIT_BUCKET } from './ladle.ts'
 export const seasons = ['Winter', 'Spring', 'Summer', 'Autumn']
 export const scents = ['Pure water', ...ingredients.map((i) => i.name)]
 /** Drops per bottle tip. */
@@ -75,6 +76,9 @@ export const defaults = {
   vent: 0.25,
   dose: 200,
   aroma: 0,
+  /** Steer the ladle over the stones with the mouse; false = scripted pour. */
+  ladleSteer: true,
+  ladleSens: 1,
 }
 export type Config = typeof defaults
 export function readConfig(data: any): Config {
@@ -99,6 +103,7 @@ export function readConfig(data: any): Config {
     ['volume', 0, 1],
     ['music', 0, 1],
     ['sensitivity', 0.3, 1.9],
+    ['ladleSens', 0.5, 2],
   ] as const)
     c[name] = clamp(c[name], min, max)
   for (const [name, values] of Object.entries({
@@ -878,6 +883,20 @@ export class Sauna {
   /** Colour swirl in the bucket after an additive lands, 0..1 */
   swirl = 0
   pourAge = 10
+  /** Per-stone heat grid; boils the water that lands on each stone. */
+  readonly #grid = new StoneGrid()
+  get grid() {
+    return this.#grid
+  }
+  /** ml that reached the stones this step from the steered stream. */
+  private hitAdd = 0
+  /** ml that flashed off the hot steel body this step. */
+  private steelBoil = 0
+  /** True while a steered pour is emptying the ladle. */
+  steering = false
+  /** Where the steam rises from (boil-weighted stone centroid). */
+  steamX = 0
+  steamZ = 0
   woodAge = 10
   matchAge = 10
   refillAge = 10
@@ -994,6 +1013,7 @@ export class Sauna {
       this.water -= this.amount
     }
     this.loadedMix = {}
+    this.steering = false
     this.pourAge = 0
     this.infusion = dominant(this.pourMix)
     this.loaded = 0
@@ -1034,8 +1054,47 @@ export class Sauna {
     this.ripple = 1
     this.water = Math.min(2000, this.water + this.loaded)
     addMix(this.bucketMix, this.loadedMix)
+    this.steering = false
     this.loaded = 0
     this.loadedMix = {}
+  }
+  /** Steered pour: take ml out of the ladle. Returns ml actually poured. */
+  pourFrom(ml: number) {
+    if (this.paused || this.loaded <= 0 || ml <= 0) return 0
+    if (!this.steering) {
+      // First water out of this ladle: it perfumes the air like a scripted pour.
+      this.steering = true
+      this.pourMix = this.loadedMix
+      this.infusion = dominant(this.pourMix)
+      this.amount = this.loaded
+      this.ripple = 1
+    }
+    const out = Math.min(ml, this.loaded)
+    this.loaded -= out
+    if (this.loaded < 0.5) this.finishSteer()
+    return out
+  }
+  /** The steered ladle is empty (or put back): close the pour. */
+  finishSteer() {
+    if (!this.steering) return
+    this.steering = false
+    this.loaded = 0
+    this.loadedMix = {}
+    if (this.stones >= 130 && this.air >= 65 && this.air <= 95) this.streak++
+  }
+  /** A parcel of the steered stream landed somewhere. */
+  pourHit(kind: number, cell: number, ml: number) {
+    if (kind === HIT_STONE) {
+      this.grid.addWater(cell, ml)
+      this.hitAdd += ml
+    } else if (kind === HIT_STEEL) {
+      const hot = clamp((this.stones * 0.6 - 100) / 120)
+      this.steelBoil += ml * hot * 0.6
+      this.wet = clamp(this.wet + (ml * (1 - hot)) / 400)
+    } else if (kind === HIT_BUCKET) {
+      this.water = Math.min(2000, this.water + ml)
+      this.ripple = 1
+    } else this.wet = clamp(this.wet + ml / 300)
   }
   /** Add one unit (a drop) of an additive to the bucket. */
   dose(id: string, amount = 1) {
@@ -1108,14 +1167,32 @@ export class Sauna {
         Math.pow(Math.max(0, this.air - 62) / 23, 2) * 1.69)
     // Integrate the ladle outflow over this time step. A shallow film boils off, excess drains.
     const flow = (t: number) => smooth((t - 0.86) / 0.73)
-    const add = this.amount * (flow(this.pourAge + dt) - flow(this.pourAge))
+    let add = this.amount * (flow(this.pourAge + dt) - flow(this.pourAge)),
+      boiled: number
     this.pourAge += dt
-    this.film += add
-    const boiled = Math.min(
-      this.film,
-      Math.max(0, this.stones - 98) * 2.65 * dt,
-    )
-    this.film = Math.max(0, (this.film - boiled) * Math.exp(-dt * 0.44))
+    if (c.ladleSteer) {
+      // Per-stone heat grid: the scripted pour lands near the front of the pile,
+      // the steered stream wherever it hits. Each stone boils by its own heat.
+      const { sx, sz } = dimensions(c)
+      this.grid.setCentre(sx, sz)
+      if (add > 0) this.grid.spread(sx + 0.06, sz - 0.1, add, 12, this.stones)
+      add += this.hitAdd
+      this.hitAdd = 0
+      boiled = this.grid.step(dt, this.stones, this.lit) + this.steelBoil
+      this.steelBoil = 0
+      this.film = this.grid.totalFilm
+      if (this.grid.boilRate > 0.5) {
+        this.steamX = this.grid.steamX
+        this.steamZ = this.grid.steamZ
+      } else {
+        this.steamX += (sx - this.steamX) * (1 - Math.exp(-dt * 0.5))
+        this.steamZ += (sz - 0.15 - this.steamZ) * (1 - Math.exp(-dt * 0.5))
+      }
+    } else {
+      this.film += add
+      boiled = Math.min(this.film, Math.max(0, this.stones - 98) * 2.65 * dt)
+      this.film = Math.max(0, (this.film - boiled) * Math.exp(-dt * 0.44))
+    }
     this.stones -= boiled * 0.147 + add * 0.012 * clamp((this.stones - 20) / 80)
     this.vapour +=
       (boiled * 3.4) / vol +

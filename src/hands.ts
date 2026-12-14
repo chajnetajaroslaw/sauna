@@ -28,6 +28,7 @@ import { names } from './gear'
 import { yard, ground, waterline } from './levels'
 import type { furnish } from './room'
 import { DROPS, splitImpact } from './model'
+import { createPourMode } from './pourmode'
 
 export type Drop = { pos: V; vel: V; id: string; color: RGB }
 const STEPS = [0, 0.25, 0.5, 0.75, 1]
@@ -174,6 +175,7 @@ function rig(m: Material, cam: FreeCamera) {
     leftGrip,
     bowl,
     surface,
+    head,
     log,
     bundle,
     stick,
@@ -218,6 +220,7 @@ export function createHands(
     leftGrip,
     bowl,
     surface,
+    head,
     log,
     bundle,
     stick,
@@ -226,6 +229,8 @@ export function createHands(
     anchorSleeve,
     anchorLeftSleeve,
   } = rig(m, cam)
+  const pourMode = createPourMode({ cam, s, c, sound, effects, grip, head, surface })
+  effects.hooks.push(pourMode.draw)
   let wipe: V | undefined,
     strokeAt = -1,
     strokePoint: V | undefined
@@ -562,6 +567,7 @@ export function createHands(
     }
   }
   function command(name: Action) {
+    if (name === 'pour') pourMode.cancel()
     const msg = s.act(name, c)
     if (!msg) return
     if (
@@ -1917,6 +1923,7 @@ export function createHands(
   }
   function adjust(sign: number) {
     if (!active || s.paused || s.incapacitated || !sign) return false
+    if (pourMode.adjust(sign)) return true
     const hit = target()
     if (!hit?.adjust) return false
     hit.adjust(sign)
@@ -2932,6 +2939,9 @@ export function createHands(
   function update(dt: number, moving: boolean, current: Props) {
     props = current
     if (s.paused) dt = 0
+    // Steered ladle: physics first, the cup is posed after the hand below.
+    if (pourMode.step(dt, holding === 'water', active) && holding === 'water' && !s.loaded)
+      holding = ''
     for (let left = dt; left > 0; left -= 1 / 100) {
       physics(Math.min(left, 0.01))
       drip(Math.min(left, 0.01))
@@ -3753,12 +3763,19 @@ export function createHands(
     }
     surface.position.set(-0.165, 0.111 + (0.009 * s.loaded) / 350, 0.392)
     surface.rotation.set(-0.34 + bob * 2.7, 0, clamp(tilt * 1.4, -0.17, 0.17))
+    if (water) pourMode.pose(handTime, dt)
   }
   function prompt() {
     if (s.paused) return 'Paused'
     if (s.incapacitated) return 'Recovering…'
     if (dosing >= 0) return 'Dripping ' + ingredient(oil())?.name + ' oil'
     if ((recent() && !s.transfer) || match) return ''
+    if (pourMode.active)
+      return !s.loaded
+        ? 'Ladle empty'
+        : pourMode.flowing
+        ? 'Pouring · ' + Math.round(s.loaded) + ' ml left'
+        : 'Quick pour · or hold LMB and steer · wheel sets height'
     return (
       target()?.text ||
       (holding === 'log'
@@ -3844,6 +3861,7 @@ export function createHands(
     reset,
     setMode,
     adjust,
+    pourMode,
     drops,
     get active() {
       return active
