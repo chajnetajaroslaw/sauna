@@ -2946,7 +2946,7 @@ details.group[open] summary svg:last-child {
   left: 50%;
   transform: translateX(-50%);
   z-index: 18;
-  width: min(356px, 92vw);
+  width: min(388px, 92vw);
   padding: 11px 15px 10px;
   border-radius: 18px;
   display: flex;
@@ -3006,6 +3006,7 @@ details.group[open] summary svg:last-child {
   gap: 8px;
 }
 .gagTitleWrap kbd {
+  margin-left: 0;
   min-width: 24px;
   height: 22px;
   padding: 0 7px;
@@ -3024,9 +3025,10 @@ details.group[open] summary svg:last-child {
 }
 #gagHud.inZone .gagTitleWrap kbd {
   background: #8ef5c8;
-  color: #0b2419;
-  border-color: #d7ffec;
-  transform: scale(1.08);
+  color: #062116;
+  border-color: #dcfff0;
+  text-shadow: none;
+  transform: scale(1.06);
 }
 #gagTitle {
   font-size: 13.5px;
@@ -3045,14 +3047,18 @@ details.group[open] summary svg:last-child {
 #gagBadges {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .gBadge {
+  display: inline-flex;
+  align-items: center;
   font-style: normal;
   font-size: 10.5px;
   font-weight: 750;
+  line-height: 1.2;
   letter-spacing: 0.2px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   white-space: nowrap;
   flex-shrink: 0;

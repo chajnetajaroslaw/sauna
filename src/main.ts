@@ -3369,12 +3369,12 @@ view.run(
             : !qte.active && qte.result === 'missed'
               ? 'Missed… losing it!'
               : qte.inZone
-                ? 'NOW · Space / LMB!'
+                ? 'NOW!'
                 : 'Hold it down',
         )
         const badges: string[] = []
-        if (qte.streak > 0) badges.push(`<i class="gBadge streak">×${qte.streak + 1} Harder</i>`)
-        if (qte.impair > 0.15) badges.push(`<i class="gBadge drunk">Drunk</i>`)
+        if (qte.streak > 0) badges.push(`<span class="gBadge streak">×${qte.streak + 1} Harder</span>`)
+        if (qte.impair > 0.15) badges.push(`<span class="gBadge drunk">Drunk</span>`)
         const badgeHtml = badges.join('')
         if ($('gagBadges').innerHTML !== badgeHtml) $('gagBadges').innerHTML = badgeHtml
         set(
