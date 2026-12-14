@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ args: process.platform === 'win32' ? ['--use-angle=d3d11'] : ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({
   hasTouch: true,
   viewport: { width: 960, height: 620 },
@@ -30,7 +30,7 @@ try {
     )
     await route.fulfill({ response, body: code })
   })
-  await page.goto('http://localhost:5173/')
+  await page.goto('http://localhost:' + (process.env.PORT || 5173) + '/')
   await page.waitForSelector('#loading', { state: 'detached', timeout: 60000 })
   const click = async (action) =>
     page.evaluate((action) => {
@@ -103,13 +103,26 @@ try {
   console.log(await aim(1.73, 0.49, -1.444))
   await use()
   assert.equal(await page.evaluate(() => qa.view.hands.holding), 'log')
-  await page.waitForFunction(() => qa.view.hands.prompt().includes('Aim'))
+  await page.waitForFunction(() => qa.view.hands.prompt().includes('wood'))
   await aim(1.09, 0.58, 0.41)
   await capture('carrying')
   await page.keyboard.press('KeyQ')
   assert.equal(await page.evaluate(() => qa.view.hands.holding), '')
   console.log(await aim(1.56, 0.716, -0.35))
   await use()
+  assert.equal(await page.evaluate(() => qa.view.hands.holding), 'water')
+  assert.match(await aim(0.25, 1.22, -2), /Quick exit/)
+  await page.keyboard.press('KeyQ')
+  assert.ok(await page.evaluate(() => qa.s.doorOpen && qa.view.hands.holding === 'water'))
+  await page.keyboard.press('KeyQ')
+  assert.equal(await page.evaluate(() => qa.s.doorOpen), false)
+  await page.keyboard.down('KeyE')
+  assert.ok(await page.evaluate(() => !!qa.view.hands.doorPass))
+  await page.keyboard.up('KeyE')
+  await page.waitForFunction(() => qa.s.outdoors && !qa.view.hands.doorPass)
+  await page.evaluate(() => cam.setTarget(cam.position.clone().set(.25,1.22,-2)))
+  await use()
+  await page.waitForFunction(() => !qa.s.outdoors && !qa.view.hands.doorPass)
   assert.equal(await page.evaluate(() => qa.view.hands.holding), 'water')
   await aim(1.09, 1.09, 0.76)
   await capture('ladle')

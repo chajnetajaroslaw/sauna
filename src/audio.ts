@@ -35,9 +35,22 @@ export class Sound {
   music!: GainNode
   fire!: GainNode
   wind!: GainNode
+  peeGain!: GainNode
+  peeFilter!: BiquadFilterNode
+  peeSizzle!: GainNode
+  /** Steered ladle: stone hiss (band-passed noise) and a low trickle. */
+  ladleHiss?: GainNode
+  ladleHissFilter?: BiquadFilterNode
+  ladleTrickle?: GainNode
+  extGain?: GainNode
+  extFilter?: BiquadFilterNode
+  ladleTick = 0
+  ladleWasPouring = false
   noise!: AudioBuffer
   track = -1
   note = 0
+  cough = 0
+  peeTick = 0
   next = 0
   muted = false
   start() {
@@ -72,6 +85,134 @@ export class Sound {
     }
     this.fire = bed(330)
     this.wind = bed(680)
+    const peeSrc = a.createBufferSource()
+    this.peeFilter = a.createBiquadFilter()
+    this.peeGain = a.createGain()
+    peeSrc.buffer = this.noise
+    peeSrc.loop = true
+    this.peeFilter.type = 'bandpass'
+    this.peeFilter.frequency.value = 1850
+    this.peeFilter.Q.value = 1.6
+    this.peeGain.gain.value = 0
+    peeSrc.connect(this.peeFilter).connect(this.peeGain).connect(this.amb)
+    peeSrc.start()
+
+    const sizSrc = a.createBufferSource()
+    const sizFilter = a.createBiquadFilter()
+    this.peeSizzle = a.createGain()
+    sizSrc.buffer = this.noise
+    sizSrc.loop = true
+    sizFilter.type = 'bandpass'
+    sizFilter.frequency.value = 4150
+    sizFilter.Q.value = 0.85
+    this.peeSizzle.gain.value = 0
+    sizSrc.connect(sizFilter).connect(this.peeSizzle).connect(this.amb)
+    sizSrc.start()
+
+    const hissSrc = a.createBufferSource()
+    this.ladleHissFilter = a.createBiquadFilter()
+    this.ladleHiss = a.createGain()
+    hissSrc.buffer = this.noise
+    hissSrc.loop = true
+    this.ladleHissFilter.type = 'bandpass'
+    this.ladleHissFilter.frequency.value = 2600
+    this.ladleHissFilter.Q.value = 0.7
+    this.ladleHiss.gain.value = 0
+    hissSrc.connect(this.ladleHissFilter).connect(this.ladleHiss).connect(this.amb)
+    hissSrc.start()
+    const trickleSrc = a.createBufferSource()
+    const trickleFilter = a.createBiquadFilter()
+    this.ladleTrickle = a.createGain()
+    trickleSrc.buffer = this.noise
+    trickleSrc.loop = true
+    trickleFilter.type = 'bandpass'
+    trickleFilter.frequency.value = 900
+    trickleFilter.Q.value = 1.4
+    this.ladleTrickle.gain.value = 0
+    trickleSrc.connect(trickleFilter).connect(this.ladleTrickle).connect(this.amb)
+    trickleSrc.start()
+
+    const extSrc = a.createBufferSource()
+    this.extFilter = a.createBiquadFilter()
+    this.extGain = a.createGain()
+    extSrc.buffer = this.noise
+    extSrc.loop = true
+    this.extFilter.type = 'bandpass'
+    this.extFilter.frequency.value = 2400
+    this.extFilter.Q.value = 0.65
+    this.extGain.gain.value = 0
+    extSrc.connect(this.extFilter).connect(this.extGain).connect(this.amb)
+    extSrc.start()
+  }
+  /** Pressurized CO2/foam rush while spraying the fire extinguisher. */
+  updateExtinguisher(active: boolean, charge: number) {
+    if (!this.ctx || !this.extGain || !this.extFilter) return
+    const now = this.ctx.currentTime
+    if (!active || charge <= 0.005) {
+      this.extGain.gain.setTargetAtTime(0, now, 0.045)
+      return
+    }
+    const p = 0.45 + 0.55 * charge
+    this.extFilter.frequency.setTargetAtTime(1600 + 1850 * p, now, 0.05)
+    this.extGain.gain.setTargetAtTime(0.32 * p, now, 0.03)
+  }
+  /** Sonar harmonic pulse when toggling Radar / Sense mode. */
+  radarPing(on: boolean) {
+    this.start()
+    if (!this.ctx) return
+    if (on) {
+      this.tone(540, 0.22, 0.055, 0, false, 0.008, 860)
+      this.tone(1080, 0.34, 0.028, 0.04, false, 0.01, 1320)
+    } else {
+      this.tone(720, 0.16, 0.042, 0, false, 0.006, 420)
+    }
+  }
+  /** Warm musical chime for Breathing QTE hits (or gentle low thud on miss). */
+  breathChime(hz: number, perfect: boolean, streak: number) {
+    this.start()
+    if (!this.ctx) return
+    if (streak <= 0) {
+      this.tone(175, 0.14, 0.04, 0, false, 0.01, 130)
+      return
+    }
+    this.tone(hz, perfect ? 0.42 : 0.24, perfect ? 0.065 : 0.042, 0, false, 0.012, hz * 1.005)
+    if (perfect) {
+      this.tone(hz * 1.5, 0.36, 0.032, 0.035, false, 0.012, hz * 1.505)
+      if (streak >= 3) this.tone(hz * 2, 0.44, 0.022, 0.07, false, 0.015, hz * 2.01)
+    }
+  }
+  /**
+   * Steered ladle: flow in ml/s, boil rate in ml/s, temperature of the stone
+   * being hit (0 = none). Hotter stones give a brighter, louder hiss.
+   */
+  updateLadle(flow: number, boil: number, hitTemp: number, dt: number) {
+    if (!this.ctx || !this.ladleHiss || !this.ladleHissFilter || !this.ladleTrickle)
+      return
+    const now = this.ctx.currentTime
+    const gain = boil > 0.5 ? Math.min(0.75, 0.1 + boil / 140) : 0
+    this.ladleHiss.gain.setTargetAtTime(gain, now, 0.05)
+    if (hitTemp > 0)
+      this.ladleHissFilter.frequency.setTargetAtTime(
+        Math.min(4800, Math.max(1400, 1400 + 9 * (hitTemp - 100))),
+        now,
+        0.06,
+      )
+    // Cold or flooded stones: water just trickles and splashes.
+    const dead = flow > 0 && (hitTemp < 120 || boil < flow * 0.3)
+    this.ladleTrickle.gain.setTargetAtTime(
+      flow > 0 ? (dead ? 0.22 : 0.06) * Math.min(1, flow / 160) : 0,
+      now,
+      0.05,
+    )
+    // Wood creak when the cup starts to tip.
+    if (flow > 0 && !this.ladleWasPouring) this.tone(170, 0.09, 0.02, 0, false, 0.01, 120)
+    this.ladleWasPouring = flow > 0
+    // Crackle ticks off very hot stones.
+    this.ladleTick -= dt
+    if (hitTemp > 220 && boil > 2 && this.ladleTick <= 0) {
+      this.ladleTick = -Math.log(Math.random() + 1e-6) / Math.max(0.5, 0.06 * boil)
+      this.burst(3800 + Math.random() * 1600, 0.05, 0.05 + Math.min(0.08, boil / 1500))
+    }
   }
   burst(freq: number, dur: number, vol: number, delay = 0, attack = 0.006) {
     if (!this.ctx) return
@@ -101,7 +242,8 @@ export class Sound {
     attack = 0.012,
     end = hz,
   ) {
-    const a = this.ctx!,
+    if (!this.ctx) return
+    const a = this.ctx,
       osc = a.createOscillator(),
       gain = a.createGain(),
       t = a.currentTime + offset
@@ -153,19 +295,256 @@ export class Sound {
         )
     }
   }
-  update(c: Config, s: Sauna, dt: number) {
+  cigLight() {
+    this.start()
+    // Flint spark wheel click + butane catch + initial tobacco crackle.
+    this.burst(6200, 0.045, 0.28, 0, 0.002)
+    this.tone(3600, 0.032, 0.045, 0, false, 0.002, 1800)
+    this.burst(740, 0.28, 0.24, 0.08, 0.035)
+    this.burst(3900, 0.22, 0.14, 0.16, 0.015)
+  }
+  cigCrackle(intensity = 0.8) {
+    if (!this.ctx) return
+    // Subtle airy suction + papery tobacco micro-crackles.
+    this.burst(1650 + Math.random() * 550, 0.14, 0.055 * intensity, 0, 0.025)
+    const pops = Math.random() < 0.65 ? 2 : 1
+    for (let i = 0; i < pops; i++) {
+      this.burst(
+        3400 + Math.random() * 3400,
+        0.022 + Math.random() * 0.026,
+        (0.06 + Math.random() * 0.09) * intensity,
+        i * (0.025 + Math.random() * 0.035),
+        0.002,
+      )
+    }
+  }
+  cigExhale(intensity = 0.8) {
+    if (!this.ctx) return
+    // Silky relaxing breathy exhale sweep.
+    this.burst(980, 0.56, 0.115 * intensity, 0, 0.07)
+    this.burst(460, 0.48, 0.075 * intensity, 0.03, 0.09)
+  }
+  cigRing(combo = 1) {
+    this.start()
+    const boost = 1 + Math.min(combo - 1, 5) * 0.08
+    this.tone(225 * boost, 0.125, 0.052, 0, false, 0.008, 102 * boost)
+    this.burst(1150 * boost, 0.16, 0.11, 0.005, 0.012)
+  }
+  cigAshFlick() {
+    this.start()
+    this.burst(2950, 0.048, 0.15, 0, 0.003)
+    this.tone(680, 0.042, 0.032, 0, false, 0.002, 290)
+  }
+  cigCough(heavy = false) {
+    this.start()
+    // Visceral throat cough bark + airy hack (+ slight wheeze if heavy).
+    const pitch = 135 + Math.random() * 28
+    this.burst(590 + Math.random() * 140, 0.26, heavy ? 0.56 : 0.42, 0, 0.008)
+    this.burst(1850 + Math.random() * 350, 0.19, heavy ? 0.28 : 0.2, 0.012, 0.006)
+    this.tone(pitch, 0.17, heavy ? 0.095 : 0.07, 0, false, 0.008, pitch * 0.55)
+    if (heavy) {
+      this.tone(1480, 0.42, 0.016, 0.18, false, 0.1, 1140)
+    }
+  }
+  /** Continuous-feeling rubbing on glass: call every ~0.1 s while wiping. */
+  wipe(speed = 0.5, wet = 0.5) {
+    if (!this.ctx) return
+    this.start()
+    const v = Math.min(1, speed)
+    // Wetter glass is squishier and lower; dry glass squeaks higher.
+    const hz = 1200 + (1 - wet) * 1200 + Math.random() * 160
+    this.burst(hz, 0.13, 0.035 + 0.09 * v, 0, 0.03)
+    if (Math.random() < 0.25 + 0.3 * (1 - wet) * v)
+      this.tone(hz * 1.9, 0.05, 0.012 + 0.02 * v, 0, false, 0.01, hz * 2.3)
+  }
+  /** Water meeting hot stone: a bright crack that gets sharper with temperature. */
+  hiss(power = 0.5, temp = 140) {
+    if (!this.ctx) return
+    this.start()
+    const heat = Math.min(1, Math.max(0, (temp - 98) / 90))
+    this.burst(3200 + 2400 * heat, 0.09 + 0.12 * power, 0.12 + 0.3 * power * (0.6 + 0.4 * heat), 0, 0.002)
+    this.burst(1900 + 1400 * heat, 0.35 + 0.5 * power, 0.1 + 0.18 * power, 0.02, 0.03)
+  }
+  /** Pre-vomit throat spasm. */
+  retch() {
+    this.start()
+    if (!this.ctx) return
+    this.tone(110, 0.55, 0.07, 0, false, 0.04, 70)
+    this.burst(900, 0.5, 0.3, 0.05, 0.12)
+    this.burst(420, 0.22, 0.34, 0.5, 0.02)
+  }
+  /** Nervous swallow. */
+  gulp() {
+    this.start()
+    this.tone(260, 0.09, 0.07, 0, false, 0.01, 150)
+    this.burst(700, 0.1, 0.14, 0.02, 0.01)
+  }
+  /** Wet cartoon splat, tuned by what it hit. */
+  splat(surface = 'wood') {
+    this.start()
+    const hard = surface === 'stones' ? 1 : surface === 'wood' ? 0.4 : 0
+    this.burst(260 + 200 * hard, 0.2, 0.3, 0, 0.004)
+    this.burst(900, 0.12, 0.16, 0.03, 0.004)
+    this.tone(120, 0.18, 0.08, 0, false, 0.008, 55)
+    if (surface === 'stones') this.burst(4200, 0.6, 0.3, 0.05, 0.01)
+  }
+  cigSnap(charge = 0.5) {
+    this.start()
+    const p = 0.75 + charge * 0.6
+    // Crisp thumb-and-finger SNAP + fast air zip!
+    this.burst(4200, 0.036, 0.42 * p, 0, 0.0015)
+    this.tone(1280 + charge * 320, 0.045, 0.15 * p, 0, false, 0.0015, 250)
+    this.burst(1950 + charge * 900, 0.12, 0.15 * p, 0.018, 0.01)
+  }
+  cigSizzle() {
+    this.start()
+    this.burst(4900, 0.44, 0.27, 0, 0.015)
+    this.burst(2400, 0.32, 0.14, 0.04, 0.02)
+  }
+  zipper(open: boolean) {
+    this.start()
+    if (!this.ctx) return
+    // Crisp metallic zipper teeth sweep: rising pitch on unzip, descending on zip up.
+    const steps = 11
+    for (let i = 0; i < steps; i++) {
+      const u = i / (steps - 1)
+      const f = open ? 1550 + u * 2650 : 4100 - u * 2450
+      const delay = i * 0.017
+      this.burst(f, 0.022, 0.14 + 0.05 * Math.sin(u * Math.PI), delay, 0.002)
+      this.tone(f * 0.48, 0.018, 0.018, delay, false, 0.002, f * 0.56)
+    }
+  }
+  updatePee(
+    active: boolean,
+    pressure: number,
+    surface: string,
+    stoneHeat: number,
+    dt: number,
+    boost = false,
+  ) {
+    if (!this.ctx || !this.peeGain || !this.peeSizzle) return
+    const now = this.ctx.currentTime
+    if (!active || pressure < 0.04) {
+      this.peeGain.gain.setTargetAtTime(0, now, 0.05)
+      this.peeSizzle.gain.setTargetAtTime(0, now, 0.08)
+      return
+    }
+    const freqMap: Record<string, number> = {
+      snow: 2450,
+      stones: 3150,
+      tubStove: 3050,
+      water: 1350,
+      bucket: 1080,
+      wood: 1550,
+      ground: 1900,
+    }
+    const baseFreq = freqMap[surface] ?? 1750
+    const pitch = baseFreq * (0.8 + 0.38 * pressure) * (boost ? 1.18 : 1)
+    this.peeFilter.frequency.setTargetAtTime(pitch, now, 0.04)
+    const boostGain = boost ? 1.25 : 1
+    const vol =
+      (surface === 'snow'
+        ? 0.21
+        : surface === 'water' || surface === 'bucket'
+          ? 0.28
+          : surface === 'stones'
+            ? 0.29
+            : 0.22) *
+      (0.35 + 0.85 * pressure) *
+      boostGain
+    this.peeGain.gain.setTargetAtTime(vol, now, 0.04)
+    const sizzleVol =
+      surface === 'stones' && stoneHeat > 0.05
+        ? Math.min(0.68, 0.24 + stoneHeat * 0.44) * (0.4 + 0.75 * pressure)
+        : surface === 'tubStove' && stoneHeat > 0.1
+          ? 0.42 * pressure
+          : 0
+    this.peeSizzle.gain.setTargetAtTime(sizzleVol, now, 0.05)
+
+    // Punchy fluid droplet/splatter/sizzle micro-textures for rich tactile feel.
+    this.peeTick -= dt
+    if (this.peeTick <= 0) {
+      this.peeTick = 0.032 + Math.random() * 0.042
+      if (surface === 'water' || surface === 'bucket') {
+        const hz = 480 + Math.random() * 760 + (surface === 'bucket' ? 160 : 0)
+        this.tone(hz, 0.075, 0.028 * pressure, 0, false, 0.006, hz * 1.55)
+        this.burst(1250 + Math.random() * 550, 0.06, 0.075 * pressure, 0, 0.005)
+      } else if (surface === 'stones' && stoneHeat > 0.08) {
+        this.burst(
+          3500 + Math.random() * 1700,
+          0.18,
+          0.18 * stoneHeat * pressure,
+          0,
+          0.01,
+        )
+      } else if (surface === 'snow') {
+        this.burst(
+          2500 + Math.random() * 1100,
+          0.085,
+          0.078 * pressure,
+          0,
+          0.006,
+        )
+      } else if (surface === 'wood' || surface === 'ground') {
+        this.burst(
+          1350 + Math.random() * 650,
+          0.065,
+          0.072 * pressure,
+          0,
+          0.005,
+        )
+      }
+    }
+  }
+  peeRelief() {
+    if (!this.ctx) return
+    // Warm satisfied sigh of relief after emptying a full bladder.
+    this.burst(720, 0.68, 0.12, 0.04, 0.08)
+    this.tone(195, 0.5, 0.038, 0.05, false, 0.06, 128)
+  }
+  update(c: Config, s: Sauna, dt: number, speakerGain = 1) {
     if (!this.ctx) return
     const a = this.ctx,
       now = a.currentTime
     for (const [gain, level] of [
       [this.amb, this.muted || s.paused ? 0 : c.volume],
-      [this.music, this.muted || this.track < 0 ? 0 : c.music],
-      [this.fire, s.burn * 0.37],
+      [this.music, this.muted || this.track < 0 ? 0 : c.music * speakerGain],
+      [
+        this.fire,
+        s.outdoors
+          ? s.diving
+            ? 0
+            : s.tubHeat * 0.19 + s.burn * 0.036
+          : s.burn * 0.37 + s.fire * 0.16,
+      ],
       // An open vent lets more of the wind outside be heard.
-      [this.wind, (sky(c).weather === 3 ? 0.128 : 0.033) + c.vent * 0.045],
+      [
+        this.wind,
+        s.diving
+          ? 0.026
+          : ((sky(c).weather === 3 ? 0.128 : 0.033) +
+              c.vent * 0.045 +
+              (s.outdoors ? 0.15 : s.doorOpen ? 0.093 : 0)) *
+            (1 + 0.21 * Math.sin(s.time * 0.46)),
+      ],
     ] as const)
       gain.gain.setTargetAtTime(level, now, 0.095)
-    if (!s.paused && Math.random() < dt * 4 * s.burn)
+    if (!s.paused) {
+      this.cough -= dt
+      if (c.sicknessMode === 0 && s.distress > 0.31 && this.cough <= 0) {
+        this.cough = 4.2 - 2.6 * s.distress
+        for (const offset of [0, 0.28]) {
+          this.burst(580, 0.31, 0.52, offset)
+          this.burst(1770, 0.21, 0.23, offset + 0.014)
+          this.tone(138, 0.19, 0.075, offset, false, 0.012, 81)
+        }
+        if (s.distress > 0.65)
+          this.tone(1530, 1.52, 0.019, 0.36, false, 0.34, 1230)
+      }
+      if (s.outdoors && sky(c).weather === 3 && Math.random() < dt * 14)
+        this.burst(3540, 0.077, 0.056)
+    }
+    if (!s.paused && Math.random() < dt * 4 * (s.outdoors ? s.tubHeat : s.burn))
       this.burst(
         900 + Math.random() * 4200,
         0.036 + Math.random() * 0.15,
@@ -199,11 +578,32 @@ export function youtubeSource(input: string) {
           : url.searchParams.get('v') ||
             (['shorts', 'embed', 'live'].includes(parts[1]) ? parts[2] : '')
     const list = url.searchParams.get('list')
+    const validV = v && /^[\w-]{11}$/.test(v) ? v : ''
+    const validList = list && /^[\w-]{10,}$/.test(list) ? list : ''
+    if (!validV && !validList) return ''
     const base = 'https://www.youtube-nocookie.com/embed/'
-    if (v && /^[\w-]{11}$/.test(v))
-      return base + v + '?playsinline=1&autoplay=1'
-    if (list && /^[\w-]{10,}$/.test(list))
-      return base + 'videoseries?list=' + list + '&playsinline=1&autoplay=1'
+    const qp = new URLSearchParams()
+    if (validList) qp.set('list', validList)
+    qp.set('playsinline', '1')
+    qp.set('autoplay', '1')
+    qp.set('loop', '1')
+    if (validV && !validList) qp.set('playlist', validV)
+    const rawT = (url.searchParams.get('t') || url.searchParams.get('start') || '')
+      .trim()
+      .toLowerCase()
+    if (validV && rawT) {
+      let sec = 0
+      if (/^\d+$/.test(rawT)) sec = Number(rawT)
+      else {
+        const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(rawT)
+        if (m && (m[1] || m[2] || m[3]))
+          sec = Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0)
+      }
+      if (sec > 0 && sec <= 86400) qp.set('start', String(sec))
+    }
+    return validV
+      ? base + validV + '?' + qp.toString()
+      : base + 'videoseries?' + qp.toString()
   } catch {}
   return ''
 }

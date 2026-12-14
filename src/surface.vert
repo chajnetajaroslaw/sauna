@@ -3,7 +3,7 @@ attribute vec3 position,normal;
 attribute vec4 color;
 attribute vec2 uv;
 uniform mat4 world,worldViewProjection;
-uniform vec4 sim,climate;
+uniform vec4 sim,climate,airflow,weatherFX;
 uniform vec3 eye;
 varying vec3 P,N;
 varying vec2 st;
@@ -15,7 +15,7 @@ void main(){
    float t=sim.x,k=color.y;
    float v=.58+fract(k*13.)*.68+rain*6.;
    p.y=mod(p.y-t*v,8.)-.51;
-   p.x+=sin(t*.72+k)*.38+sin(t*.28+k*1.24)*.88+uv.y*rain*.004;
+   p.x+=weatherFX.y*(.38+rain*.34)*sin(p.y*.6+t*.77+k*.05)+sin(t*.72+k)*.38+sin(t*.28+k*1.24)*.88+uv.y*rain*.004;
    p.z+=.11*sin(t*.4+k);
    float size=(.003+.009*fract(k*4.))*(1.-.52*rain);
    vec3 tangent=normalize(cross(vec3(0.,1.,0.),p-eye));

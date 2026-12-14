@@ -28,6 +28,24 @@ export enum Surface {
   Bark,
   /** Coloured glass. The RGB colour is stored per vertex, see Batch.paint. */
   Tint,
+  EndGrain,
+  Terrain,
+  Creek,
+  Tub,
+  Lantern,
+  RoofSnow,
+  Print,
+  TubFire,
+  Cloth,
+  Ember,
+  Ice,
+  Meat,
+  Cigarette,
+  BeerLabel,
+  Speaker,
+  BeerGlass,
+  CigPack,
+  PackedSnow,
 }
 export class Batch {
   pos: number[] = []
@@ -130,6 +148,61 @@ export class Batch {
           }),
         )
       }
+  }
+  /** A quarter of a billet, with two split faces, sapwood rings and a rough rind. */
+  split(a: V, b: V, radius = 0.104, roll = 0, slot = 0) {
+    const axis = b.subtract(a).normalize()
+    const right = V.Cross(axis, V.Up()).normalize(),
+      up = V.Cross(right, axis)
+    const basis = (x: number, y: number) =>
+      right
+        .scale(x * Math.cos(roll) - y * Math.sin(roll))
+        .add(up.scale(y * Math.cos(roll) + x * Math.sin(roll)))
+    const points = [basis(0, -0.55)]
+    for (let i = 0; i < 7; i++) {
+      const angle = (i - 3) * 0.255
+      points.push(
+        basis(
+          Math.sin(angle),
+          Math.cos(angle) - 0.55 + 0.035 * Math.sin(i * 17),
+        ),
+      )
+    }
+    const ends = [a, b].map((p, i) =>
+      points.map((q) => p.add(q.scale(radius * (i ? 1 : 0.98)))),
+    )
+    for (let i = 0; i < 8; i++) {
+      const j = (i + 1) % 8
+      const normal = V.Cross(points[j].subtract(points[i]), axis).normalize()
+      const start = this.vertices
+      const rind = i !== 0 && j !== 0
+      for (const end of [0, 1])
+        for (const k of [i, j])
+          this.vertex(
+            ends[end][k],
+            normal,
+            end * 0.38,
+            rind ? (k - 1) / 6 : k === 0 ? 0 : 1,
+            slot ? Surface.Coal : rind ? Surface.Bark : Surface.Wood,
+            slot || 1.42,
+          )
+      this.quad(start, 2)
+    }
+    for (const end of [0, 1]) {
+      const start = this.vertices
+      ends[end].forEach((p, i) => {
+        const q = points[i].subtract(points[0])
+        this.vertex(
+          p,
+          axis.scale(2 * end - 1),
+          V.Dot(q, right),
+          V.Dot(q, up),
+          slot ? Surface.Coal : Surface.EndGrain,
+          slot || 1,
+        )
+        if (i > 1) this.idx.push(start, start + i - 1, start + i)
+      })
+    }
   }
   rod(
     a: V,
@@ -256,7 +329,7 @@ export class Batch {
   get vertices() {
     return this.pos.length / 3
   }
-  build(name: string, m: Material) {
+  build(name: string, m: Material, dynamic = false) {
     const mesh = new Mesh(name, m.getScene()),
       data = new VertexData()
     data.positions = this.pos
@@ -264,7 +337,7 @@ export class Batch {
     data.indices = this.idx
     data.uvs = this.uv
     data.colors = this.color
-    data.applyToMesh(mesh)
+    data.applyToMesh(mesh, dynamic)
     mesh.material = m
     mesh.isPickable = false
     return mesh

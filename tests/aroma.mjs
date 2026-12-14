@@ -2,7 +2,7 @@
 // Start the dev server on port 5173 first.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ args: process.platform === 'win32' ? ['--use-angle=d3d11'] : ['--enable-unsafe-swiftshader'] })
 const page = await browser.newPage({ viewport: { width: 960, height: 620 } })
 const errors = []
 page.on('pageerror', (e) => {
@@ -29,7 +29,7 @@ try {
     )
     await route.fulfill({ response, body: code })
   })
-  await page.goto('http://localhost:5173/')
+  await page.goto('http://localhost:' + (process.env.PORT || 5173) + '/')
   await page.waitForSelector('#loading', { state: 'detached', timeout: 60000 })
   const capture = async (name) => {
     await page.evaluate(
@@ -60,8 +60,9 @@ try {
   // Shelf on top of the log rack
   console.log(await aim(spot, [1.91, 0.92, -1.444]))
   await capture('shelf')
-  console.log(await aim(spot, [1.91, 0.957, -1.444 + 0.26]))
-  assert.match(await aim(spot, [1.91, 0.957, -1.444 + 0.26]), /Take Pine oil/)
+  assert.match(await aim(spot, [1.91, 0.957, -1.444 + 0.27]), /Take Juniper oil/)
+  assert.match(await aim(spot, [1.91, 0.957, -1.444 + 0.18]), /Take Menthol oil/)
+  assert.match(await aim(spot, [1.91, 0.957, -1.444 + 0.09]), /Take Pine oil/)
   await use()
   assert.equal(await page.evaluate(() => qa.view.hands.holding), 'oil:pine')
   console.log(await aim(spot, [1.56, 0.716, -0.35]))
@@ -81,7 +82,7 @@ try {
   await aim(spot, [1.91, 0.92, -1.444])
   await page.keyboard.press('KeyQ')
   assert.equal(await page.evaluate(() => qa.view.hands.holding), '')
-  await aim(spot, [1.91, 0.957, -1.444 + 0.0])
+  await aim(spot, [1.91, 0.957, -1.444 - 0.09])
   await use()
   assert.equal(await page.evaluate(() => qa.view.hands.holding), 'oil:citrus')
   await aim(spot, [1.56, 0.716, -0.35])
