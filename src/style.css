@@ -2257,6 +2257,10 @@ iframe {
 .explore #bodyToasts {
   top: 86px;
 }
+.explore:has(#guideHud:not([hidden])) #bodyToasts {
+  top: auto;
+  bottom: 150px;
+}
 @media (min-width: 681px) and (max-width: 980px) {
   .explore #bodyToasts {
     top: 126px;

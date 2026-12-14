@@ -1207,14 +1207,14 @@ export class Effects {
     const plumeSlot = this.aromaRealism && this.aromaFx > 0 && this.palette.length > 0
     this.material.setFloat('quality', c.steamQuality)
     this.emit +=
-      plume * dt * (s.lastVapor * 0.29 + clamp((s.stones - 90) / 115) * 3)
+      plume * dt * (s.lastVapor * 0.29 + s.snowVapor * 0.28 + clamp((s.stones - 90) / 115) * 3)
     while (this.emit > 1 && this.cloud.length < 245) {
       this.emit--
       const r = Math.random
       this.cloud.push({
         // Steam rises where the water actually boils (stone grid centroid).
         pos:
-          s.grid.boilRate > 0.5 || s.pot.location === 'stove' && s.pot.temp >= 99.9
+          s.snowVapor > 0 || s.grid.boilRate > 0.5 || s.pot.location === 'stove' && s.pot.temp >= 99.9
             ? new V(s.steamX + r() * 0.24 - 0.12, 1.1, s.steamZ + r() * 0.2 - 0.1)
             : new V(sx + r() * 0.4 - 0.2, 1.09, sz - 0.15 + r() * 0.28 - 0.14),
         vel: new V((r() - 0.59) * 0.64, 0.52 + r() * 0.63, -r() * 0.41),

@@ -138,6 +138,17 @@ const circle = (a: string, i: IconNode, label: string) =>
 const two = (n: number) => String(Math.floor(n)).padStart(2, '0')
 const clock = (hour: number) => two(hour) + ':' + two((hour * 60) % 60)
 const time = (n: number) => two(n / 60) + ':' + two(n % 60)
+const dropLabels: Record<string, string> = {
+  cigarette: 'Snap cig (hold)',
+  matches: 'Put matches back',
+  beer: 'Throw bottle',
+  steak: 'Toss food',
+  sausage: 'Toss food',
+  log: 'Toss log',
+  snowball: 'Return snow',
+  basket: 'Return to block',
+  water: 'Return water',
+}
 const store = 'loyly-design-v1'
 let data
 try {
@@ -3012,25 +3023,13 @@ view.run(
         offLabel && view.hands.holding !== 'cigarette' ? 'RMB / F' : 'F',
       )
       set('ashLabel', offLabel || 'Flick ash')
-      set(
-        'throwLabel',
-        view.hands.atDoor ? (s.doorOpen ? 'Close door' : 'Open door') : prep
-          ? 'Cancel'
-          : view.hands.holding === 'cigarette'
-            ? 'Snap cig (hold)'
-            : view.hands.holding === 'matches'
-              ? 'Put matches back'
-              : view.hands.holding === 'beer'
-              ? 'Throw bottle'
-              : ['steak', 'sausage'].includes(view.hands.holding)
-                ? 'Toss food'
-                : view.hands.holding === 'log'
-                  ? 'Toss log'
-                  : view.hands.holding === 'water'
-                    ? 'Return water'
-                    : view.hands.holding.startsWith('oil:')
-                      ? 'Put bottle back'
-                      : 'Put back',
+      const heldItem = view.hands.holding
+      set('throwLabel',
+        view.hands.atDoor ? (s.doorOpen ? 'Close door' : 'Open door')
+        : prep ? 'Cancel'
+        : heldItem === 'pot' ? (s.outdoors ? 'Return to porch' : 'Set on floor')
+        : heldItem.startsWith('oil:') ? 'Put bottle back'
+        : dropLabels[heldItem] ?? 'Put back',
       )
     }
     const sm = view.hands.smokeState()

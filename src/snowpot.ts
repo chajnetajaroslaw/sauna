@@ -1,5 +1,17 @@
 import { add, ingredient, take, total, type Mix } from './infusions.ts'
 
+export const ballSize = 150
+export const placementTime = 0.32
+// Clear of the grate, chimney and the two simmering pots.
+export const ballSpots = [
+  { x: 0.19, z: -0.22 },
+  { x: 0.33, z: -0.09 },
+  { x: 0.14, z: -0.035 },
+  { x: 0.365, z: -0.27 },
+]
+type Snowball = { amount: number; mix: Mix }
+type PlacedBall = Snowball & { flight: number; melting: boolean }
+
 /** Volumes are ml of water equivalent. Steam leaves with its share of the blend. */
 export class SnowPot {
   readonly capacity = 600
@@ -7,7 +19,57 @@ export class SnowPot {
   water = 0
   temp = 0
   mix: Mix = {}
-  location: 'porch' | 'held' | 'stove' = 'porch'
+  location: 'porch' | 'held' | 'floor' | 'stove' = 'porch'
+  heldBall?: Snowball
+  readonly balls: (PlacedBall | undefined)[] = ballSpots.map(() => undefined)
+  pack() {
+    if (this.location !== 'floor' || !this.snow || this.heldBall) return false
+    const amount = Math.min(ballSize, this.snow)
+    this.heldBall = { amount, mix: take(this.mix, amount / this.volume) }
+    this.snow -= amount
+    return true
+  }
+  unpack() {
+    if (!this.heldBall) return
+    this.snow += this.heldBall.amount
+    add(this.mix, this.heldBall.mix)
+    this.heldBall = undefined
+  }
+  placeBall() {
+    const slot = this.balls.indexOf(undefined)
+    if (!this.heldBall || slot < 0) return -1
+    this.balls[slot] = { ...this.heldBall, flight: placementTime, melting: false }
+    this.heldBall = undefined
+    return slot
+  }
+  /** Melt and flash small amounts together. Cold stones hold the snow until hot.
+   * The ice buffers the blend, so it never enters the ladle's scorch calculation. */
+  steamBalls(dt: number, stones: number, aromas: Mix) {
+    const rate = Math.min(42, (stones - 100) * 0.3)
+    let amount = 0, x = 0, z = 0
+    let hiss: { x: number; z: number; mix: Mix; amount: number } | undefined
+    if (dt > 0) {
+      for (let i = 0; i < this.balls.length; i++) {
+        const ball = this.balls[i]
+        if (!ball) continue
+        const contact = dt - ball.flight
+        ball.flight = Math.max(0, -contact)
+        if (rate <= 0 || contact <= 0) continue
+        if (!ball.melting) {
+          ball.melting = true
+          hiss = { ...ballSpots[i], mix: { ...ball.mix }, amount: ball.amount }
+        }
+        const ml = Math.min(ball.amount, rate * contact)
+        add(aromas, take(ball.mix, ml / ball.amount))
+        ball.amount -= ml
+        if (!ball.amount) this.balls[i] = undefined
+        amount += ml
+        x += ballSpots[i].x * ml
+        z += ballSpots[i].z * ml
+      }
+    }
+    return { amount, x, z, hiss }
+  }
   get volume() {
     return this.snow + this.water
   }

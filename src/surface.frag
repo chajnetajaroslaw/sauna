@@ -812,6 +812,11 @@ vec3 shade(){
    vec3 cotton=mix(vec3(.99,.936,.852),vec3(.11,.35,.37),stripe);
    if(id.z<.5 && detail.w>.001)cotton=mix(cotton,vec3(.35,.24,.13),detail.w*smoothstep(.4,.96,st.y)*(.24+.73*fbm(st*8.)));
    col=cotton*(light+.085)*(.8+.24*noise(st*vec2(215.,390.)))*(.66+.34*abs(n.z));
+ }else if(k==39){
+   float grain=noise(st*vec2(163.,89.));
+   vec3 ice=mix(vec3(.86,.93,1.),id.yzw,.19+.23*noise(st*8.));
+   col=ice*(light+.16)*(.91+.19*grain)*(.68+.39*sat(n.y+.35));
+   col+=vec3(.20,.23,.26)*smoothstep(.88,.98,grain)*sat(n.y+.24);
  }else if(k==7){
    col=vec3(.99,.936,.852)*light*id.y*(.88+.23*gr)*(.58+.42*sat(n.y+.39));
  }else if(k==8){col=vec3(.26,.36,.117)*light*id.y*(.56+.57*sat(n.y));

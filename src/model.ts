@@ -1,5 +1,5 @@
 import { type Meal } from './cooking.ts'
-import { SnowPot } from './snowpot.ts'
+import { ballSize, SnowPot } from './snowpot.ts'
 import {
   ingredients,
   ingredient,
@@ -333,6 +333,7 @@ export function dimensions(c: Config) {
   // Left of the porch lantern, clear of the corner post even at minimum width.
   const porchTowels = { x: door - 1.28, y: 1.2, z: rear - 0.32 }
   const snowStand = { x: door + 1.02, y: 0.14, z: rear - 0.64 }
+  const snowFloor = { x: bx - 0.56, y: 0.147, z: bz - 0.14 }
   const potStand = { x: sx - 0.32, y: 1.215, z: sz + 0.14 }
   const southLength = w + door - 1.43
   const seats: Seat[] = []
@@ -376,6 +377,7 @@ export function dimensions(c: Config) {
     door,
     porchTowels,
     snowStand,
+    snowFloor,
     potStand,
     southLength,
     sx,
@@ -487,12 +489,27 @@ export class Sauna {
   private rackPieces: Firewood[] = []
   private armful: Firewood[] = []
   basket: Firewood[] = []
-  readonly basketSize = 8
+  readonly basketSize = 10
+  basketLog(piece: Firewood) {
+    if (this.paused || this.basket.length >= this.basketSize) return false
+    this.basket.push(piece)
+    return true
+  }
+  storeLog() {
+    if (this.transfer || !this.carried || !this.basketLog(this.carriedPiece())) return false
+    this.armful.pop()
+    return true
+  }
+  takeBasketLog() {
+    if (this.paused || this.transfer || this.carried >= 4 || !this.basket.length) return false
+    this.armful.push(this.basket.pop()!)
+    return true
+  }
   #pot = new SnowPot()
   get pot() { return this.#pot }
   private potLadle = false
   scoopPot(c: Config) {
-    if (this.paused || this.loaded || this.pot.location !== 'stove' || this.pot.snow) return 0
+    if (this.paused || this.loaded || !['floor', 'stove'].includes(this.pot.location) || this.pot.snow) return 0
     const { amount, mix } = this.pot.draw(c.dose)
     this.potLadle = !!amount
     this.loaded = amount
@@ -1603,7 +1620,10 @@ export class Sauna {
     return cell < 0 ? this.stones : this.grid.cellTemp(cell, this.stones)
   }
   /** Pending water-on-stone event for the renderer, cleared by whoever consumes it. */
-  hiss: { power: number; evaporated: number; temp: number; cell?: number } | null = null
+  hiss: {
+    power: number; evaporated: number; temp: number; cell?: number
+    snow?: { x: number; z: number; mix: Mix }
+  } | null = null
   /** Aroma concentration of each ingredient as smelled with the head at `headY`. */
   smellAt(headY: number) {
     return exposureOf(this.aromas, headY)
@@ -1659,6 +1679,7 @@ export class Sauna {
   amount = 0
   infusion = 0
   lastVapor = 0
+  snowVapor = 0
   /** Quick pass-through door vent: loses a modest puff of steam & warmth instead of airing the whole room. */
   quickDoorVent(c: Config) {
     const { outdoor } = sky(c)
@@ -1995,11 +2016,21 @@ export class Sauna {
     // Keep gentle pot vapour independent of the last ladle and its scorch rule.
     const stoneBoil = boiled
     const simmer = this.pot.step(dt, this.stones, this.pot.location === 'porch' ? outdoor : this.air, this.aromas)
-    boiled += simmer
-    if (simmer > 0) {
+    const snow = this.pot.steamBalls(dt, this.stones, this.aromas)
+    this.snowVapor = snow.amount / dt
+    boiled += simmer + snow.amount
+    if (simmer + snow.amount > 0) {
       const { sx, sz } = stoveLayout(c)
-      this.steamX += (sx - 0.32 - this.steamX) * simmer / boiled
-      this.steamZ += (sz + 0.14 - this.steamZ) * simmer / boiled
+      if (snow.hiss) {
+        const { amount, x, z, mix } = snow.hiss
+        this.hiss = {
+          power: 0.65 * clamp((this.stones - 100) / 90) * Math.sqrt(amount / ballSize),
+          evaporated: amount, temp: this.stones,
+          snow: { x: sx + x, z: sz + z, mix },
+        }
+      }
+      this.steamX = sx + ((this.steamX - sx) * stoneBoil - 0.32 * simmer + snow.x) / boiled
+      this.steamZ = sz + ((this.steamZ - sz) * stoneBoil + 0.14 * simmer + snow.z) / boiled
     }
     this.stones -= boiled * 0.147 + add * 0.012 * clamp((this.stones - 20) / 80)
     this.vapour +=
@@ -2010,8 +2041,10 @@ export class Sauna {
     if (this.humidity >= 100) this.vapour *= Math.exp(-dt * 0.3)
     this.lastVapor = boiled / dt
     if (boiled > 0 && c.bodyModel && c.loylyBite > 0) this.pushWave(boiled, vol, c)
+    // Cold droplets make a denser visible veil without multiplying humidity or heat.
+    const fog = snow.amount * 1.65 / (1 + 0.35 * (this.ceilingSteam + this.mist))
     this.steam =
-      this.steam * Math.exp(-dt * (0.25 + vent * 0.42)) + boiled / 185
+      this.steam * Math.exp(-dt * (0.25 + vent * 0.42)) + (boiled + fog) / 185
     // The local jet carries vapour upward. It spreads across the ceiling
     // before mixing into the slower, room-wide suspended droplet layer.
     const exhaust =

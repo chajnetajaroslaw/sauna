@@ -314,22 +314,46 @@ export function buildGuide(c: Config, s: Sauna, inp: GuideInput): GuideState {
     }
   }
 
-  if (inp.holding === 'basket' || inp.holding === 'round' || inp.holding === 'axe') {
-    const basket = inp.holding === 'basket'
-    const full = s.basket.length === s.basketSize
+  if (inp.holding === 'basket') {
+    const empty = !s.basket.length
     return { level, exit, steps, tip, urgent: false,
-      key: basket || inp.holding === 'round' ? 'E' : 'Q',
-      headline: basket ? (s.outdoors && !full ? 'Gather split wood' : 'Unload at the indoor rack')
-        : inp.holding === 'round' ? 'Set the wood on the block' : 'Split wood or gather it',
-      subtext: basket ? 'Aim at a piece to collect a group. Press E at the rack to stack the load.'
-        : 'The axe returns after placement. Press Q to put it away and take the basket beside the block.' }
+      key: empty ? 'Q' : 'E',
+      headline: empty ? 'Set the basket down to load it' : 'Unload at the indoor rack',
+      subtext: empty ? 'Hold a log and press E at the basket, or toss it in with Q. Take a log out with R.'
+        : 'Press E at the rack to stack the load. Q returns the basket to the chopping block.' }
+  }
+  if (inp.holding === 'round' || inp.holding === 'axe') {
+    return { level, exit, steps, tip, urgent: false,
+      key: inp.holding === 'round' ? 'E' : 'Q',
+      headline: inp.holding === 'round' ? 'Set the wood on the block' : 'Split wood or gather it',
+      subtext: 'Put the axe away with Q, then pick up split logs and load the basket beside the block.' }
+  }
+  if (inp.holding === 'log' && s.outdoors && s.basket.length < s.basketSize) {
+    return { level, exit, steps, tip, urgent: false, key: 'E', highlightLabel: 'Wood Basket',
+      headline: 'Load the basket beside the block',
+      subtext: 'Press E to put one log in, Q to toss it, or R to take a log out.' }
   }
   if (inp.holding === 'pot') {
     const collect = s.outdoors && !s.pot.full && !s.pot.water
+    if (!collect && s.pot.snow) {
+      return { level, exit, steps, tip, urgent: false, key: s.outdoors ? 'E' : 'Q',
+        headline: s.outdoors ? 'Bring the snow inside' : 'Set snow beside the water bucket',
+        subtext: 'Add oil, then press E with empty hands to pack a snowball. For a gentle simmer, set the whole bucket on the stove with E.' }
+    }
     return { level, exit, steps, tip, urgent: false, key: collect ? 'LMB' : 'E',
       headline: collect ? 'Scoop snow beyond the porch' : 'Set the bucket on the stove',
       subtext: collect ? 'Look down and sweep across the snow, or tap E to scoop.'
         : 'Add drops of oil or a splash of beer. Leave it to simmer, or press R at the pot for a ladleful.' }
+  }
+  if (inp.holding === 'snowball') {
+    return { level, exit, steps, tip, urgent: false, key: 'E',
+      headline: 'Place the snowball on the stones',
+      subtext: 'Above 100°C the snow releases a thick mist without scorching the oils. Q returns it to the bucket.' }
+  }
+  if (!s.outdoors && !inp.holding && s.snowVapor > 0) {
+    return { level, exit, steps, tip, urgent: false,
+      headline: 'Snow ritual',
+      subtext: 'Let the mist gather overhead. Wave a towel or fan to draw it down over the benches.' }
   }
 
   if (inp.stainsCount > 0.08 && c.vomitCleanup && !s.outdoors) {

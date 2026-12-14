@@ -3,15 +3,55 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import { Batch, Surface as S, V, pi } from './geometry'
-import { clamp, dimensions, type Config, type Sauna } from './model'
+import { clamp, dimensions, smooth, type Config, type Sauna } from './model'
+import { ballSize, ballSpots, placementTime, type SnowPot } from './snowpot'
+import { blend, type Mix } from './infusions'
 import { ground, yard, yardClear, waterline } from './levels'
 import type { Sound } from './audio'
+
+export function potSpot(room: ReturnType<typeof dimensions>, location: SnowPot['location']) {
+  return location === 'floor' ? room.snowFloor : location === 'stove' ? room.potStand : room.snowStand
+}
+
+// Keep the tint on the mesh so a later dose cannot recolour snow already on the stones.
+function packedSnow(m: Material, name: string, radius: number, height: number) {
+  const batch = new Batch()
+  batch.oval(0, 0, 0, radius, height, radius, S.PackedSnow, 1, 0.075, 0, 0, 24)
+  const mesh = batch.build(name, m, true)
+  let last = ''
+  function tint(mix: Mix) {
+    const key = JSON.stringify(mix)
+    if (key === last) return
+    last = key
+    const rgb = blend(mix, i => i.color, [0.88, 0.94, 1])
+    for (let i = 0; i < batch.color.length; i += 4)
+      for (let k = 0; k < 3; k++) batch.color[i + 1 + k] = rgb[k]
+    mesh.updateVerticesData('color', batch.color)
+  }
+  tint({})
+  return { mesh, tint }
+}
 
 export function basketSpot(c: Config) {
   const land = yard(c.level)
   const x = land.stump.x - 1.08,
     z = land.stump.z - 0.62
   return { x, y: ground(land, x, z) + 0.16, z }
+}
+
+/** Sample the rotating log along its length so even a tip clipping the rim counts. */
+export function hitsBasket(mesh: Mesh, basket: ReturnType<typeof basketSpot>, radius: number) {
+  const { position: p, rotation: rot } = mesh
+  const x = p.x - basket.x, y = p.y - basket.y, z = p.z - basket.z
+  if (Math.abs(x) > 0.6 || Math.abs(z) > 0.56 || Math.abs(y) > 0.49) return false
+  const dx = Math.sin(rot.y) * Math.cos(rot.x), dz = Math.cos(rot.y) * Math.cos(rot.x)
+  const dy = -Math.sin(rot.x)
+  for (let i = -2; i <= 2; i++) {
+    const d = 0.107 * i
+    if (Math.abs(x + d * dx) <= 0.28 + radius && Math.abs(z + d * dz) <= 0.24 + radius &&
+        y + d * dy >= -0.15 - radius && y + d * dy <= 0.12 + radius) return true
+  }
+  return false
 }
 
 /** Match the staggered rows in room.ts. */
@@ -43,9 +83,15 @@ export function carriers(
   for (const side of [-1, 1])
     pan.box(side * 0.17, 0.045, 0, 0.085, 0.043, 0.078, S.Wood, 1.3, 0.01)
   const pot = pan.build('snow bucket', m)
-  const pile = new Batch()
-  pile.oval(0, 0, 0, 0.14, 0.098, 0.14, S.Fabric, 1.6, 0.16)
-  const heap = pile.build('packed snow', m)
+  const pile = packedSnow(m, 'packed snow', 0.14, 0.098)
+  const heap = pile.mesh
+  const hand = packedSnow(m, 'handful of snow', 0.071, 0.066)
+  hand.mesh.parent = grip
+  hand.mesh.position.set(-0.049, 0.06, 0.016)
+  const melting = ballSpots.map(() => ({
+    ...packedSnow(m, 'melting snowball', 0.071, 0.066),
+    from: V.Zero(),
+  }))
   const fill = new Batch()
   fill.cyl(0, 0, 0, 0.145, 0.005, S.Water)
   const water = fill.build('meltwater', m)
@@ -65,7 +111,7 @@ export function carriers(
   const basket = slats.build('birch basket', m)
   const sticks = Array.from({ length: s.basketSize }, (_, i) => {
     const piece = log.clone('basket wood', basket)
-    piece.position.set(((i % 4) - 1.5) * 0.124, -0.065 + Math.floor(i / 4) * 0.121, 0)
+    piece.position.set(((i % 5) - 2) * 0.102, -0.081 + Math.floor(i / 5) * 0.079, 0)
     piece.rotation.set(0, 0, (i % 2) * pi)
     return piece
   })
@@ -171,6 +217,12 @@ export function carriers(
       }
       pending = stroke = kick = 0
     },
+    placeBall(slot: number) {
+      const ball = melting[slot]
+      hand.mesh.computeWorldMatrix(true)
+      ball.from.copyFrom(hand.mesh.getAbsolutePosition())
+      ball.tint(s.pot.balls[slot]!.mix)
+    },
     stack(sources: Mesh[], count: number) {
       pending = count
       for (let i = 0; i < count; i++) {
@@ -188,12 +240,31 @@ export function carriers(
     sticks,
     update(dt: number, holding: string, cover: number) {
       const state = s.pot
-      const { potStand, snowStand } = dimensions(c)
-      const home = state.location === 'stove' ? potStand : snowStand
+      const room = dimensions(c)
+      const home = potSpot(room, state.location)
+      hand.mesh.setEnabled(!!state.heldBall)
+      if (state.heldBall) {
+        hand.tint(state.heldBall.mix)
+        hand.mesh.scaling.setAll(Math.cbrt(state.heldBall.amount / ballSize))
+      }
+      for (let i = 0; i < melting.length; i++) {
+        const ball = state.balls[i], visual = melting[i], mesh = visual.mesh
+        mesh.setEnabled(!!ball)
+        if (!ball) continue
+        const size = Math.cbrt(ball.amount / ballSize)
+        mesh.scaling.set(size, size * (0.6 + 0.4 * size), size)
+        mesh.position.set(room.sx + ballSpots[i].x, 1.122 + 0.059 * mesh.scaling.y, room.sz + ballSpots[i].z)
+        if (ball.flight > 0) {
+          const t = smooth(1 - ball.flight / placementTime)
+          V.LerpToRef(visual.from, mesh.position, t, mesh.position)
+          mesh.position.y += 0.52 * t * (1 - t)
+        }
+      }
       pot.parent = holding === 'pot' ? grip : null
       if (pot.parent) pot.position.set(-0.175, -0.05, 0)
       else pot.position.set(home.x, home.y, home.z)
       heap.setEnabled(state.snow > 0)
+      if (state.snow) pile.tint(state.mix)
       water.setEnabled(state.water > 0)
       const level = state.volume / state.capacity
       water.position.y = -0.098 + (0.19 * state.water) / state.capacity
@@ -212,7 +283,7 @@ export function carriers(
       }
       for (let i = 0; i < sticks.length; i++) {
         sticks[i].setEnabled(i < s.basket.length)
-        const size = s.basket[i]?.kindling ? 0.53 : 0.78
+        const size = s.basket[i]?.kindling ? 0.5 : 0.71
         sticks[i].scaling.set(size, size, 1)
       }
       for (const f of flights) {

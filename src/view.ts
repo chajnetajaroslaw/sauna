@@ -159,7 +159,7 @@ export function createView(
     }
     const pm = hands.pourMode
     aimRing.set(pm.aimX, pm.aimZ, pm.aimHeat, pm.active && c.hints && s.loaded ? pm.blend : 0)
-    plume.set(s.steamX, s.steamZ, detailed ? clamp(g.boilRate / 130) : 0, +detailed)
+    plume.set(s.steamX, s.steamZ, clamp((detailed ? g.boilRate / 130 : 0) + s.snowVapor / 42), +detailed)
     m.setVector4('plume', plume).setVector4('ladleAim', aimRing)
   }
   const cedar = tex('cedar'),
@@ -1070,9 +1070,13 @@ export function createView(
         // Water just hit the stones: burst of steam (and a temperature-tuned crack).
         const hit = s.hiss
         s.hiss = null
-        const x = hit.cell === undefined ? s.grid.cx + .06 : s.grid.cellX(hit.cell)
-        const z = hit.cell === undefined ? s.grid.cz - .1 : s.grid.cellZ(hit.cell)
-        effects.hissBurst(x, 1.09, z, hit.evaporated, s.stoneTempAt(x, z))
+        if (hit.snow) {
+          effects.hissBurst(hit.snow.x, 1.16, hit.snow.z, hit.evaporated, hit.temp, hit.snow.mix)
+        } else {
+          const x = hit.cell === undefined ? s.grid.cx + .06 : s.grid.cellX(hit.cell)
+          const z = hit.cell === undefined ? s.grid.cz - .1 : s.grid.cellZ(hit.cell)
+          effects.hissBurst(x, 1.09, z, hit.evaporated, s.stoneTempAt(x, z))
+        }
         if (c.aromaFx > 0) sound.hiss(hit.power, hit.temp)
       }
       const axis = (a: string, b: string) =>

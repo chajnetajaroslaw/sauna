@@ -110,6 +110,90 @@ test('Simmering cannot re-burn the previous ladle mix, returning a scoop preserv
   assert.equal(s.pot.volume, 0)
 })
 
+test('Packing, returning and melting snow conserves partial scoops and their own blends', () => {
+  const pot = new SnowPot()
+  pot.location = 'held'
+  pot.collect(240)
+  pot.infuse('pine', 4)
+  assert.equal(pot.pack(), false)
+  pot.location = 'floor'
+  assert.ok(pot.pack())
+  assert.equal(pot.pack(), false)
+  assert.equal(pot.volume, 90)
+  assert.equal(pot.heldBall.mix.pine, 2.5)
+  pot.unpack()
+  assert.equal(pot.volume, 240)
+  assert.equal(pot.mix.pine, 4)
+  pot.pack()
+  assert.equal(pot.placeBall(), 0)
+  pot.infuse('birch', 2)
+  pot.pack()
+  assert.equal(pot.placeBall(), 1)
+  assert.equal(pot.volume, 0)
+  assert.equal(pot.pack(), false)
+  assert.equal(pot.balls[0].mix.birch, undefined)
+  const air = {}
+  assert.equal(pot.steamBalls(0.25, 320, air).amount, 0)
+  assert.equal(pot.steamBalls(6, 90, air).amount, 0)
+  const first = pot.steamBalls(1, 320, air)
+  assert.equal(first.amount, 84)
+  assert.ok(first.hiss)
+  assert.equal(pot.steamBalls(5, 320, air).amount, 156)
+  assert.deepEqual(air, { pine: 4, birch: 2 })
+  assert.ok(pot.balls.every(b => !b))
+})
+
+test('Ritual fog builds over time, cools stones and never scorches or reuses ladle oil', () => {
+  for (const fps of [20, 60, 144]) {
+    const c = readConfig({ aromaHeatResponse: true, vent: 0.1 })
+    const s = new Sauna()
+    s.start(c)
+    s.stones = 350
+    s.pourMix = { pine: 3 }
+    Object.assign(s.pot, { location: 'floor', snow: 600, mix: { lavender: 3 } })
+    for (let i = 0; i < 4; i++) {
+      assert.ok(s.pot.pack())
+      assert.equal(s.pot.placeBall(), i)
+    }
+    s.pot.snow = 120
+    s.pot.pack()
+    assert.equal(s.pot.placeBall(), -1)
+    s.pot.unpack()
+    let evaporated = 0
+    for (let i = 0; i < 6 * fps; i++) {
+      s.step(1 / fps, c)
+      evaporated += s.snowVapor / fps
+      if (i === fps) assert.ok(s.snowVapor > 0 && s.steam > 1)
+    }
+    assert.ok(Math.abs(evaporated - 600) < 1e-6)
+    assert.ok(s.stones < 300 && s.vapour > 7)
+    assert.ok(s.ceilingSteam > 1 && s.mist > 0.3)
+    assert.ok(s.aromas.lavender > 1 && !s.aromas.tar && !s.aromas.pine)
+    assert.equal(s.pot.snow, 120)
+    s.start(c)
+    assert.equal(s.snowVapor, 0)
+    assert.equal(s.pot.location, 'porch')
+  }
+})
+
+test('Basket accepts ten individual logs, keeps overflow and returns original wood up to the arm limit', () => {
+  const s = new Sauna()
+  const piece = { grade: 0.76, moisture: 0.32, kindling: true }
+  for (let i = 0; i < 9; i++) assert.ok(s.basketLog({ grade: 0.5, moisture: 0.1 }))
+  s.carried = 2
+  s.carryGrade(piece)
+  assert.ok(s.storeLog())
+  assert.equal(s.basket.length, 10)
+  assert.equal(s.storeLog(), false)
+  assert.equal(s.basketLog(piece), false)
+  assert.equal(s.carried, 1)
+  assert.ok(s.takeBasketLog())
+  assert.equal(s.carriedPiece(), piece)
+  assert.ok(s.takeBasketLog() && s.takeBasketLog())
+  assert.equal(s.takeBasketLog(), false)
+  assert.equal(s.basket.length, 7)
+})
+
 test('Basket unload keeps excess and transfers the original graded pieces', () => {
   const s = new Sauna()
   s.rack = 20

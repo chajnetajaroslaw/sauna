@@ -14,8 +14,10 @@ Choose an experience in **Settings** and a challenge with the **session timer**.
 
 ## Things to try in Explore
 
-- Take the basket beside the chopping block. Press **E** to gather split wood and **E** at the indoor rack to unload it. **Q** returns the basket with any leftovers.
-- Take the snow bucket on the right of the porch. Look down at snow beyond the porch and sweep with **left mouse** held or tap **E**. Set it on the stove with **E**. Add oil or opened beer for gentle, sustained steam. Once melted, press **R** at the pot for a ladleful.
+- Leave the basket beside the chopping block while loading it. Hold a split log, aim at the basket and press **E** to put it in, or toss it with **Q**. The basket catches logs until it holds ten. Press **R** to take one out. With empty hands, press **E** to lift the basket and **E** at the indoor rack to unload it. **Q** returns the basket with any leftovers.
+- Take the snow bucket on the right of the porch. Look down at snow beyond the porch and sweep with **left mouse** held or tap **E**. **Q** sets it beside the water bucket indoors or returns it to the porch outdoors.
+- For a snow ritual, aim an oil bottle at the snow on the sauna floor and press **E**. Return the bottle with **Q**. Press **E** at the bucket to pack a snowball by hand, then **E** at the stones to place it. Above 100°C the balls release dense, scented fog without making tar. A full bucket makes four balls. **Q** returns an unused ball to the bucket.
+- For gentle steam, lift the floor bucket with **R** while it holds snow, or **E** otherwise. Press **E** at the stove to simmer the whole bucket. Add oil or opened beer. Once melted, press **R** at the pot for a ladleful.
 - For a big burst of steam, throw a full beer at the hot stove. A bottle with less beer makes less steam. Indoor spills on walkable floor can be scrubbed or rinsed.
 - Save YouTube songs and playlists in the jukebox. Clear the last three plays without losing favourites. Optional distance fading keeps your volume setting as the maximum.
 

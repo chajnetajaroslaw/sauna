@@ -234,7 +234,7 @@ export function createBodyHud(opts: {
       flash = 1
       opts.sound.burst(620, 1.1, Math.min(0.2, 0.05 + amount * 0.004), 0, 0.18)
       if (c.hints && opts.onceEver('tip-loyly'))
-        toast('Löyly hits a moment after the pour · humid heat bites')
+        toast('Löyly · feel the wave of humid heat as the steam reaches you')
     },
     /** 0..1 warm flash for the screen tint. */
     get flash() {

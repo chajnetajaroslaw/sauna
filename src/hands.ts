@@ -1,7 +1,7 @@
 import { Prep, Meal, foods, flipTime } from './cooking'
 import { board, cooktop, serving, grate } from './barbecue'
 import { Smoking } from './smoking'
-import { carriers, basketSpot } from './carriers'
+import { carriers, basketSpot, hitsBasket, potSpot } from './carriers'
 import { CigaretteVisual } from './cigarette'
 import type { Effects } from './effects'
 import { Matrix } from '@babylonjs/core/Maths/math.vector'
@@ -545,7 +545,8 @@ export function createHands(
     leftGrip.setEnabled(false)
   }
   function release() {
-    if (holding === 'pot') s.pot.location = 'porch'
+    if (holding === 'pot' && s.pot.location === 'held') s.pot.location = s.outdoors ? 'porch' : 'floor'
+    if (holding === 'snowball') s.pot.unpack()
     carrier.stop()
     air.reset()
     endClean()
@@ -791,6 +792,7 @@ export function createHands(
   }
   function toggleAimedDoor() {
     if (doorPass) return true
+    if (holding === 'pot' || holding === 'snowball') return false
     const go = target()?.go
     if (go !== quickDoor && go !== closeDoor) return false
     if (!s.paused && !s.incapacitated) hinge('doorOpen')
@@ -1572,8 +1574,24 @@ export function createHands(
           )
       }
     }
-    const { snowStand, potStand } = dimensions(c)
     const pot = s.pot
+    if (holding === 'snowball') {
+      const scent = describe(pot.heldBall?.mix ?? {}, true)
+      const label = (scent ? scent + ' ' : '') + 'snowball'
+      if (!s.outdoors) {
+        add(sx, 1.13, sz, 0.55, 'Place ' + label + ' on stones', () => {
+          const slot = pot.placeBall()
+          if (slot < 0) return announce('Stones full · let the snow melt')
+          carrier.placeBall(slot)
+          holding = ''
+          sound.burst(580, 0.16, 0.19)
+          if (s.stones > 100) {
+            announce(scent ? scent + ' · fragrant steam' : 'Snow melting into steam')
+          } else announce('Snowball on stones · heat above 100°C for steam')
+        }, 2.25)
+      }
+      return selected ?? offer('Aim at hot stones · Q to return ' + label, () => {})
+    }
     const contents = pot.volume
       ? pot.stage + ' · ' + Math.round(pot.volume) + ' ml' +
         (pot.snow ? '' : ' · ' + Math.round(pot.temp) + '°C') +
@@ -1592,15 +1610,27 @@ export function createHands(
         if (p) return offer('Scoop · hold LMB and sweep or tap E · ' + pct(pot.volume / pot.capacity),
           () => carrier.scoop(p, 150))
       }
-      return selected ?? offer(pot.water || pot.full ? contents + ' · take to the stove'
+      if (!s.outdoors) return selected ?? offer(contents + ' · Q for floor · E at stove to simmer', () => {})
+      return selected ?? offer(pot.water || pot.full ? contents + ' · take inside'
         : cover < 0.15 ? 'No snow cover · Q to return' : 'Look down at snow beyond the porch', () => {})
     }
     if (pot.location !== 'held' && (pot.location === 'porch') === s.outdoors) {
-      const p = s.outdoors ? snowStand : potStand
+      const p = potSpot(dimensions(c), pot.location)
       const lift = () => { pot.location = 'held'; pickup('pot') }
       if (!holding) {
-        add(p.x, p.y, p.z, 0.21, 'Take snow bucket · ' + contents, lift, 2.15)
-        if (selected?.go === lift && !s.outdoors && !pot.snow && pot.water) {
+        const pack = () => {
+          if (!pot.pack()) return
+          pickup('snowball')
+          sound.burst(620, 0.21, 0.14)
+          sound.burst(2100, 0.1, 0.08, 0.09)
+        }
+        const canPack = pot.location === 'floor' && pot.snow > 0
+        add(p.x, p.y, p.z, 0.225, (canPack ? 'Pack snowball · ' : 'Take snow bucket · ') + contents,
+          canPack ? pack : lift, 2.15)
+        if (selected?.go === pack) {
+          selected.alt = 'Take snow bucket'
+          selected.other = lift
+        } else if (selected?.go === lift && !s.outdoors && !pot.snow && pot.water) {
           selected.alt = 'Ladle ' + Math.round(Math.min(c.dose, pot.water)) + ' ml'
           selected.other = () => {
             if (s.scoopPot(c)) { pickup('water'); sound.burst(1120, 0.36, 0.18) }
@@ -1619,38 +1649,33 @@ export function createHands(
         }, 1.95)
       }
     }
-    const bp = basketSpot(c)
-    if (!holding && s.outdoors)
-      add(bp.x, bp.y, bp.z, 0.36, 'Take wood basket · ' + s.basket.length + '/' + s.basketSize,
-        () => pickup('basket'), 2.15)
-    if (holding === 'basket') {
-      const count = s.basket.length + '/' + s.basketSize
-      if (!s.outdoors) {
-        add(w - 0.465, 0.49, rear + 0.556, 0.55, 'Stack basket on rack · ' + count, () => stackWood(true), 2.2)
-      } else {
-        for (const body of dropped) {
-          if (!body.wood || !body.rest) continue
-          const p = body.mesh.position
-          add(p.x, p.y, p.z, 0.36, 'Gather nearby wood · ' + count, () => {
-            let n = 0
-            for (const b of dropped.slice()) {
-              if (!b.wood || !b.rest || s.basket.length >= s.basketSize ||
-                  V.Distance(eye, b.mesh.position) > 2.45 || V.Distance(p, b.mesh.position) > 1.35) continue
-              s.basket.push(b.wood)
-              b.mesh.dispose()
-              dropped.splice(dropped.indexOf(b), 1)
-              sound.burst(300 + 50 * n, 0.1, 0.15, n++ * 0.055)
-            }
-            announce('Basket · ' + s.basket.length + '/' + s.basketSize)
-          }, 2.4)
-        }
-        if (rules(c).stockedRack)
-          add(stack.x, 0.62, stack.z + 0.36, 0.75, 'Fill basket · ' + count, () => {
-            while (s.basket.length < s.basketSize) s.basket.push(stockLog)
-            sound.burst(320, 0.3, 0.21)
-          }, 2.15)
+    const count = s.basket.length + '/' + s.basketSize
+    if (s.outdoors && (!holding || holding === 'log')) {
+      const bp = basketSpot(c)
+      const store = () => {
+        if (!s.storeLog()) return announce('Basket full')
+        if (!s.carried) holding = ''
+        basketSound()
       }
-      return selected ?? offer(count + (s.basket.length ? ' · take to the indoor rack' : ' · aim at split wood'), () => {})
+      const lift = () => pickup('basket')
+      const action = holding ? store : lift
+      const label = !holding ? 'Take wood basket'
+        : s.basket.length === s.basketSize ? 'Basket full' : 'Put log in basket'
+      add(bp.x, bp.y, bp.z, 0.36, label + ' · ' + count, action, 2.25)
+      if (selected?.go === action && s.basket.length && s.carried < 4) {
+        selected.alt = 'Take log from basket'
+        selected.other = () => {
+          if (!s.takeBasketLog()) return
+          if (!holding) age = 0
+          holding = 'log'
+          basketSound()
+        }
+      }
+    }
+    if (holding === 'basket') {
+      if (!s.outdoors)
+        add(w - 0.465, 0.49, rear + 0.556, 0.55, 'Stack basket on rack · ' + count, () => stackWood(true), 2.2)
+      return selected ?? offer(count + (s.basket.length ? ' · take to the indoor rack' : ' · Q to set down before loading'), () => {})
     }
     if (!holding || holding === 'axe')
       for (const body of dropped) {
@@ -2298,7 +2323,7 @@ export function createHands(
     if (s.bathing) return holding ? 'Step out of tub' : ''
     if (getSeat() >= 0 && (meal || holding === 'beer')) return 'Stand up'
     if (holding === 'beer') return 'Put it down'
-    if (!holding) {
+    if (!holding || holding === 'log') {
       const option = target()?.alt
       if (option) return option
     }
@@ -2330,6 +2355,11 @@ export function createHands(
     )
       return 'Close firebox'
     return ''
+  }
+  function basketSound() {
+    sound.burst(320 + s.basket.length * 22, 0.14, 0.18)
+    sound.burst(190, 0.09, 0.09, 0.046)
+    announce('Wood basket · ' + s.basket.length + '/' + s.basketSize)
   }
   function stackWood(basket: boolean) {
     if (carrier.pending) return
@@ -2433,7 +2463,7 @@ export function createHands(
   }
   function drip(dt: number) {
     if (!drops.length) return
-    const { bx, bz, potStand, snowStand } = dimensions(c),
+    const room = dimensions(c), { bx, bz } = room,
       level = waterLevel()
     for (const d of drops.slice()) {
       d.vel.y -= 9.81 * dt
@@ -2442,7 +2472,7 @@ export function createHands(
         if (beerDropLands(d) || d.pos.y < -2) drops.splice(drops.indexOf(d), 1)
         continue
       }
-      const spot = s.pot.location === 'stove' ? potStand : snowStand
+      const spot = potSpot(room, s.pot.location)
       if (s.pot.location !== 'held' && d.pos.y <= spot.y + 0.1 && d.pos.y > spot.y - 0.13 &&
           Math.hypot(d.pos.x - spot.x, d.pos.z - spot.z) < 0.155) {
         if (s.pot.infuse(d.id, 1)) sound.burst(1600, 0.065, 0.07)
@@ -3060,8 +3090,12 @@ export function createHands(
   }
   function toss() {
     if (s.paused || s.transfer || s.incapacitated || wipe) return
-    if (holding === 'pot' || holding === 'basket') {
-      announce(holding === 'pot' ? 'Bucket returned to the porch' : 'Basket returned to the block')
+    if (holding === 'pot' || holding === 'basket' || holding === 'snowball') {
+      announce(holding === 'basket' ? 'Basket returned to the block'
+        : holding === 'snowball' ? 'Snow returned to bucket'
+        : s.outdoors ? 'Bucket returned to the porch'
+        : s.pot.snow ? 'Beside the water bucket · add oil or pack a snowball'
+        : 'Snow bucket beside the water bucket')
       release()
       return
     }
@@ -3203,6 +3237,7 @@ export function createHands(
     if (!dropped.length) return
     const { w, rear, door, southLength, sx, sz, bx, bz } = dimensions(c)
     const land = yard(c.level)
+    const basket = holding !== 'basket' ? basketSpot(c) : undefined
     for (const body of dropped.slice()) {
       if (body.debris !== undefined) {
         body.debris -= dt
@@ -3252,6 +3287,13 @@ export function createHands(
         v = body.velocity
       v.y -= 9.81 * dt
       p.addInPlace(v.scale(dt))
+      if (body.wood && basket && hitsBasket(body.mesh, basket, body.wood.kindling ? 0.04 : 0.056)
+          && s.basketLog(body.wood)) {
+        body.mesh.dispose()
+        dropped.splice(dropped.indexOf(body), 1)
+        basketSound()
+        continue
+      }
       if (body.cigarette) {
         const cig = body.cigarette
         // Trick shots: flicking a lit butt into open firebox, hot stones, or hot tub stove!
@@ -3347,6 +3389,7 @@ export function createHands(
         solid(sign * w, (rear + 2) / 2, 0.18, c.depth / 2, 3.82)
       if (outside) {
         const { stump, stack, tub, table } = land
+        if (body.wood && basket) solid(basket.x, basket.z, 0.29, 0.25, basket.y + 0.12)
         solid(stump.x, stump.z, 0.32, 0.32, 0.57)
         solid(stack.x, stack.z, 1.08, 0.46, 1.44)
         solid(table.x, table.z, 0.81, 0.41, 0.88)
@@ -4025,9 +4068,9 @@ export function createHands(
       pour = smooth(dosing / 0.5) * (1 - smooth((dosing - 1.9) / 0.5))
       const bottle = current.bottles.find((b) => b.id === held)!
       const tip = bottle.tip.getAbsolutePosition()
-      const { bx, bz, potStand, snowStand } = dimensions(c)
+      const room = dimensions(c), { bx, bz } = room
       // Steer the dropper over the middle of the bucket.
-      const at = s.pot.location === 'stove' ? potStand : snowStand
+      const at = potSpot(room, s.pot.location)
       const err = (dosePot ? new V(at.x, at.y + 0.31, at.z) : new V(bx, waterLevel() + 0.2, bz)).subtract(tip)
       const local = V.TransformNormal(
         err,
@@ -4068,7 +4111,11 @@ export function createHands(
       -tilt * 0.46 + 0.04 * Math.sin(dosing * 9) * pour,
     )
     const pulse = Math.sin(Math.PI * smooth(gestureAge / 1.12))
-    if (holding === 'basket' || holding === 'pot') {
+    if (holding === 'snowball') {
+      const scoop = 1 - smooth(age / 0.52)
+      grip.position.set(0.18 - 0.11 * scoop, -0.21 + bob - 0.12 * scoop, 0.44 + 0.32 * scoop)
+      grip.rotation.set(-0.15, 0, 0.42 + 0.4 * scoop)
+    } else if (holding === 'basket' || holding === 'pot') {
       const scoop = holding === 'pot' ? carrier.kick : 0
       grip.position.set(holding === 'pot' ? 0.175 : 0.253, -0.215 + bob - 0.044 * scoop, 0.59 + scoop * 0.16)
       grip.rotation.set(holding === 'pot' ? -0.22 - scoop * 0.25 : -0.06, 0, -tilt * 0.22)
@@ -4401,7 +4448,7 @@ export function createHands(
           ? 'Pouring · ' + Math.round(s.loaded) + ' ml left · Scroll for speed'
           : 'Move to steer · Scroll height & speed · Release to stop'
     const hit = target()
-    atDoor = hit?.go === quickDoor || hit?.go === closeDoor
+    atDoor = holding !== 'pot' && holding !== 'snowball' && (hit?.go === quickDoor || hit?.go === closeDoor)
     return (
       hit?.text ||
       (holding === 'log'
@@ -4476,8 +4523,7 @@ export function createHands(
       out.push({ x: 0, y: waterline + 0.15, z: land.creek + 0.8, label: 'Cold Creek', kind: 'safety' })
     }
     if (s.pot.location !== 'held' && s.outdoors === (s.pot.location === 'porch')) {
-      const { potStand, snowStand } = dimensions(c)
-      out.push({ ...(s.outdoors ? snowStand : potStand), label: 'Snow Bucket', kind: 'item' })
+      out.push({ ...potSpot(dimensions(c), s.pot.location), label: 'Snow Bucket', kind: 'item' })
     }
     return out
   }
